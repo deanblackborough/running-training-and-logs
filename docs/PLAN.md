@@ -1,6 +1,6 @@
 # Running Training & Logs: Project Plan
 
-Status: draft v3, 2026-11-21. Living document: tick boxes as work completes, update the decisions in section 3 when they change, and add a line to the decision log (section 9).
+Status: draft v4, 2026-11-21. Living document: tick boxes as work completes, update the decisions in section 3 when they change, and add a line to the decision log (section 9).
 
 ## 1. Goal
 
@@ -37,7 +37,7 @@ Out of scope:
 |---|---|---|
 | D1 | The owner's own database is the system of record. Garmin is a source and, in Phase 2, optionally a destination. | Full ownership of history and enrichment; no dependence on Garmin's changing rules. |
 | D2 | Read from Garmin's Personal API (self-serve key, pull-only). | Official, no approval, no public webhook needed, built for own-data projects. |
-| D3 | Seed history from Garmin's account export, then use the Personal API for incremental syncs. | Personal API history depth is unpublished, and the business tier has no history. |
+| D3 | Backfill history from the Personal API first. If it doesn't reach the first run, seed the gap from Garmin's account export. Use the Personal API for incremental syncs either way. | Personal API history depth is unpublished (Phase 0 tests it), and the business tier has no history. |
 | D4 | Keep raw FIT and JSON exactly as received; derive tables from them. | Garmin's access rules are shifting, and API-delivered FIT files reportedly drop some fields. |
 | D5 | Enrichment lives in separate tables that sync never touches. | A re-sync must never overwrite notes. |
 | D6 | intervals.icu stays out of the data path. | Garmin's October 2026 terms reportedly restrict third parties from passing Garmin data on. |
@@ -49,12 +49,14 @@ Out of scope:
 | D12 | Enrichment is for new runs only; backfilled history is read-only context. | Avoids hundreds of retrospective entries. The "needs enrichment" badge only applies from `enrichment_start_date`, and the export tells Claude that older runs have no enrichment. |
 | D13 | Exports are Markdown by default with a JSON option, both rendered from one structured object. | Markdown reads well when pasted into Claude; JSON is there for structured use. |
 | D14 | The repo is private for now but built as if it could go public. | Visibility will be revisited in about a year, depending on how Garmin's API changes. Nothing sensitive may ever be committed, because git history is permanent. |
+| D15 | All Garmin activity types are stored, each with an `is_run` flag. Only runs get the "needs enrichment" badge; other types appear in the export as cross-training. | Cross-training affects load and Claude should see it, but it doesn't need enriching. |
+| D16 | Sync never deletes. An activity Garmin stops returning is flagged `missing_from_garmin_at` and kept, with its enrichment. | D1: the database is the system of record, so a deletion or merge in Garmin must not destroy enrichment. |
 
 ## 4. Architecture
 
 ```
 Garmin Personal API (pull) ──┐
-Garmin account export (seed) ┴─► raw store: FIT zips + JSON, never edited
+Garmin export (if needed) ───┴─► raw store: FIT zips + JSON, never edited
                                     └─► SQLite database
                                           activities · laps · daily wellness
                                           enrichments by type (never overwritten by sync)
@@ -69,9 +71,9 @@ database ─► export pack (Markdown / JSON) ─► pasted into Claude ─► a
 - Python 3.12+ managed with uv. Garmin's Personal API wrapper is Python and its FIT SDK has a Python version. The code is deliberately plain and readable, since Python is new territory: plain functions, type hints, the standard `sqlite3` module with hand-written SQL (no ORM), and numbered `.sql` migration files.
 - SQLite: one file at `data/runlog.db`, raw files under `data/raw/`. At roughly 300 to 700 runs (an estimate) the whole archive, FIT files included, should stay well under a gigabyte, so no performance work is needed.
 - CLI: `runlog init-db | fetch | import-export | backfill | sync | serve | export`.
-- Web UI: FastAPI + Jinja2 + HTMX. Server-rendered, no JavaScript build step, with a mobile-friendly layout for later phone use.
-- Docker: one image run with Docker Compose. `./data` is bind-mounted so the database and raw files live on the host and survive rebuilds. The UI is published on `127.0.0.1:8000` only.
-- Tests: pytest, with scrubbed real API responses and a real FIT file as fixtures. Run with uv locally or inside the container.
+- Web UI: FastAPI + Jinja2 + HTMX. Server-rendered, no JavaScript build step, with a mobile-friendly layout for later phone use. It has state-changing endpoints and no login, so it checks the Host header (localhost only) and the Origin header on every POST, which stops a web page open in another browser tab from driving it (CSRF and DNS rebinding).
+- Docker: one image run with Docker Compose. `./data` is bind-mounted so the database and raw files live on the host and survive rebuilds. The app listens on `0.0.0.0` inside the container, but Compose publishes it as `127.0.0.1:8000:8000` so only this Mac can reach it.
+- Tests: pytest, with synthetic fixtures only: hand-written or scrubbed API JSON, and a small FIT file generated with the FIT SDK's encoder (or one stripped of GPS and device serials). Real FIT files and raw API payloads are never committed (D14). Run with uv locally or inside the container.
 - Scheduling: a scheduler inside the container (APScheduler or a small loop) plus a "Sync now" button. Each sync catches up from the last successful sync, so a sleeping Mac or a stopped container self-heals.
 - Secrets: the Personal API key goes in a gitignored `.env` that Compose loads with `env_file`. It is never baked into the image or committed, and `.dockerignore` excludes `.env` and `data/`.
 - SQLite caveat: avoid WAL mode on a bind mount, since it can misbehave on Docker for Mac. Use the default journal mode and test early; fall back to a named volume if problems appear.
@@ -101,7 +103,7 @@ running-training-and-logs/
 
 ### Data model (sketch; trim as needed)
 
-- `activities`: garmin_activity_id (PK), start_time_utc, local_date, type, garmin_name, distance_m, duration_s, elapsed_s, avg_hr, max_hr, avg_cadence, elev_gain_m, training-effect fields if provided, source (api or export), raw_json, fit_path, first_seen_at, last_synced_at.
+- `activities`: garmin_activity_id (PK), start_time_utc, local_date, type, is_run, garmin_name, distance_m, duration_s, elapsed_s, avg_hr, max_hr, avg_cadence, elev_gain_m, training-effect fields if provided, source (api or export), raw_json, fit_path, first_seen_at, last_synced_at, missing_from_garmin_at.
 - `laps`: id, activity_id, lap_index, distance_m, duration_s, avg_hr, max_hr, avg_cadence, elev_gain_m.
 - `wellness_daily`: date (PK), resting_hr, hrv_last_night, hrv_status, sleep_duration_s, sleep_score, body_battery_high, body_battery_low, stress_avg, vo2max, steps, raw_json.
 - `enrichment_types` (user-defined data; add as many as wanted): id (PK), key (unique, for example `feel`, `back`, `achilles`), label, value_kind (`scale`, `number`, `text` or `bool`), scale_min, scale_max, scale_hint (for example "0 = no pain, 10 = unable to run"), show_by_default (appears in every run's form), sort_order, active, created_at. Retire a type by setting `active` to false rather than deleting it, and don't change a scale once it has data (add a new type instead).
@@ -119,9 +121,10 @@ Task owners: `[human]` needs the owner's Garmin login or a personal decision; `[
 
 Goal: prove the Garmin route works for this account before building anything.
 
+- [ ] `[claude]` Before any real data is fetched: add and commit `.gitignore` (`data/`, `.env`, `*.db`) and `.dockerignore`. Spike output goes in `data/spike/` only. M1 builds on these files.
 - [ ] `[human]` Request Garmin's account data export (Garmin account, data management, Export Your Data). It runs in the background and can take days. Worth doing even if the API reaches far enough back, as a full backup.
-- [ ] `[human]` Create a Personal API key at https://connect.garmin.com/app/settings/personalApiToken (1-year expiry). Read the Terms and Conditions shown during creation and note anything about retention, deletion, sharing, or use with AI tools. Store the key in a gitignored `.env`.
-- [ ] `[claude]` Write a throwaway script: exchange the key for a token, list 5 recent activities, fetch one activity's detail, download its file ZIP. Record the API host, response shapes, available fields (name, distance, duration, HR, cadence, elevation, training effect, laps), paging, date-filter behaviour and rate-limit behaviour.
+- [ ] `[human]` Create a Personal API key at https://connect.garmin.com/app/settings/personalApiToken (1-year expiry). Read the Terms and Conditions shown during creation (Garmin shows them only once, so save a copy outside the repo) and note anything about retention, deletion, sharing, or use with AI tools. Store the key in the gitignored `.env` and never paste it into chat.
+- [ ] `[claude]` Write a throwaway script: exchange the key for a token, list 5 recent activities, fetch one activity's detail, download its file ZIP. Record the API host, response shapes, available fields (name, distance, duration, HR, cadence, elevation, training effect, laps), paging, date-filter behaviour and rate-limit behaviour. Also list the activity type keys returned and which of them are runs (D15). Raw responses go in `data/spike/` only; anything copied into `docs/` must be scrubbed of coordinates, user IDs, device serials and names.
 - [ ] `[claude]` Test history depth: request the earliest activities by date window and note where it stops. If it reaches the first run (3 to 4 years back), the export importer in M6 can be skipped.
 - [ ] `[claude]` Unzip the activity file, confirm a FIT file is inside, parse it with Garmin's FIT SDK, and compare with the JSON detail (are laps present, are fields missing?).
 - [ ] `[claude]` Pull a week of wellness (sleep, HRV, body battery, resting HR, VO2 max) and note the shapes.
@@ -160,22 +163,25 @@ Done when `runlog fetch --days 56` saves raw files for the last 8 weeks.
 - [ ] `[claude]` JSON summary into `activities`; laps from whichever source has them (JSON or FIT). Per-second data stays in the FIT file and is parsed on demand.
 - [ ] `[claude]` Idempotent upsert by Garmin activity id.
 - [ ] `[claude]` Tolerate missing fields without failing.
+- [ ] `[claude]` Store every activity type and set `is_run` from the type key (running, trail, treadmill, track and so on; the keys are confirmed in Phase 0).
 
 Done when five sample runs match Garmin Connect (distance, time, HR, laps) within rounding, and re-running creates no duplicates.
 
 **M4: Enrichment UI v1 (M)**
-- [ ] `[claude]` Run list (newest first; shows the `title` enrichment in place of the Garmin name when set, and a "needs enrichment" badge for runs on or after `enrichment_start_date` that have no enrichment rows; older runs are history and are never nagged) and run detail (summary plus laps).
+- [ ] `[claude]` Run list (newest first; shows the `title` enrichment in place of the Garmin name when set, and a "needs enrichment" badge for runs (`is_run`) on or after `enrichment_start_date` that have no enrichment rows (other activity types show muted and never get the badge); older runs are history and are never nagged) and run detail (summary plus laps).
 - [ ] `[claude]` `enrichment_start_date` setting in `profile`, defaulting to the day the form is first used. Older runs stay viewable and can still be enriched by hand, which is handy for testing the export.
 - [ ] `[claude]` Run form generated from the active enrichment types: those marked `show_by_default` appear up front and an "add another" control offers the rest. Each type is saved as its own row with a value and an optional note.
-- [ ] `[claude]` "Manage types" page to add, edit and retire enrichment types (key, label, kind, scale, hint) without touching the schema.
+- [ ] `[claude]` "Manage types" page to add, edit and retire enrichment types (key, label, kind, scale, hint) without touching the schema. The scale of a type that already has data is locked.
 - [ ] `[claude]` Mobile-friendly layout; saves without a full page reload (HTMX).
 - [ ] `[claude]` Prefill `feel` and `rpe` from Garmin if the Phase 0 spike showed they are available.
+- [ ] `[claude]` Host and Origin checks on the web app (localhost hosts only; reject POSTs from any other origin), with a test.
+- [ ] `[claude]` `runlog backup`: copy the database with SQLite's online backup to a dated file in `data/backups/` (and to a second location set in `.env`), keeping the last few. Enrichment can't be re-fetched from Garmin, so this exists from the first day enrichment is used; M9 only automates it.
 
-Done when a run can be enriched in under 30 seconds, a new type can be added and used without a code change, and a re-sync leaves all enrichment untouched.
+Done when a run can be enriched in under 30 seconds, a new type can be added and used without a code change, a re-sync leaves all enrichment untouched, and `runlog backup` produces a copy that opens and holds the same enrichment rows.
 
 **M5: Export pack v1 (M)**
 - [ ] `[claude]` Profile table with a simple form (max HR, LTHR, zones). Races are not stored for now; they are given to Claude in the prompt.
-- [ ] `[claude]` `runlog export --weeks 8 [--format md|json]`: Markdown by default and JSON as an option, both rendered from one structured object. Contents: athlete profile, a legend of the enrichment types in use (label, scale and hint), data notes (no enrichment before `enrichment_start_date`; a missing value means "not recorded", never zero), and a per-run list with every enrichment row rendered generically from its type.
+- [ ] `[claude]` `runlog export --weeks 8 [--format md|json]`: Markdown by default and JSON as an option, both rendered from one structured object. Contents: athlete profile, a legend of the enrichment types in use (label, scale and hint), data notes (no enrichment before `enrichment_start_date`; a missing value means "not recorded", never zero), and a per-run list with every enrichment row rendered generically from its type, plus one short line for each non-run activity (type, duration, average HR) so Claude sees the full load.
 - [ ] `[claude]` First prompt template in `prompts/` telling Claude how to read the pack.
 
 Done when a pasted pack gets an analysis from Claude that uses the enrichment data (enrich a few recent runs by hand to test it).
@@ -201,14 +207,14 @@ Laps: 1.0 km x 8 with pace and HR per lap
 Done when the full history is in the database, counts reconcile, and re-running changes nothing.
 
 **M7: Incremental sync and scheduling (S)**
-- [ ] `[claude]` `runlog sync`: re-pull everything since the last successful sync minus 14 days (late watch syncs, renames, deletions, and catch-up after the Mac or container was off) plus the last 7 days of wellness; log to `sync_runs`.
+- [ ] `[claude]` `runlog sync`: re-pull everything since the last successful sync minus 14 days (late watch syncs, renames, deletions, and catch-up after the Mac or container was off) plus the last 7 days of wellness; log to `sync_runs`. Sync never deletes (D16): an activity Garmin stops returning gets `missing_from_garmin_at` set and keeps its enrichment.
 - [ ] `[claude]` Scheduler inside the container (APScheduler or a small loop): a daily run, a sync on container start, and a "Sync now" button in the UI.
 - [ ] `[claude]` Key-expiry warning (14 days before, from an expiry date set in `.env`) and a visible failed-sync or stale-data banner in the UI.
 
 Done when a new run appears the next day with no manual steps, and a few days of the Mac being off are caught up on the next start.
 
 **M8: Export pack v2 (M)**
-- [ ] `[claude]` Weekly rollups (distance, time, long run, quality sessions, average HR, and the weekly average and maximum of each scale-type enrichment such as back or achilles), wellness trends (HRV, sleep, resting HR), and notes on what data is missing.
+- [ ] `[claude]` Weekly rollups (distance, time, long run, quality sessions, cross-training time, average HR, and the weekly average and maximum of each scale-type enrichment such as back or achilles), wellness trends (HRV, sleep, resting HR), and notes on what data is missing.
 - [ ] `[claude]` Size control: detailed recent weeks, rolled-up older weeks, and a `--max-chars` check. At 3 to 4 runs a week this should rarely bind.
 - [ ] `[claude]` Golden-file tests for both the Markdown and JSON formats.
 - [ ] `[claude]` Prompt templates for analysis and for plan requests.
@@ -216,7 +222,7 @@ Done when a new run appears the next day with no manual steps, and a few days of
 Done when 12 weeks of detail plus 12 months of rollups fit comfortably in one Claude message.
 
 **M9: Hardening (S)**
-- [ ] `[claude]` Daily backup of `data/` to another location, using SQLite's online backup for the database rather than copying a live file.
+- [ ] `[claude]` Schedule the M4 `runlog backup` daily and copy `data/raw/` too, to a location other than the Mac's own disk where possible, and test a restore from it.
 - [ ] `[claude]` Tests for idempotency and "enrichment survives sync".
 - [ ] `[claude]` README: Docker setup, key creation, backfill, and a key-rotation runbook.
 
@@ -269,12 +275,13 @@ Done when next week's quality session reaches the watch with about two minutes o
 | Garmin changes, pauses or restricts the Personal API (rules shifted in October 2026) | Automatic sync stops | Raw store plus export seed means full history is kept; client sits behind an interface; fall back to periodic manual export or the unofficial library |
 | Key expires (maximum 1 year) | Sync silently stops | Store the expiry date; warn 14 days before; runbook |
 | API FIT files lack some Garmin-only fields | Missing metrics | Keep JSON as well; seed from the export's original files |
-| Sensitive health data exposure | Privacy | Local-only database, `data/` and `.env` gitignored and excluded from the Docker build context, UI published on 127.0.0.1 only, FileVault, backups to a private location, no secrets in the repo |
+| Sensitive health data exposure | Privacy | Local-only database, `data/` and `.env` gitignored and excluded from the Docker build context, UI published on 127.0.0.1 only with Host and Origin checks, FileVault, backups to a private location, no secrets in the repo |
 | Unofficial-library fallback hits 429 lockouts | Only matters if used | Use sparingly, one login a day, stored tokens |
 | intervals.icu's Garmin upload affected by Garmin's October terms | Phase 2a fails | Test early; fall back to building the workout by hand in Garmin Connect |
 | Repo goes public later with sensitive history in it | Leaked key, GPS tracks or health data | Treat the repo as public from day one: never commit real data, keys or personal details; synthetic or scrubbed fixtures; secret scanner; review history before changing visibility |
 | SQLite on a Docker bind mount misbehaves (WAL mode can fail on Docker for Mac) | Locking or I/O errors | Default journal mode, single writer, test in M1; switch to a named volume if needed |
 | Mac asleep or Docker stopped | Missed syncs | Each sync catches up from the last success; "Sync now" button; stale-data banner |
+| Enrichment lost (bad migration, disk failure, deleted file) | Irreplaceable: unlike Garmin data it can't be re-fetched | `runlog backup` from M4, automated and restore-tested in M9 |
 | Scope creep | Never finishing | Phase gates; Phase 1A is shippable on its own |
 
 ## 7. Open questions
@@ -341,3 +348,4 @@ Labels: (Garmin) from Garmin's own pages, (press) from news or vendor write-ups,
 - 2026-11-21: Plan created. D1 to D7 agreed in conversation. Phase 2 confirmed as optional: about one structured workout a week; easy and long runs are not planned.
 - 2026-11-21 (v2): D8 to D11 added. Enrichment is type-driven (one row per activity and type, with user-defined types); shoes stay in Garmin; races are not stored for now; Python confirmed, and the app runs locally in Docker Compose.
 - 2026-11-21 (v3): D12 to D14 added. The watch is a Forerunner 965; history is 3 to 4 years at no more than 3 to 4 runs a week; enrichment is for new runs only; export is Markdown with a JSON option; the repo is private for now but built as if it could go public, to be revisited in about a year depending on how Garmin's API evolves. Seed enrichment types stay as proposed until confirmed.
+- 2026-11-21 (v4): Review fixes. D3 reworded to API-first with the export only if needed (matching M6). The stack's test fixtures are now synthetic only (the old wording contradicted D14). `.gitignore` moved to the start of Phase 0, before any real data is fetched. `runlog backup` moved into M4 because enrichment can't be re-fetched. D15 added (all activity types stored with `is_run`) and D16 added (sync never deletes). Host and Origin checks added for the local web UI.
