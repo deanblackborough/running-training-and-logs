@@ -1,6 +1,6 @@
 # Running Training & Logs: Project Plan
 
-Status: draft v4, 2026-11-21. Living document: tick boxes as work completes, update the decisions in section 3 when they change, and add a line to the decision log (section 9).
+Status: draft v5, 2026-11-21. Living document: tick boxes as work completes, update the decisions in section 3 when they change, and add a line to the decision log (section 9).
 
 ## 1. Goal
 
@@ -38,7 +38,7 @@ Out of scope:
 | D1 | The owner's own database is the system of record. Garmin is a source and, in Phase 2, optionally a destination. | Full ownership of history and enrichment; no dependence on Garmin's changing rules. |
 | D2 | Read from Garmin's Personal API (self-serve key, pull-only). | Official, no approval, no public webhook needed, built for own-data projects. |
 | D3 | Backfill history from the Personal API first. If it doesn't reach the first run, seed the gap from Garmin's account export. Use the Personal API for incremental syncs either way. | Personal API history depth is unpublished (Phase 0 tests it), and the business tier has no history. |
-| D4 | Keep raw FIT and JSON exactly as received; derive tables from them. | Garmin's access rules are shifting, and API-delivered FIT files reportedly drop some fields. |
+| D4 | Keep the raw FIT zips byte for byte and the JSON as decoded from the API (the wrapper returns parsed JSON, so it is re-saved rather than byte-identical); derive tables from them. | Garmin's access rules are shifting, and API-delivered FIT files reportedly drop some fields. |
 | D5 | Enrichment lives in separate tables that sync never touches. | A re-sync must never overwrite notes. |
 | D6 | intervals.icu stays out of the data path. | Garmin's October 2026 terms reportedly restrict third parties from passing Garmin data on. |
 | D7 | Phase 2 is optional and low-volume: intervals.icu or Garmin's own workout editor. | Only about one structured workout a week is needed. |
@@ -51,6 +51,7 @@ Out of scope:
 | D14 | The repo is private for now but built as if it could go public. | Visibility will be revisited in about a year, depending on how Garmin's API changes. Nothing sensitive may ever be committed, because git history is permanent. |
 | D15 | All Garmin activity types are stored, each with an `is_run` flag. Only runs get the "needs enrichment" badge; other types appear in the export as cross-training. | Cross-training affects load and Claude should see it, but it doesn't need enriching. |
 | D16 | Sync never deletes. An activity Garmin stops returning is flagged `missing_from_garmin_at` and kept, with its enrichment. | D1: the database is the system of record, so a deletion or merge in Garmin must not destroy enrichment. |
+| D17 | Use Garmin's official Python wrapper (`garmin-connect-personal-api-python`, Apache-2.0, Python 3.12+) for all Personal API access, from Phase 0 onwards, behind a small adapter of our own. | Garmin maintains it against its own API. It does the token exchange and caching and has a method for every endpoint in the plan, so there is less to write and test. The adapter keeps it swappable (fallbacks: the wrapper's `get()` for endpoints it lacks, raw HTTP, or the unofficial library). |
 
 ## 4. Architecture
 
@@ -68,14 +69,14 @@ database ─► export pack (Markdown / JSON) ─► pasted into Claude ─► a
 
 ### Stack (confirmed: Python, run locally in Docker)
 
-- Python 3.12+ managed with uv. Garmin's Personal API wrapper is Python and its FIT SDK has a Python version. The code is deliberately plain and readable, since Python is new territory: plain functions, type hints, the standard `sqlite3` module with hand-written SQL (no ORM), and numbered `.sql` migration files.
+- Python 3.12+ managed with uv. Garmin's official Personal API wrapper (D17) and its FIT SDK (`garmin-fit-sdk`) are both Python. The code is deliberately plain and readable, since Python is new territory: plain functions, type hints, the standard `sqlite3` module with hand-written SQL (no ORM), and numbered `.sql` migration files.
 - SQLite: one file at `data/runlog.db`, raw files under `data/raw/`. At roughly 300 to 700 runs (an estimate) the whole archive, FIT files included, should stay well under a gigabyte, so no performance work is needed.
 - CLI: `runlog init-db | fetch | import-export | backfill | sync | serve | export`.
 - Web UI: FastAPI + Jinja2 + HTMX. Server-rendered, no JavaScript build step, with a mobile-friendly layout for later phone use. It has state-changing endpoints and no login, so it checks the Host header (localhost only) and the Origin header on every POST, which stops a web page open in another browser tab from driving it (CSRF and DNS rebinding).
 - Docker: one image run with Docker Compose. `./data` is bind-mounted so the database and raw files live on the host and survive rebuilds. The app listens on `0.0.0.0` inside the container, but Compose publishes it as `127.0.0.1:8000:8000` so only this Mac can reach it.
 - Tests: pytest, with synthetic fixtures only: hand-written or scrubbed API JSON, and a small FIT file generated with the FIT SDK's encoder (or one stripped of GPS and device serials). Real FIT files and raw API payloads are never committed (D14). Run with uv locally or inside the container.
 - Scheduling: a scheduler inside the container (APScheduler or a small loop) plus a "Sync now" button. Each sync catches up from the last successful sync, so a sleeping Mac or a stopped container self-heals.
-- Secrets: the Personal API key goes in a gitignored `.env` that Compose loads with `env_file`. It is never baked into the image or committed, and `.dockerignore` excludes `.env` and `data/`.
+- Secrets: the Personal API key goes in a gitignored `.env` that Compose loads with `env_file`. It is never baked into the image or committed, and `.dockerignore` excludes `.env` and `data/`. The wrapper reads the key from the `GARMIN_PERSONAL_API_KEY` environment variable, so that is the variable name in `.env`. Its bearer-token cache is a plain-text credential too: point it at `data/` (not its default `~/.config/garmin/`) so it lives with the other gitignored files.
 - SQLite caveat: avoid WAL mode on a bind mount, since it can misbehave on Docker for Mac. Use the default journal mode and test early; fall back to a named volume if problems appear.
 
 ### Proposed repo layout
@@ -92,7 +93,7 @@ running-training-and-logs/
 │   ├── cli.py
 │   ├── config.py          # settings from environment variables
 │   ├── db/                # connection helper and migrations/*.sql
-│   ├── garmin/            # personal_api.py, export_import.py, fit.py
+│   ├── garmin/            # personal_api.py (our adapter over the wrapper), export_import.py, fit.py
 │   ├── sync/              # backfill.py, incremental.py
 │   ├── web/               # FastAPI app, templates, static
 │   └── export/            # pack builder and templates
@@ -122,19 +123,19 @@ Task owners: `[human]` needs the owner's Garmin login or a personal decision; `[
 Goal: prove the Garmin route works for this account before building anything.
 
 - [ ] `[claude]` Before any real data is fetched: add and commit `.gitignore` (`data/`, `.env`, `*.db`) and `.dockerignore`. Spike output goes in `data/spike/` only. M1 builds on these files.
-- [ ] `[human]` Request Garmin's account data export (Garmin account, data management, Export Your Data). It runs in the background and can take days. Worth doing even if the API reaches far enough back, as a full backup.
-- [ ] `[human]` Create a Personal API key at https://connect.garmin.com/app/settings/personalApiToken (1-year expiry). Read the Terms and Conditions shown during creation (Garmin shows them only once, so save a copy outside the repo) and note anything about retention, deletion, sharing, or use with AI tools. Store the key in the gitignored `.env` and never paste it into chat.
-- [ ] `[claude]` Write a throwaway script: exchange the key for a token, list 5 recent activities, fetch one activity's detail, download its file ZIP. Record the API host, response shapes, available fields (name, distance, duration, HR, cadence, elevation, training effect, laps), paging, date-filter behaviour and rate-limit behaviour. Also list the activity type keys returned and which of them are runs (D15). Raw responses go in `data/spike/` only; anything copied into `docs/` must be scrubbed of coordinates, user IDs, device serials and names.
-- [ ] `[claude]` Test history depth: request the earliest activities by date window and note where it stops. If it reaches the first run (3 to 4 years back), the export importer in M6 can be skipped.
+- [ ] `[human]` Request Garmin's account data export (Garmin account, data management, Export Your Data). It runs in the background and can take days. Optional now: Phase 0 (2026-11-21) showed the API reaches the account's first activity, so the export isn't needed for seeding history and M6's importer is skipped. It remains an independent backup of the originals and may hold things the API doesn't expose (devices, training plans, older wellness). Per a third-party guide, the request page is https://www.garmin.com/en-US/account/datamanagement/ (Export Your Data, then Request Data Export); delivery is usually 24 to 48 hours and can take up to 30 days, and the emailed download link expires.
+- [x] `[human]` Create a Personal API key at https://connect.garmin.com/app/settings/personalApiToken (1-year expiry). Read the Terms and Conditions shown during creation (Garmin shows them only once, so save a copy outside the repo) and note anything about retention, deletion, sharing, or use with AI tools. Store the key in the gitignored `.env` as `GARMIN_PERSONAL_API_KEY=<key>` (the name the wrapper reads) and never paste it into chat.
+- [ ] `[claude]` Write a throwaway single-file script built on the official wrapper (D17; run with `uv run --env-file .env`, with its dependencies declared inside the file so no project is needed yet): exchange the key for a token, list 5 recent activities, fetch one activity's detail, download its file ZIP. Record the API host, response shapes, available fields (name, distance, duration, HR, cadence, elevation, training effect, laps), paging, date-filter behaviour and rate-limit behaviour. Also list the activity type keys returned and which of them are runs (D15). Raw responses go in `data/spike/` only; anything copied into `docs/` must be scrubbed of coordinates, user IDs, device serials and names. The script exists as `spikes/garmin_probe.py` (usage in its header). It was tested offline against synthetic data on 2026-11-21, then run against the real API for `check`, `types` and `history`, which all worked (the types response is a list of `{"key": ...}` objects, 155 of them, which the script now handles). `recent`, `detail`, `download`, `fit` and `wellness` are still to run, and the self-evaluation check needs a run recorded after the watch setting is turned on.
+- [x] `[claude]` Test history depth: request the earliest activities by date window and note where it stops. If it reaches the first run (3 to 4 years back), the export importer in M6 can be skipped. Result (2026-11-21): paging with `start` and `limit=100` returned the whole list back to the account's first activity (870 activities of all types in 10 requests of 0.2 to 0.7 seconds each, no page cap, no rate-limit headers, no errors at a one-second pause), so the M6 export importer is skipped. About 600 of the 870 are runs. Date-window queries weren't needed.
 - [ ] `[claude]` Unzip the activity file, confirm a FIT file is inside, parse it with Garmin's FIT SDK, and compare with the JSON detail (are laps present, are fields missing?).
 - [ ] `[claude]` Pull a week of wellness (sleep, HRV, body battery, resting HR, VO2 max) and note the shapes.
 - [ ] `[human]` On the Forerunner 965, check that post-activity self evaluation (perceived effort, then how it felt) is turned on. Garmin's manuals say it must be enabled in the device settings, and it only records from then on, so do this early.
-- [ ] `[claude]` Check whether those self-evaluation values appear in the activity JSON. If so, they can prefill `feel` and `rpe`.
+- [ ] `[claude]` Check whether those self-evaluation values appear in the activity JSON. If so, they can prefill `feel` and `rpe`. The Swagger schema has `directWorkoutFeel`, `directWorkoutRpe` and `perceivedWorkoutEffort`, so they probably do; confirm with a real run recorded after the setting is turned on.
 - [ ] `[human]` Check that Docker (with Compose) is installed and running, and that uv is installed if developing outside the container.
 
 Gate to proceed:
 - The activity list, detail and file download all work for this account.
-- History reaches back to the first run, or the gap is covered by the account export.
+- History reaches back to the first run, or the gap is covered by the account export. (Met on 2026-11-21: the API reaches the first activity.)
 - The Terms do not forbid keeping a local copy of own data or using it as input to an AI assistant for own analysis. If unclear, make a conscious decision whether to proceed for personal use.
 - If the Personal API falls short, fall back to export-only seeding plus the unofficial `python-garminconnect` library for incremental pulls. Its login is fragile, so keep it behind the same client interface.
 
@@ -152,8 +153,9 @@ Goal: the thinnest slice that delivers value. Last 8 weeks, enrich, paste into C
 Done when `docker compose run --rm app runlog init-db` creates `data/runlog.db` on the host, `docker compose up` serves a placeholder page, and the tests pass.
 
 **M2: Garmin client and raw store (M)**
-- [ ] `[claude]` Personal API client: token exchange cached for 24 hours, re-exchange on a 401, retries with backoff, configurable throttle.
-- [ ] `[claude]` Methods for the activity list (offset and date window), activity detail, activity file ZIP, and the wellness endpoints.
+- [ ] `[claude]` Adapter module `garmin/personal_api.py` over the official wrapper (D17), exposing a small interface of our own so nothing else imports the wrapper. The wrapper does the token exchange and caching (cache file under `data/`). The adapter adds what it lacks: a configurable throttle, retries with backoff on network errors and 429 or 5xx responses, one forced token refresh on a 401, and date-window paging.
+- [ ] `[claude]` Pin the wrapper version in `pyproject.toml` (1.1.0 when this was written; it is young and may change), and add a contract test on synthetic JSON that fails loudly if a field we rely on goes missing.
+- [ ] `[claude]` Adapter methods for the activity list (offset and date window), activity detail, activity file ZIP, activity types and the wellness endpoints, each a thin call to the matching wrapper method (`search_activities`, `get_activity`, `download_activity`, `get_activity_types`, `get_daily_sleep_summaries` and so on).
 - [ ] `[claude]` Raw store writer: `data/raw/activities/<id>/{summary.json,detail.json,original.zip}` and `data/raw/wellness/<date>.json`.
 - [ ] `[claude]` Test fixtures that are synthetic or scrubbed (no GPS coordinates, device serials, user IDs or names), since the repo may go public later. Never commit real FIT files or raw API payloads.
 
@@ -163,7 +165,7 @@ Done when `runlog fetch --days 56` saves raw files for the last 8 weeks.
 - [ ] `[claude]` JSON summary into `activities`; laps from whichever source has them (JSON or FIT). Per-second data stays in the FIT file and is parsed on demand.
 - [ ] `[claude]` Idempotent upsert by Garmin activity id.
 - [ ] `[claude]` Tolerate missing fields without failing.
-- [ ] `[claude]` Store every activity type and set `is_run` from the type key (running, trail, treadmill, track and so on; the keys are confirmed in Phase 0).
+- [ ] `[claude]` Store every activity type and set `is_run` from the type key, using an explicit list kept in one place, not a substring or prefix test. The types endpoint returns 155 keys; 11 contain "run" but two are not runs (`runToBikeTransition_v2`, `wheelchair_push_run`), and a `running` prefix would miss `ultra_run`. Start with `running`, `trail_running`, `treadmill_running`, `track_running`, `street_running`, `indoor_running`, `virtual_run`, `ultra_run` and `obstacle_run`. The real data so far uses `running`, `trail_running`, `treadmill_running` and `ultra_run`.
 
 Done when five sample runs match Garmin Connect (distance, time, HR, laps) within rounding, and re-running creates no duplicates.
 
@@ -200,7 +202,7 @@ Laps: 1.0 km x 8 with pace and HR per lap
 ### Phase 1B: Full history, automation, polish
 
 **M6: History backfill (M)**
-- [ ] `[claude]` Only if Phase 0 shows the API doesn't reach the first run: importer for Garmin's account export ZIP (original FIT files plus summary JSON), idempotent and de-duplicated against API-sourced rows.
+- [ ] `[claude]` Skipped, because Phase 0 showed the API reaches the first run (revisit only if that changes): importer for Garmin's account export ZIP (original FIT files plus summary JSON), idempotent and de-duplicated against API-sourced rows.
 - [ ] `[claude]` API backfill command: pages through activity history with a simple throttle (about one call a second) and a checkpoint, and stops at the earliest available. Roughly 300 to 700 runs should finish in well under an hour (an estimate; rate limits are unpublished). Wellness backfill defaults to the last 12 months, with a flag to extend it.
 - [ ] `[claude]` Reconciliation report: counts by year compared with Garmin Connect.
 
@@ -281,6 +283,7 @@ Done when next week's quality session reaches the watch with about two minutes o
 | Repo goes public later with sensitive history in it | Leaked key, GPS tracks or health data | Treat the repo as public from day one: never commit real data, keys or personal details; synthetic or scrubbed fixtures; secret scanner; review history before changing visibility |
 | SQLite on a Docker bind mount misbehaves (WAL mode can fail on Docker for Mac) | Locking or I/O errors | Default journal mode, single writer, test in M1; switch to a named volume if needed |
 | Mac asleep or Docker stopped | Missed syncs | Each sync catches up from the last success; "Sync now" button; stale-data banner |
+| The official wrapper is young (first release October 2026) or lags the API | Missing fields or endpoints, or a breaking upgrade | Pin the version; keep it behind our adapter; its `get()` reaches endpoints it has no method for; fall back to raw HTTP |
 | Enrichment lost (bad migration, disk failure, deleted file) | Irreplaceable: unlike Garmin data it can't be re-fetched | `runlog backup` from M4, automated and restore-tested in M9 |
 | Scope creep | Never finishing | Phase gates; Phase 1A is shippable on its own |
 
@@ -297,10 +300,13 @@ Labels: (Garmin) from Garmin's own pages, (press) from news or vendor write-ups,
 **Personal API** (Garmin FAQ and Garmin's wrapper repo `garmin/connect-personal-api-python`, Apache-2.0)
 - Create a key at https://connect.garmin.com/app/settings/personalApiToken. Accept the Terms, choose an expiry of 30, 90 or 180 days or 1 year, then copy the key (shown once; a lost key means delete and recreate). Garmin emails about a week before expiry.
 - Token exchange: `POST https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token` with header `Authorization: ApiKey <key>`. The response is an OAuth2 access token valid for 24 hours or until the key expires. There are no refresh tokens; request a new one.
-- Endpoints seen in the wrapper README (paths relative to the API host, which the README doesn't state; confirm against the Swagger docs at https://developer.garmin.com/gc-developer-program/personal/swagger-docs/, which need JavaScript to render):
+- API host `https://personal.connectapi.garmin.com` (a `.cn` host also exists), confirmed from the Swagger docs at https://developer.garmin.com/gc-developer-program/personal/swagger-docs/ on 2026-11-21 (the page needs JavaScript to render).
+- Official wrapper (checked 2026-11-21): PyPI `garmin-connect-personal-api-python` 1.1.0, released 2026-11-20 (1.0.0 on 2026-10-21). Published by Garmin Ltd., Apache-2.0, Python 3.12+, depends only on `requests`. The PyPI page links to the GitHub repo `garmin/connect-personal-api-python` (a Garmin organisation; not archived, no open issues). Import name `garmin_personal_api`. `PersonalApiAuthenticator` exchanges the key and caches the bearer token (reused while more than an hour remains on its JWT `exp`; default cache `~/.config/garmin/connect-personal-api-bearer-token.json`, configurable). `GarminPersonalApiClient` has one method per endpoint (`search_activities`, `get_activity`, `download_activity`, `get_activity_types`, the wellness calls) plus `get()` for any other GET. The key comes from `GARMIN_PERSONAL_API_KEY`, a key file or an argument. Limits: it returns decoded JSON, does no retries or throttling, does not retry a 401, and holds a whole ZIP in memory. Its `HttpError` carries no response headers, so rate-limit headers can only be seen by giving it our own `requests.Session` with a response hook (the probe does this). It also installs a `gc-personal` command-line tool.
+- Endpoints seen in the wrapper README (all of them also appear in the Swagger docs):
   - Activities: `GET /activitylist-service/activities/search/activities?start=&limit=[&startDate=&endDate=&activityType=&activitySubType=]`, `GET /activity-service/activity/{activityId}`, `GET /download-service/files/activity/{activityId}` (returns a ZIP).
   - Wellness: `/sleep-service/sleep/dailySleep?date=`, `/sleep-service/sleep/dailySleepSummariesByDate?startDate=&endDate=`, `/hrv-service/hrv/{date}`, `/hrv-service/hrv/daily/{start}/{end}`, `/wellness-service/wellness/bodyBattery/reports/daily?startDate=&endDate=`, `/wellness-service/wellness/dailyHeartRate?date=`, `/metrics-service/metrics/maxmet/daily/{start}/{end}`, `/biometric-service/heartRateZones/v2`, `/usersummary-service/v2/dailysummaries?startDate=&endDate=`, plus stress, steps, hydration and weight.
-  - Not seen in the wrapper: laps or splits, training effect, training readiness, training status and load. They may be inside the activity detail JSON, or may need the unofficial library.
+  - Also in the Swagger docs but not the wrapper README: `GET /activity-service/activity/activityTypes/simple` (the list of activity type keys, for `is_run`), `GET /activity-service/activity/{id}/workouts`, `GET /wellnessactivity-service/activity/summary/range/{from}/{until}`, `GET /userprofile-service/userprofile/settings` and `GET /fitnessage-service/fitnessage/v2/{date}`.
+  - Swagger schema check (2026-11-21; field names only, no real responses seen yet). The activity detail has `splitSummaries` (laps or splits, each with a `splitType`), `trainingEffect`, `anaerobicTrainingEffect`, `activityTrainingLoad`, `recoveryHeartRate`, running dynamics (`groundContactTime`, `strideLength`, `verticalOscillation`), and `directWorkoutFeel`, `directWorkoutRpe` and `perceivedWorkoutEffort`, whose names suggest the watch's self evaluation. The Swagger docs list no training readiness or training status endpoints. Whether real responses fill these fields is still a Phase 0 check.
 - Not published: history depth, rate limits, field lists. The Terms are shown only at key creation.
 - Intended for "developers, hobbyists, data enthusiasts, and individuals", and "not intended for commercial applications serving multiple end users" (Garmin).
 
@@ -313,6 +319,8 @@ Labels: (Garmin) from Garmin's own pages, (press) from news or vendor write-ups,
 
 **Account export** (third-party guides; not confirmed in Garmin's docs)
 - Full archive only, no incremental option, asynchronous (can take days). Reported to contain original FIT files in zips plus a summarised-activities JSON. Users report the summary lacks lap times, so FIT files are the detail source. Check a real export before writing the importer.
+
+**FIT SDK** (PyPI and GitHub checked 2026-11-21): `garmin-fit-sdk` 21.222.0, published by Garmin International from `garmin/fit-python-sdk`. Its licence is Garmin's own FIT Protocol License, not an open-source one, so the project depends on it but never copies its code into the repo. It has a `Decoder` and an `Encoder`; the encoder produced a valid synthetic FIT file with session, lap and record messages in an offline test, so synthetic test fixtures are practical.
 
 **FIT fields** (press): Runalyze reported on 6 October 2026 that API-delivered FIT files drop some undocumented Garmin fields (VO2 max, recovery time, performance condition). Whether this applies to personal keys is unknown.
 
@@ -332,6 +340,8 @@ Labels: (Garmin) from Garmin's own pages, (press) from news or vendor write-ups,
 - https://developer.garmin.com/gc-developer-program/enterprise/program-faq/
 - https://developer.garmin.com/gc-developer-program/enterprise/training-api/
 - https://github.com/garmin/connect-personal-api-python
+- https://pypi.org/project/garmin-connect-personal-api-python/
+- https://pypi.org/project/garmin-fit-sdk/
 - https://github.com/cyberjunky/python-garminconnect
 - https://the5krunner.com/2026/10/22/garmin-personal-api/
 - https://the5krunner.com/2026/10/14/garmin-api-intervals-third-party-apps/
@@ -349,3 +359,6 @@ Labels: (Garmin) from Garmin's own pages, (press) from news or vendor write-ups,
 - 2026-11-21 (v2): D8 to D11 added. Enrichment is type-driven (one row per activity and type, with user-defined types); shoes stay in Garmin; races are not stored for now; Python confirmed, and the app runs locally in Docker Compose.
 - 2026-11-21 (v3): D12 to D14 added. The watch is a Forerunner 965; history is 3 to 4 years at no more than 3 to 4 runs a week; enrichment is for new runs only; export is Markdown with a JSON option; the repo is private for now but built as if it could go public, to be revisited in about a year depending on how Garmin's API evolves. Seed enrichment types stay as proposed until confirmed.
 - 2026-11-21 (v4): Review fixes. D3 reworded to API-first with the export only if needed (matching M6). The stack's test fixtures are now synthetic only (the old wording contradicted D14). `.gitignore` moved to the start of Phase 0, before any real data is fetched. `runlog backup` moved into M4 because enrichment can't be re-fetched. D15 added (all activity types stored with `is_run`) and D16 added (sync never deletes). Host and Origin checks added for the local web UI.
+- 2026-11-21: `.gitignore` and `.dockerignore` added. Garmin's Swagger docs read: API host confirmed, and the schema lists splits, training effect, training load and the self-evaluation fields (appendix updated). No decisions changed.
+- 2026-11-21 (v5): D17 added. The official Garmin Personal API wrapper is used from Phase 0 onwards, behind our own adapter. Its PyPI package was checked against Garmin's GitHub organisation first. D4 reworded (JSON is stored as decoded, FIT zips byte for byte), the key variable is `GARMIN_PERSONAL_API_KEY`, and a wrapper risk row was added.
+- 2026-11-21: Phase 0 partial results. The key works, and the activity list reaches the account's first activity, so the account export is optional and M6's importer is skipped (D3's fallback isn't needed). The probe script was run for `check`, `types` and `history`. `is_run` will use an explicit type list (see M3).

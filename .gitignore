@@ -1,1 +1,31 @@
+# Editor and OS
 .idea/
+.DS_Store
+
+# Secrets: never commit (the repo may go public, see D14 in docs/PLAN.md)
+.env
+.env.*
+!.env.example
+
+# Personal data: database, raw Garmin files, spike output, backups
+data/
+*.db
+*.db-journal
+*.sqlite3
+
+# Garmin file types, in case one lands outside data/
+# (synthetic test fixtures are the only exception)
+*.fit
+*.gpx
+*.tcx
+*.zip
+!tests/fixtures/**/*.fit
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/

@@ -1,0 +1,22 @@
+# Keep secrets and personal data out of the image (the build context is sent to Docker)
+.env*
+data/
+*.db
+*.db-journal
+*.sqlite3
+*.fit
+*.gpx
+*.tcx
+*.zip
+
+# Not needed in the image
+.git
+.idea
+.DS_Store
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
