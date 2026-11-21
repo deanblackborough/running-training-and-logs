@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -94,3 +94,61 @@ def test_a_failed_write_keeps_the_old_file_and_cleans_up(store, monkeypatch):
 def test_activity_ids_must_be_positive_numbers(store, bad_id):
     with pytest.raises((ValueError, TypeError)):
         store.activity_dir(bad_id)
+
+
+# ---------------------------------------------------------------- reading it back
+
+
+def test_activity_ids_are_listed_in_order_and_only_real_ones(store):
+    store.save_activity_summary(300, {})
+    store.save_activity_summary(5, {})
+    store.save_activity_detail(7, {})  # a folder without a summary doesn't count
+    (store.root / "activities" / "not-an-id").mkdir()
+    (store.root / "activities" / "stray-file.txt").write_text("x", encoding="utf-8")
+    assert store.activity_ids() == [5, 300]
+
+
+def test_an_empty_store_lists_nothing(store):
+    assert store.activity_ids() == []
+    assert store.wellness_days() == []
+
+
+def test_saved_files_can_be_read_back(store):
+    store.save_activity_summary(1, {"activityName": "Parkrun à Saint-Étienne"})
+    store.save_activity_detail(1, {"summaryDTO": {"distance": 5000.0}})
+    zip_bytes = make_zip(b"exact")
+    store.save_activity_file(1, zip_bytes)
+    assert store.read_activity_summary(1) == {"activityName": "Parkrun à Saint-Étienne"}
+    assert store.read_activity_detail(1) == {"summaryDTO": {"distance": 5000.0}}
+    assert store.read_activity_file(1) == zip_bytes
+
+
+def test_missing_optional_files_read_as_none(store):
+    store.save_activity_summary(1, {})
+    assert store.read_activity_detail(1) is None
+    assert store.read_activity_file(1) is None
+
+
+def test_a_json_file_that_is_not_an_object_is_refused(store):
+    store.save_activity_summary(1, {})
+    (store.activity_dir(1) / "summary.json").write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON object"):
+        store.read_activity_summary(1)
+
+
+def test_wellness_days_are_listed_in_order_and_read_back(store):
+    store.save_wellness_day(date(2026, 11, 3), {"a": 1})
+    store.save_wellness_day(date(2026, 11, 1), {"b": 2})
+    (store.root / "wellness" / "notes.txt").write_text("x", encoding="utf-8")
+    assert store.wellness_days() == [date(2026, 11, 1), date(2026, 11, 3)]
+    assert store.read_wellness_day(date(2026, 11, 1)) == {"b": 2}
+
+
+def test_the_saved_time_is_the_files_modification_time_in_utc(store):
+    store.save_activity_summary(1, {})
+    store.save_wellness_day(date(2026, 11, 1), {})
+    moment = datetime(2026, 11, 20, 12, 30, 15, tzinfo=UTC)
+    for path in (store.activity_dir(1) / "summary.json", store.wellness_path(date(2026, 11, 1))):
+        os.utime(path, (moment.timestamp(), moment.timestamp()))
+    assert store.activity_saved_at(1) == moment
+    assert store.wellness_saved_at(date(2026, 11, 1)) == moment

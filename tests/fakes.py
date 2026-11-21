@@ -45,6 +45,51 @@ def make_zip(content: bytes = b"not a real FIT file") -> bytes:
     return buffer.getvalue()
 
 
+def make_full_summary(activity_id: int, type_key: str = "running", **overrides) -> dict:
+    """A list entry with every field parse maps, made up. Pass overrides to change a field."""
+    summary = {
+        "activityId": activity_id,
+        "activityName": "Synthetic run",
+        "startTimeLocal": "2026-11-01 08:30:00",
+        "startTimeGMT": "2026-11-01 07:30:00",
+        "activityType": {"typeKey": type_key},
+        "distance": 8123.4,
+        "duration": 2700.5,
+        "elapsedDuration": 2800.0,
+        "movingDuration": 2690.0,
+        "elevationGain": 55.0,
+        "averageHR": 151.4,
+        "maxHR": 172.0,
+        "averageRunningCadenceInStepsPerMinute": 160.5,
+        "aerobicTrainingEffect": 3.1,
+        "anaerobicTrainingEffect": 0.4,
+        "activityTrainingLoad": 120.0,
+    }
+    summary.update(overrides)
+    return summary
+
+
+def make_full_wellness_day(day: str) -> dict:
+    """One day of raw wellness data, grouped by kind as the raw store keeps it. All made up."""
+    return {
+        "sleep": {
+            "calendarDate": day,
+            "sleepTimeSeconds": 27000,
+            "sleepScores": {"overall": {"value": 81, "qualifierKey": "GOOD"}},
+        },
+        "hrv": {"calendarDate": day, "lastNightAvg": 41, "weeklyAvg": 43, "status": "BALANCED"},
+        "body_battery": {"date": day, "charged": 50, "drained": 45},
+        "vo2max": {"generic": {"calendarDate": day, "vo2MaxValue": 51.0}, "cycling": None},
+        "daily_summary": {
+            "calendarDate": day,
+            "heartRate": {"minValue": 44, "maxValue": 160, "restingValue": 49},
+            "stress": {"avgLevel": 28},
+            "bodyBattery": {"minValue": 12, "maxValue": 91},
+            "movement": {"steps": {"value": 9876, "goal": 8000}},
+        },
+    }
+
+
 def sleep_entry(day: str) -> dict:
     return {"calendarDate": day, "sleepTimeSeconds": 27000}
 

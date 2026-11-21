@@ -92,6 +92,31 @@ def cmd_fetch(settings: Settings, args: argparse.Namespace) -> int:
     return 1 if result.failures else 0
 
 
+def cmd_parse(settings: Settings, args: argparse.Namespace) -> int:
+    """Turn the raw files in data/raw/ into database rows. Safe to repeat."""
+    # Imported here so the other commands start fast and don't need the FIT library.
+    from runlog.raw_store import RawStore
+    from runlog.sync.parse import parse_all
+
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with closing(connect(settings.db_path)) as conn:
+            migrate(conn)  # so parse also works on a fresh clone
+            result = parse_all(conn, RawStore(settings.raw_dir))
+    except MigrationError as error:
+        print(f"Could not set up the database: {error}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Activities: {result.activities} parsed ({result.runs} runs; laps read for "
+        f"{result.runs_with_laps}, {result.runs_without_file} had no file). "
+        f"Wellness: {result.wellness_days} days. Database: {settings.db_path}"
+    )
+    for failure in result.failures:
+        print(f"Problem: {failure}", file=sys.stderr)
+    return 1 if result.failures else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="runlog", description="Personal running log.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -107,6 +132,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="download details and files again, even if they are already saved",
     )
     fetch.set_defaults(func=cmd_fetch)
+
+    parse = commands.add_parser("parse", help="turn the raw files in data/raw/ into database rows")
+    parse.set_defaults(func=cmd_parse)
 
     serve = commands.add_parser("serve", help="run the web app")
     serve.add_argument("--host", default="127.0.0.1", help="default 127.0.0.1 (this machine only)")

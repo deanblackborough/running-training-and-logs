@@ -12,7 +12,7 @@ them into tests or docs.
 
 import json
 import os
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,32 @@ class RawStore:
     def has_activity_file(self, activity_id: int) -> bool:
         return (self.activity_dir(activity_id) / "original.zip").exists()
 
+    def activity_ids(self) -> list[int]:
+        """The ids of every activity with a saved summary, in ascending order."""
+        folder = self.root / "activities"
+        if not folder.is_dir():
+            return []
+        return sorted(
+            int(entry.name)
+            for entry in folder.iterdir()
+            if entry.name.isdecimal() and (entry / "summary.json").exists()
+        )
+
+    def read_activity_summary(self, activity_id: int) -> dict[str, Any]:
+        return self._read_json(self.activity_dir(activity_id) / "summary.json")
+
+    def read_activity_detail(self, activity_id: int) -> dict[str, Any] | None:
+        path = self.activity_dir(activity_id) / "detail.json"
+        return self._read_json(path) if path.exists() else None
+
+    def read_activity_file(self, activity_id: int) -> bytes | None:
+        path = self.activity_dir(activity_id) / "original.zip"
+        return path.read_bytes() if path.exists() else None
+
+    def activity_saved_at(self, activity_id: int) -> datetime:
+        """When Garmin last confirmed the activity: the summary file is rewritten on every fetch."""
+        return self._modified(self.activity_dir(activity_id) / "summary.json")
+
     # ------------------------------------------------------------ wellness
 
     def wellness_path(self, day: date) -> Path:
@@ -55,6 +81,30 @@ class RawStore:
 
     def save_wellness_day(self, day: date, data: dict[str, Any]) -> None:
         self._write_json(self.wellness_path(day), data)
+
+    def wellness_days(self) -> list[date]:
+        """Every day with a saved wellness file, in ascending order."""
+        folder = self.root / "wellness"
+        if not folder.is_dir():
+            return []
+        return sorted(date.fromisoformat(entry.stem) for entry in folder.glob("????-??-??.json"))
+
+    def read_wellness_day(self, day: date) -> dict[str, Any]:
+        return self._read_json(self.wellness_path(day))
+
+    def wellness_saved_at(self, day: date) -> datetime:
+        return self._modified(self.wellness_path(day))
+
+    # ------------------------------------------------------------ reading
+
+    def _read_json(self, path: Path) -> dict[str, Any]:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError(f"{path.name} does not hold a JSON object")
+        return data
+
+    def _modified(self, path: Path) -> datetime:
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).replace(microsecond=0)
 
     # ------------------------------------------------------------ writing
 

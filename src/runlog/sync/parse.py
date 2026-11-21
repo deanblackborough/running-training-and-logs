@@ -1,0 +1,306 @@
+"""Turn the raw files in data/raw/ into database rows (the `runlog parse` command).
+
+This only ever writes the Garmin-sourced tables: activities, laps and wellness_daily. It never
+touches enrichments (plan decision D5), so parsing again can't change a note or a rating.
+
+Parsing is safe to repeat. Activities and wellness days are upserted by their Garmin id or date,
+and an activity's laps are replaced as a whole inside the same transaction. Fields Garmin didn't
+send become NULL instead of an error. Each activity is saved on its own, so one broken file
+doesn't stop the rest.
+"""
+
+import logging
+import re
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any
+
+from runlog.garmin.fit import FitError, Lap, fit_from_zip, parse_laps
+from runlog.raw_store import RawStore
+from runlog.run_types import is_run_type
+
+log = logging.getLogger(__name__)
+
+# Every column parse fills in (the id, source and timestamps are handled separately).
+ACTIVITY_COLUMNS = (
+    "start_time_utc",
+    "local_date",
+    "type",
+    "is_run",
+    "garmin_name",
+    "distance_m",
+    "duration_s",
+    "elapsed_s",
+    "avg_hr",
+    "max_hr",
+    "avg_cadence",
+    "elev_gain_m",
+    "aerobic_training_effect",
+    "anaerobic_training_effect",
+    "training_load",
+)
+
+WELLNESS_COLUMNS = (
+    "resting_hr",
+    "hrv_last_night",
+    "hrv_weekly_avg",
+    "hrv_status",
+    "sleep_duration_s",
+    "sleep_score",
+    "body_battery_high",
+    "body_battery_low",
+    "stress_avg",
+    "vo2max",
+    "steps",
+)
+
+
+def _upsert_sql(table: str, key: str, columns: tuple[str, ...]) -> str:
+    """SQL that inserts a row, or updates it if the key already exists.
+
+    The names all come from the constants above, never from data. Columns that are not listed
+    are left alone when a row is updated: first_seen_at and missing_from_garmin_at for activities,
+    and `source`, which defaults to 'api' on insert.
+    """
+    names = [key, *columns, "last_synced_at"]
+    placeholders = ", ".join(f":{name}" for name in names)
+    updates = ", ".join(f"{name} = excluded.{name}" for name in [*columns, "last_synced_at"])
+    return (
+        f"INSERT INTO {table} ({', '.join(names)}) VALUES ({placeholders})"
+        f" ON CONFLICT ({key}) DO UPDATE SET {updates}"
+    )
+
+
+_UPSERT_ACTIVITY = _upsert_sql("activities", "garmin_activity_id", ACTIVITY_COLUMNS)
+_UPSERT_WELLNESS = _upsert_sql("wellness_daily", "date", WELLNESS_COLUMNS)
+
+_TIMESTAMP = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})")
+
+
+class ParseError(ValueError):
+    """A raw file is missing something the database can't do without."""
+
+
+@dataclass
+class ParseResult:
+    activities: int = 0
+    runs: int = 0
+    runs_with_laps: int = 0  # runs whose laps were read from the FIT file
+    runs_without_file: int = 0
+    wellness_days: int = 0
+    failures: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- activities
+
+
+def activity_row(summary: dict[str, Any], detail: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Map one activity's raw JSON to database columns.
+
+    The summary (Garmin's list entry) is used first. The detail JSON fills any gaps. Anything
+    missing becomes None. Only an id, a start time and a type are required.
+    """
+    activity_id = summary.get("activityId")
+    if not isinstance(activity_id, int) or isinstance(activity_id, bool):
+        raise ParseError("the summary has no numeric activityId")
+    detail = detail or {}
+    inner = detail.get("summaryDTO") or {}
+
+    def pick(summary_key: str, detail_key: str | None = None) -> Any:
+        value = summary.get(summary_key)
+        return value if value is not None else inner.get(detail_key or summary_key)
+
+    start = _parse_timestamp(pick("startTimeGMT"))
+    local = _parse_timestamp(pick("startTimeLocal"))
+    if start is None or local is None:
+        raise ParseError("the activity has no usable start time")
+    type_key = (summary.get("activityType") or detail.get("activityTypeDTO") or {}).get("typeKey")
+    if not isinstance(type_key, str) or not type_key:
+        raise ParseError("the activity has no type")
+
+    name = summary.get("activityName")
+    return {
+        "garmin_activity_id": activity_id,
+        "start_time_utc": f"{start[0]}T{start[1]}Z",
+        "local_date": local[0],
+        "type": type_key,
+        "is_run": int(is_run_type(type_key)),
+        "garmin_name": name if isinstance(name, str) else None,
+        "distance_m": _number(pick("distance")),
+        "duration_s": _number(pick("duration")),
+        "elapsed_s": _number(pick("elapsedDuration")),
+        "avg_hr": _whole(pick("averageHR")),
+        "max_hr": _whole(pick("maxHR")),
+        # Steps per minute, both feet. Only runs have it under this name.
+        "avg_cadence": _number(pick("averageRunningCadenceInStepsPerMinute", "averageRunCadence")),
+        "elev_gain_m": _number(pick("elevationGain")),
+        "aerobic_training_effect": _number(pick("aerobicTrainingEffect", "trainingEffect")),
+        "anaerobic_training_effect": _number(pick("anaerobicTrainingEffect")),
+        "training_load": _number(pick("activityTrainingLoad")),
+    }
+
+
+def upsert_activity(conn: sqlite3.Connection, row: dict[str, Any], synced_at: datetime) -> None:
+    """Insert the activity, or update it if we already have it. first_seen_at is never changed."""
+    conn.execute(_UPSERT_ACTIVITY, {**row, "last_synced_at": _timestamp(synced_at)})
+
+
+def replace_laps(conn: sqlite3.Connection, activity_id: int, laps: list[Lap]) -> None:
+    """Make an activity's saved laps match this list. Laps are derived data, so this is safe.
+
+    Laps are updated in place by their number rather than deleted and re-inserted, so parsing
+    the same file again leaves every row exactly as it was (including its internal id).
+    Only laps beyond the end of the new list are deleted.
+    """
+    conn.execute(
+        "DELETE FROM laps WHERE activity_id = ? AND lap_index >= ?", (activity_id, len(laps))
+    )
+    conn.executemany(
+        "INSERT INTO laps (activity_id, lap_index, distance_m, duration_s, avg_hr, max_hr,"
+        " avg_cadence, elev_gain_m, is_partial) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT (activity_id, lap_index) DO UPDATE SET"
+        " distance_m = excluded.distance_m, duration_s = excluded.duration_s,"
+        " avg_hr = excluded.avg_hr, max_hr = excluded.max_hr,"
+        " avg_cadence = excluded.avg_cadence, elev_gain_m = excluded.elev_gain_m,"
+        " is_partial = excluded.is_partial",
+        [
+            (
+                activity_id,
+                lap.lap_index,
+                lap.distance_m,
+                lap.duration_s,
+                lap.avg_hr,
+                lap.max_hr,
+                lap.avg_cadence,
+                lap.elev_gain_m,
+                int(lap.is_partial),
+            )
+            for lap in laps
+        ],
+    )
+
+
+# ---------------------------------------------------------------- wellness
+
+
+def wellness_row(day: date, data: dict[str, Any]) -> dict[str, Any]:
+    """Map one day's raw wellness JSON (grouped by kind) to database columns.
+
+    VO2 max is only reported on the days it changes, so most days have none. The value is stored
+    as reported (NULL on the other days). Whoever reads it carries the last value forward.
+    """
+    return {
+        "date": day.isoformat(),
+        "resting_hr": _whole(_dig(data, "daily_summary", "heartRate", "restingValue")),
+        "hrv_last_night": _whole(_dig(data, "hrv", "lastNightAvg")),
+        "hrv_weekly_avg": _whole(_dig(data, "hrv", "weeklyAvg")),
+        "hrv_status": _text(_dig(data, "hrv", "status")),
+        "sleep_duration_s": _whole(_dig(data, "sleep", "sleepTimeSeconds")),
+        "sleep_score": _whole(_dig(data, "sleep", "sleepScores", "overall", "value")),
+        "body_battery_high": _whole(_dig(data, "daily_summary", "bodyBattery", "maxValue")),
+        "body_battery_low": _whole(_dig(data, "daily_summary", "bodyBattery", "minValue")),
+        "stress_avg": _whole(_dig(data, "daily_summary", "stress", "avgLevel")),
+        "vo2max": _number(_dig(data, "vo2max", "generic", "vo2MaxValue")),
+        "steps": _whole(_dig(data, "daily_summary", "movement", "steps", "value")),
+    }
+
+
+def upsert_wellness(conn: sqlite3.Connection, row: dict[str, Any], synced_at: datetime) -> None:
+    conn.execute(_UPSERT_WELLNESS, {**row, "last_synced_at": _timestamp(synced_at)})
+
+
+# ---------------------------------------------------------------- the whole raw store
+
+
+def parse_all(conn: sqlite3.Connection, store: RawStore) -> ParseResult:
+    """Parse every activity and wellness day in the raw store into the database."""
+    result = ParseResult()
+
+    for activity_id in store.activity_ids():
+        try:
+            _parse_activity(conn, store, activity_id, result)
+        except (ValueError, OSError, sqlite3.Error) as error:
+            result.failures.append(f"activity {activity_id}: {error}")
+            log.warning("Activity %s could not be parsed: %s", activity_id, error)
+
+    for day in store.wellness_days():
+        try:
+            row = wellness_row(day, store.read_wellness_day(day))
+            with conn:
+                upsert_wellness(conn, row, store.wellness_saved_at(day))
+            result.wellness_days += 1
+        except (ValueError, OSError, sqlite3.Error) as error:
+            result.failures.append(f"wellness {day}: {error}")
+            log.warning("Wellness day %s could not be parsed: %s", day, error)
+
+    return result
+
+
+def _parse_activity(
+    conn: sqlite3.Connection, store: RawStore, activity_id: int, result: ParseResult
+) -> None:
+    row = activity_row(
+        store.read_activity_summary(activity_id), store.read_activity_detail(activity_id)
+    )
+    if row["garmin_activity_id"] != activity_id:
+        raise ParseError(
+            f"the summary is for activity {row['garmin_activity_id']}, not {activity_id}"
+        )
+
+    laps: list[Lap] | None = None  # None means "leave the laps already in the database alone"
+    if row["is_run"]:
+        zip_bytes = store.read_activity_file(activity_id)
+        if zip_bytes is None:
+            result.runs_without_file += 1
+        else:
+            try:
+                laps = parse_laps(fit_from_zip(zip_bytes))
+            except FitError as error:
+                # The activity itself is still saved. Only its laps are skipped.
+                result.failures.append(f"activity {activity_id} laps: {error}")
+                log.warning("Activity %s: could not read the laps: %s", activity_id, error)
+
+    with conn:  # one transaction: the activity and its laps are saved together or not at all
+        upsert_activity(conn, row, store.activity_saved_at(activity_id))
+        if laps is not None:
+            replace_laps(conn, activity_id, laps)
+
+    result.activities += 1
+    result.runs += row["is_run"]
+    result.runs_with_laps += laps is not None
+
+
+# ---------------------------------------------------------------- small helpers
+
+
+def _parse_timestamp(value: Any) -> tuple[str, str] | None:
+    """Split '2026-11-21 10:45:00' or '2026-11-21T10:45:00.0' into ('2026-11-21', '10:45:00')."""
+    match = _TIMESTAMP.match(value) if isinstance(value, str) else None
+    return (match.group(1), match.group(2)) if match else None
+
+
+def _timestamp(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _dig(data: Any, *keys: str) -> Any:
+    """Follow a path of keys through nested objects. Gives None if any step is missing."""
+    for key in keys:
+        if not isinstance(data, dict):
+            return None
+        data = data.get(key)
+    return data
+
+
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _whole(value: Any) -> int | None:
+    number = _number(value)
+    return None if number is None else round(number)
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None

@@ -1,8 +1,10 @@
 import pytest
 
-from fakes import FakeSource, fake_open_source, make_activity
+from fakes import FakeSource, fake_open_source, make_activity, make_full_summary
+from fit_factory import lap, make_fit_zip
 from runlog.cli import main
 from runlog.garmin import GarminAuthError
+from runlog.raw_store import RawStore
 
 
 @pytest.fixture
@@ -118,3 +120,53 @@ def test_fetch_reports_an_authentication_failure_plainly(data_dir, monkeypatch, 
     error = capsys.readouterr().err
     assert "Fetch stopped: Garmin did not accept the API key" in error
     assert "made-up-key" not in error
+
+
+# ---------------------------------------------------------------- parse
+
+
+@pytest.fixture
+def raw_run(data_dir):
+    """A made-up run saved in the raw store of the temporary data folder."""
+    store = RawStore(data_dir / "raw")
+    store.save_activity_summary(11, make_full_summary(11))
+    store.save_activity_detail(11, {"activityId": 11, "summaryDTO": {}})
+    store.save_activity_file(11, make_fit_zip([lap(), lap(distance=9.0, trigger="session_end")]))
+    return store
+
+
+def test_parse_creates_the_database_by_itself_and_fills_it(raw_run, data_dir, capsys):
+    assert main(["parse"]) == 0  # no init-db first: parse sets the database up
+    output = capsys.readouterr().out
+    assert "Activities: 1 parsed (1 runs; laps read for 1, 0 had no file)" in output
+
+    from runlog.config import load_settings
+    from runlog.db import connect
+
+    conn = connect(load_settings().db_path)
+    assert conn.execute("SELECT COUNT(*) FROM activities").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM laps").fetchone()[0] == 2
+    conn.close()
+
+
+def test_parse_can_be_repeated_without_duplicates(raw_run, data_dir):
+    from runlog.config import load_settings
+    from runlog.db import connect
+
+    assert main(["parse"]) == 0
+    assert main(["parse"]) == 0
+    conn = connect(load_settings().db_path)
+    assert conn.execute("SELECT COUNT(*) FROM activities").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM laps").fetchone()[0] == 2
+    conn.close()
+
+
+def test_parse_exits_with_an_error_when_something_could_not_be_parsed(raw_run, data_dir, capsys):
+    raw_run.save_activity_summary(22, make_full_summary(22, startTimeGMT=None))
+    assert main(["parse"]) == 1
+    assert "Problem: activity 22" in capsys.readouterr().err
+
+
+def test_parse_with_nothing_to_parse_is_fine(data_dir, capsys):
+    assert main(["parse"]) == 0
+    assert "Activities: 0 parsed" in capsys.readouterr().out

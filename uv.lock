@@ -222,6 +222,15 @@ wheels = [
 ]
 
 [[package]]
+name = "garmin-fit-sdk"
+version = "21.222.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/04/2fe038a2051b56db96c1d5055830e4266b890790b9e80e4589b1ba0a5aac/garmin_fit_sdk-21.222.0.tar.gz", hash = "sha256:377d422e00051348102bd3c3600685d7ea1b8f4a8ce0daf52e68e6531db2c5a4", size = 219144, upload-time = "2026-11-17T19:45:17.023Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ed/3d/89afff00c6a6b6e107145509d504f66e8f503bd3d50fb1c6a99555b8b38e/garmin_fit_sdk-21.222.0-py3-none-any.whl", hash = "sha256:759ee182ce966b397acc7043b8c472865f236c98b4d73640a000530f506c61b6", size = 240965, upload-time = "2026-11-17T19:45:15.408Z" },
+]
+
+[[package]]
 name = "h11"
 version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -638,6 +647,7 @@ source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "garmin-connect-personal-api-python" },
+    { name = "garmin-fit-sdk" },
     { name = "jinja2" },
     { name = "requests" },
     { name = "uvicorn" },
@@ -654,6 +664,7 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "garmin-connect-personal-api-python", specifier = "==1.1.0" },
+    { name = "garmin-fit-sdk", specifier = "==21.222.0" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "requests", specifier = ">=2.34.2" },
     { name = "uvicorn", specifier = ">=0.54.0" },
