@@ -373,6 +373,43 @@ def cmd_wellness(args):
         time.sleep(args.pause)
 
 
+def count_entries(data):
+    """How many entries came back: the list itself, or the first list inside an object."""
+    if isinstance(data, list):
+        return len(data)
+    if isinstance(data, dict):
+        for value in data.values():
+            if isinstance(value, list):
+                return len(value)
+    return 0
+
+
+def cmd_wellness_limits(args):
+    """How long a date range does each wellness endpoint accept, and does it return one entry per day?"""
+    client, _ = connect()
+    from garmin_personal_api import HttpError
+
+    end = date.today()
+    calls = {
+        "sleep_summaries": client.get_daily_sleep_summaries,
+        "hrv_summaries": client.get_daily_hrv_summaries,
+        "body_battery": client.get_daily_body_battery,
+        "daily_summaries": client.get_daily_summaries,
+        "vo2_max": client.get_daily_vo2_max,  # only reports days where the value changed
+    }
+    for name, call in calls.items():
+        results = []
+        for days in (7, 14, 30, 60, 90, 180, 365):
+            start = end - timedelta(days=days - 1)
+            try:
+                results.append(f"{days}d={count_entries(call(start, end))}")
+            except HttpError as error:
+                results.append(f"{days}d=HTTP {error.status_code}")
+                break  # longer ranges will not work either
+            time.sleep(args.pause)
+        print(f"{name}: {'  '.join(results)}")
+
+
 # ---------------------------------------------------------------- entry point
 
 
@@ -411,6 +448,8 @@ def build_parser():
     wellness = add("wellness", cmd_wellness, "pull recent wellness data and record the shapes")
     wellness.add_argument("--days", type=int, default=7)
     wellness.add_argument("--pause", type=float, default=0.5, help="seconds between calls")
+    limits = add("wellness-limits", cmd_wellness_limits, "find the longest date range each wellness endpoint accepts")
+    limits.add_argument("--pause", type=float, default=0.5, help="seconds between calls")
     return parser
 
 
