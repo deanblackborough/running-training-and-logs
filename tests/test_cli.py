@@ -1,0 +1,120 @@
+import pytest
+
+from fakes import FakeSource, fake_open_source, make_activity
+from runlog.cli import main
+from runlog.garmin import GarminAuthError
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    """Point the CLI at a temporary data folder via the environment, as Docker does."""
+    folder = tmp_path / "data"
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(folder))
+    return folder
+
+
+def test_init_db_creates_the_database(data_dir, capsys):
+    assert main(["init-db"]) == 0
+    assert (data_dir / "runlog.db").exists()
+    output = capsys.readouterr().out
+    assert "Applied 2 migration(s)" in output
+    assert str(data_dir / "runlog.db") in output
+
+
+def test_init_db_can_be_repeated(data_dir, capsys):
+    main(["init-db"])
+    capsys.readouterr()
+    assert main(["init-db"]) == 0
+    assert "already up to date" in capsys.readouterr().out
+
+
+def test_a_settings_problem_stops_the_command_with_a_message(data_dir, monkeypatch, capsys):
+    monkeypatch.setenv("RUNLOG_LOG_LEVEL", "LOUD")
+    assert main(["init-db"]) == 2
+    assert "RUNLOG_LOG_LEVEL" in capsys.readouterr().err
+    assert not data_dir.exists()  # nothing was created
+
+
+def test_a_command_is_required():
+    with pytest.raises(SystemExit) as stopped:
+        main([])
+    assert stopped.value.code == 2
+
+
+# ---------------------------------------------------------------- fetch
+
+
+@pytest.fixture
+def fake_garmin(monkeypatch, data_dir):
+    """Make `runlog fetch` use a fake Garmin source instead of the real one.
+
+    Returns the fake source, plus a list that records how open_source was called.
+    """
+    monkeypatch.setenv("GARMIN_PERSONAL_API_KEY", "made-up-key")
+    source = FakeSource(activities=[make_activity(11), make_activity(22)])
+    opened = []
+
+    def open_fake(api_key, token_file, **kwargs):
+        opened.append((api_key, token_file, kwargs))
+        return fake_open_source(source)
+
+    monkeypatch.setattr("runlog.garmin.open_source", open_fake)
+    source.opened = opened
+    return source
+
+
+def test_fetch_saves_raw_files_and_reports(fake_garmin, data_dir, capsys):
+    assert main(["fetch", "--days", "7"]) == 0
+    assert (data_dir / "raw" / "activities" / "11" / "original.zip").exists()
+    assert (data_dir / "raw" / "activities" / "22" / "detail.json").exists()
+    output = capsys.readouterr().out
+    assert "2 listed, 2 new" in output
+    assert "made-up-key" not in output  # the key is never printed
+
+
+def test_fetch_uses_the_key_the_token_file_and_the_throttle_from_settings(
+    fake_garmin, data_dir, monkeypatch
+):
+    monkeypatch.setenv("RUNLOG_GARMIN_THROTTLE_SECONDS", "0.5")
+    main(["fetch"])
+    api_key, token_file, kwargs = fake_garmin.opened[0]
+    assert api_key == "made-up-key"
+    assert token_file == data_dir / "bearer-token.json"
+    assert kwargs == {"throttle_s": 0.5}
+
+
+def test_fetch_defaults_to_56_days(fake_garmin):
+    main(["fetch"])
+    start, end = fake_garmin.listed_window
+    assert (end - start).days == 55
+
+
+def test_fetch_without_a_key_explains_what_to_do(data_dir, monkeypatch, capsys):
+    monkeypatch.delenv("GARMIN_PERSONAL_API_KEY", raising=False)
+    assert main(["fetch"]) == 2
+    assert "GARMIN_PERSONAL_API_KEY" in capsys.readouterr().err
+    assert not data_dir.exists()
+
+
+def test_fetch_rejects_a_silly_number_of_days(fake_garmin, capsys):
+    assert main(["fetch", "--days", "0"]) == 2
+    assert "at least 1" in capsys.readouterr().err
+
+
+def test_fetch_exits_with_an_error_when_some_downloads_failed(fake_garmin, capsys):
+    fake_garmin.detail_fails = {11}
+    assert main(["fetch"]) == 1
+    assert "Problem: activity 11 detail" in capsys.readouterr().err
+
+
+def test_fetch_reports_an_authentication_failure_plainly(data_dir, monkeypatch, capsys):
+    monkeypatch.setenv("GARMIN_PERSONAL_API_KEY", "made-up-key")
+
+    def refuse(*args, **kwargs):
+        raise GarminAuthError("Garmin did not accept the API key (HTTP 401).")
+
+    monkeypatch.setattr("runlog.garmin.open_source", refuse)
+    assert main(["fetch"]) == 1
+    error = capsys.readouterr().err
+    assert "Fetch stopped: Garmin did not accept the API key" in error
+    assert "made-up-key" not in error

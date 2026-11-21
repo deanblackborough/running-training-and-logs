@@ -1,0 +1,171 @@
+"""Fakes and synthetic data for the Garmin tests. Every value in here is made up.
+
+Never paste real Garmin responses into the tests: they hold names, coordinates and device serials.
+"""
+
+import io
+import zipfile
+from contextlib import contextmanager
+from datetime import date
+from typing import Any
+
+from garmin_personal_api import HttpError
+
+from runlog.garmin import GarminAuthError, GarminError, GarminHttpError, GarminNoFileError
+
+# ---------------------------------------------------------------- synthetic Garmin data
+
+
+def http_error(status: int) -> HttpError:
+    return HttpError(
+        status_code=status, method="GET", url="https://example.invalid/x", response_text=""
+    )
+
+
+def make_activity(activity_id: int, day: str = "2026-11-01", type_key: str = "running") -> dict:
+    """One item as it appears in Garmin's activity list (only the fields we use)."""
+    return {
+        "activityId": activity_id,
+        "activityName": "Synthetic run",
+        "startTimeLocal": f"{day} 07:30:00",
+        "activityType": {"typeKey": type_key},
+        "distance": 8000.0,
+        "duration": 2700.0,
+    }
+
+
+def make_detail(activity_id: int) -> dict:
+    return {"activityId": activity_id, "summaryDTO": {"distance": 8000.0}, "splitSummaries": []}
+
+
+def make_zip(content: bytes = b"not a real FIT file") -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("activity.fit", content)
+    return buffer.getvalue()
+
+
+def sleep_entry(day: str) -> dict:
+    return {"calendarDate": day, "sleepTimeSeconds": 27000}
+
+
+def hrv_entry(day: str) -> dict:
+    return {"calendarDate": day, "lastNightAvg": 40}
+
+
+def battery_entry(day: str) -> dict:
+    return {"date": day, "charged": 50, "drained": 45}
+
+
+def vo2_entry(day: str) -> dict:
+    return {"generic": {"calendarDate": day, "vo2MaxValue": 50.0}, "cycling": None}
+
+
+def summary_entry(day: str) -> dict:
+    return {"calendarDate": day, "heartRate": {"restingValue": 50}}
+
+
+# ---------------------------------------------------------------- fakes
+
+
+class FakeClock:
+    """A clock that only moves when something sleeps, so tests never really wait."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.sleeps: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class FakeWrapperClient:
+    """Stands in for Garmin's GarminPersonalApiClient.
+
+    Give it scripted replies, for example get_activity=[http_error(503), {"summaryDTO": {}}].
+    Each call plays the next reply; the last reply repeats. A reply that is an exception is raised.
+    """
+
+    def __init__(self, **scripts: list[Any]) -> None:
+        self._scripts = {name: list(replies) for name, replies in scripts.items()}
+        self.calls: list[tuple[str, tuple, dict]] = []
+        self.tokens: list[str] = []
+        self.closed = False
+
+    def __getattr__(self, name: str):
+        if name.startswith("_") or name not in self._scripts:
+            raise AttributeError(name)
+
+        def reply(*args: Any, **kwargs: Any) -> Any:
+            self.calls.append((name, args, kwargs))
+            replies = self._scripts[name]
+            item = replies.pop(0) if len(replies) > 1 else replies[0]
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        return reply
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info: Any) -> None:
+        self.close()
+
+    def update_bearer_token(self, token: str) -> None:
+        self.tokens.append(token)
+
+    def close(self) -> None:
+        self.closed = True
+
+    def calls_to(self, name: str) -> list[tuple[tuple, dict]]:
+        return [(args, kwargs) for called, args, kwargs in self.calls if called == name]
+
+
+class FakeSource:
+    """A fake GarminSource for the fetch tests."""
+
+    def __init__(self, activities=None, wellness=None) -> None:
+        self.activities: list[dict] = activities or []
+        self.wellness: dict[date, dict] = wellness or {}
+        self.detail_fails: set[int] = set()
+        self.no_file: set[int] = set()
+        self.auth_fails = False
+        self.wellness_error: GarminError | None = None
+        self.listed_window: tuple | None = None
+        self.detail_calls: list[int] = []
+        self.file_calls: list[int] = []
+
+    def list_activities(self, *, start_date=None, end_date=None):
+        self.listed_window = (start_date, end_date)
+        yield from self.activities
+
+    def activity_detail(self, activity_id: int) -> dict:
+        self.detail_calls.append(activity_id)
+        if self.auth_fails:
+            raise GarminAuthError("refused")
+        if activity_id in self.detail_fails:
+            raise GarminHttpError("detail broke", 500)
+        return make_detail(activity_id)
+
+    def activity_file(self, activity_id: int) -> bytes:
+        self.file_calls.append(activity_id)
+        if activity_id in self.no_file:
+            raise GarminNoFileError("no file")
+        return make_zip(f"file for {activity_id}".encode())
+
+    def wellness_days(self, start: date, end: date) -> dict[date, dict]:
+        self.wellness_window = (start, end)
+        if self.wellness_error:
+            raise self.wellness_error
+        return self.wellness
+
+
+@contextmanager
+def fake_open_source(source: FakeSource):
+    """Replaces runlog.garmin.open_source in the CLI tests."""
+    yield source

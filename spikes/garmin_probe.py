@@ -98,7 +98,9 @@ def populated(mapping):
 
 
 def wrapped(label, names):
-    return textwrap.fill(", ".join(names), width=100, initial_indent=f"  {label}: ", subsequent_indent="    ")
+    return textwrap.fill(
+        ", ".join(names), width=100, initial_indent=f"  {label}: ", subsequent_indent="    "
+    )
 
 
 def save_json(name, data):
@@ -160,7 +162,9 @@ def connect():
     session = requests.Session()
     session.hooks["response"].append(log_response)
     # The wrapper caches the 24-hour token in a file. Keep it inside data/spike/.
-    authenticator = PersonalApiAuthenticator(session=session, bearer_token_cache_file=SPIKE_DIR / "bearer-token.json")
+    authenticator = PersonalApiAuthenticator(
+        session=session, bearer_token_cache_file=SPIKE_DIR / "bearer-token.json"
+    )
     token = authenticator.obtain_token(api_key)
     return GarminPersonalApiClient(token.access_token, session=session), token
 
@@ -171,7 +175,9 @@ def activity_rows(activities):
     for item in activities:
         type_info = item.get("activityType") or item.get("activityTypeDTO") or {}
         start = item.get("startTimeLocal") or (item.get("summaryDTO") or {}).get("startTimeLocal")
-        rows.append({"id": item.get("activityId"), "type": type_info.get("typeKey"), "start": start})
+        rows.append(
+            {"id": item.get("activityId"), "type": type_info.get("typeKey"), "start": start}
+        )
     return rows
 
 
@@ -197,7 +203,11 @@ def print_activity_summary(activities, reached_end):
     ids = [row["id"] for row in rows]
     starts = sorted(row["start"] for row in rows if row["start"])
     print(f"\nTotal activities: {len(rows)} ({len(set(ids))} unique ids)")
-    print("Reached the end of the list" if reached_end else "STOPPED EARLY (hit --max-pages); there may be more")
+    print(
+        "Reached the end of the list"
+        if reached_end
+        else "STOPPED EARLY (hit --max-pages); there may be more"
+    )
     if starts:
         print(f"Earliest: {starts[0][:10]}   Latest: {starts[-1][:10]}")
     by_year = Counter(row["start"][:4] for row in rows if row["start"])
@@ -213,7 +223,9 @@ def cmd_check(args):
     """Can we exchange the key for a token?"""
     _, token = connect()
     hours = (token.expires_at - time.time()) / 3600
-    print(f"Token exchange worked. The token has {hours:.1f} hours left (the token itself is never printed).")
+    print(
+        f"Token exchange worked. The token has {hours:.1f} hours left (the token itself is never printed)."
+    )
 
 
 def cmd_types(args):
@@ -222,7 +234,13 @@ def cmd_types(args):
     types = client.get_activity_types()
     save_json("activity_types.json", types)
     # The real response is a list of {"key": ...} objects. typeKey is accepted too, in case the shape varies.
-    keys = sorted({t.get("key") or t.get("typeKey") for t in types if isinstance(t, dict) and (t.get("key") or t.get("typeKey"))})
+    keys = sorted(
+        {
+            t.get("key") or t.get("typeKey")
+            for t in types
+            if isinstance(t, dict) and (t.get("key") or t.get("typeKey"))
+        }
+    )
     print(f"{len(keys)} activity types. Saved to data/spike/activity_types.json")
     print(wrapped("keys containing 'run'", [k for k in keys if "run" in k]))
     print(wrapped("all keys", keys))
@@ -236,11 +254,15 @@ def cmd_recent(args):
         sys.exit(f"Unexpected or empty result: {type(activities).__name__}")
     save_json("activities_recent.json", activities)
     lines = save_shape("activities_recent", activities)
-    print(f"{len(activities)} activities. Saved raw JSON and a {lines}-line shape file in data/spike/")
+    print(
+        f"{len(activities)} activities. Saved raw JSON and a {lines}-line shape file in data/spike/"
+    )
     for item, row in zip(activities, activity_rows(activities)):
         km = (item.get("distance") or 0) / 1000
         minutes = (item.get("duration") or 0) / 60
-        print(f"  id {row['id']}  {row['type']}  {str(row['start'])[:16]}  {km:.2f} km  {minutes:.1f} min")
+        print(
+            f"  id {row['id']}  {row['type']}  {str(row['start'])[:16]}  {km:.2f} km  {minutes:.1f} min"
+        )
     print(wrapped("fields with a value in the first item", populated(activities[0])))
 
 
@@ -261,10 +283,14 @@ def cmd_detail(args):
     print(f"  activity type: {type_info.get('typeKey')}")
     print(f"  summaryDTO: {len(summary)} fields, {len(populated(summary))} with a value")
     print(wrapped("with a value", populated(summary)))
-    print("  Self evaluation and training fields (null = present but empty, MISSING = not returned):")
+    print(
+        "  Self evaluation and training fields (null = present but empty, MISSING = not returned):"
+    )
     for field in SELF_EVAL_FIELDS + TRAINING_FIELDS:
         print(f"    {field}: {summary.get(field, 'MISSING')!r}")
-    print(f"  splitSummaries: {len(splits)} items; splitType counts: {dict(Counter(s.get('splitType') for s in splits))}")
+    print(
+        f"  splitSummaries: {len(splits)} items; splitType counts: {dict(Counter(s.get('splitType') for s in splits))}"
+    )
     if splits:
         print(wrapped("first split, fields with a value", populated(splits[0])))
 
@@ -295,7 +321,9 @@ def cmd_fit(args):
         fit_bytes = archive.read(fit_names[0])
 
     checker = Decoder(Stream.from_byte_array(bytearray(fit_bytes)))
-    print(f"FIT file {fit_names[0]}: is_fit={checker.is_fit()}, integrity_ok={checker.check_integrity()}")
+    print(
+        f"FIT file {fit_names[0]}: is_fit={checker.is_fit()}, integrity_ok={checker.check_integrity()}"
+    )
     # A fresh decoder for the real read, so the checks above cannot affect it.
     messages, errors = Decoder(Stream.from_byte_array(bytearray(fit_bytes))).read()
     print(f"  decode errors: {len(errors)} {[str(e) for e in errors[:3]]}")
@@ -306,17 +334,29 @@ def cmd_fit(args):
     sessions = messages.get("session_mesgs") or []
     laps = messages.get("lap_mesgs") or []
     if sessions:
-        print(wrapped("session fields with a value", [str(k) for k, v in sessions[0].items() if v is not None]))
+        print(
+            wrapped(
+                "session fields with a value",
+                [str(k) for k, v in sessions[0].items() if v is not None],
+            )
+        )
         print("  Selected session values (MISSING = not in the file):")
         for field in FIT_SESSION_VALUES:
             print(f"    {field}: {sessions[0].get(field, 'MISSING')!r}")
     if laps:
-        print(wrapped("first lap, fields with a value", [str(k) for k, v in laps[0].items() if v is not None]))
+        print(
+            wrapped(
+                "first lap, fields with a value",
+                [str(k) for k, v in laps[0].items() if v is not None],
+            )
+        )
 
     json_path = SPIKE_DIR / f"activity_{args.activity_id}.json"
     if json_path.exists():
         splits = json.loads(json_path.read_text(encoding="utf-8")).get("splitSummaries") or []
-        print(f"  Compare: {len(laps)} laps in the FIT file, {len(splits)} splitSummaries in the JSON detail")
+        print(
+            f"  Compare: {len(laps)} laps in the FIT file, {len(splits)} splitSummaries in the JSON detail"
+        )
     else:
         print("  (Run the detail command first to compare lap counts with the JSON.)")
 
@@ -336,7 +376,9 @@ def cmd_window(args):
     filters = {"start_date": args.start, "end_date": args.end}
     if args.type:
         filters["activity_type"] = args.type
-    activities, reached_end = fetch_all(client, args.page_size, args.max_pages, args.pause, **filters)
+    activities, reached_end = fetch_all(
+        client, args.page_size, args.max_pages, args.pause, **filters
+    )
     print_activity_summary(activities, reached_end)
 
 
@@ -368,7 +410,11 @@ def cmd_wellness(args):
             continue
         save_json(f"wellness_{name}.json", data)
         lines = save_shape(f"wellness_{name}", data)
-        top = list(data.keys())[:12] if isinstance(data, dict) else f"{type(data).__name__} of {len(data) if data else 0}"
+        top = (
+            list(data.keys())[:12]
+            if isinstance(data, dict)
+            else f"{type(data).__name__} of {len(data) if data else 0}"
+        )
         print(f"{name}: OK, {lines} shape lines, top level: {top}")
         time.sleep(args.pause)
 
@@ -414,7 +460,9 @@ def cmd_wellness_limits(args):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="Phase 0 probe for Garmin's Personal API. See the file header.")
+    parser = argparse.ArgumentParser(
+        description="Phase 0 probe for Garmin's Personal API. See the file header."
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add(name, func, help_text):
@@ -424,7 +472,9 @@ def build_parser():
 
     add("check", cmd_check, "exchange the key for a token")
     add("types", cmd_types, "list activity type keys")
-    add("recent", cmd_recent, "list the newest activities").add_argument("--limit", type=int, default=5)
+    add("recent", cmd_recent, "list the newest activities").add_argument(
+        "--limit", type=int, default=5
+    )
     for name, func, text in [
         ("detail", cmd_detail, "inspect one activity's detail JSON"),
         ("download", cmd_download, "download one activity's file ZIP"),
@@ -433,7 +483,11 @@ def build_parser():
         add(name, func, text).add_argument("activity_id", type=int)
 
     for name, func, text in [
-        ("history", cmd_history, "page through the whole activity list to find how far back it goes"),
+        (
+            "history",
+            cmd_history,
+            "page through the whole activity list to find how far back it goes",
+        ),
         ("window", cmd_window, "list activities inside a date window"),
     ]:
         sub = add(name, func, text)
@@ -448,7 +502,11 @@ def build_parser():
     wellness = add("wellness", cmd_wellness, "pull recent wellness data and record the shapes")
     wellness.add_argument("--days", type=int, default=7)
     wellness.add_argument("--pause", type=float, default=0.5, help="seconds between calls")
-    limits = add("wellness-limits", cmd_wellness_limits, "find the longest date range each wellness endpoint accepts")
+    limits = add(
+        "wellness-limits",
+        cmd_wellness_limits,
+        "find the longest date range each wellness endpoint accepts",
+    )
     limits.add_argument("--pause", type=float, default=0.5, help="seconds between calls")
     return parser
 
@@ -460,7 +518,9 @@ def main():
     try:
         args.func(args)
     except HttpError as error:
-        sys.exit(f"Garmin returned HTTP {error.status_code} for {error.method} {error.url}\n{error.response_text[:300]}")
+        sys.exit(
+            f"Garmin returned HTTP {error.status_code} for {error.method} {error.url}\n{error.response_text[:300]}"
+        )
 
 
 if __name__ == "__main__":

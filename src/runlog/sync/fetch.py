@@ -1,0 +1,103 @@
+"""Download recent Garmin data into the raw store (the `runlog fetch` command)."""
+
+import logging
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+from runlog.garmin import GarminAuthError, GarminError, GarminNoFileError, GarminSource
+from runlog.raw_store import RawStore
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class FetchResult:
+    activities_seen: int = 0
+    activities_new: int = 0  # activities we had never saved before
+    details_saved: int = 0
+    files_saved: int = 0
+    files_missing: int = 0  # activities Garmin has no original file for
+    wellness_days: int = 0
+    failures: list[str] = field(default_factory=list)
+
+
+def fetch_recent(
+    source: GarminSource,
+    store: RawStore,
+    *,
+    days: int,
+    today: date | None = None,
+    refresh: bool = False,
+) -> FetchResult:
+    """Save the last `days` calendar days of activities and wellness data (today included).
+
+    Safe to repeat. An activity's summary comes with the list, so it is always rewritten. Its
+    detail and file are only downloaded if we don't have them yet, unless `refresh` is True.
+    One activity failing doesn't stop the others. An authentication failure stops everything,
+    because every later request would fail the same way.
+    """
+    today = today or date.today()
+    start = today - timedelta(days=days - 1)
+    result = FetchResult()
+    log.info("Fetching %d days: %s to %s", days, start, today)
+
+    activities = list(source.list_activities(start_date=start, end_date=today))
+    log.info("Garmin lists %d activities in that window", len(activities))
+    for number, summary in enumerate(activities, start=1):
+        _fetch_activity(source, store, summary, number, len(activities), refresh, result)
+
+    try:
+        wellness = source.wellness_days(start, today)
+    except GarminAuthError:
+        raise
+    except GarminError as error:
+        result.failures.append(f"wellness data: {error}")
+        log.warning("Could not fetch wellness data: %s", error)
+    else:
+        for day, data in wellness.items():
+            store.save_wellness_day(day, data)
+        result.wellness_days = len(wellness)
+        log.info("Saved wellness data for %d days", len(wellness))
+
+    return result
+
+
+def _fetch_activity(
+    source: GarminSource,
+    store: RawStore,
+    summary: dict,
+    number: int,
+    total: int,
+    refresh: bool,
+    result: FetchResult,
+) -> None:
+    activity_id = summary["activityId"]
+    result.activities_seen += 1
+    if not store.has_activity_summary(activity_id):
+        result.activities_new += 1
+    store.save_activity_summary(activity_id, summary)
+
+    if refresh or not store.has_activity_detail(activity_id):
+        try:
+            store.save_activity_detail(activity_id, source.activity_detail(activity_id))
+            result.details_saved += 1
+        except GarminAuthError:
+            raise
+        except GarminError as error:
+            result.failures.append(f"activity {activity_id} detail: {error}")
+            log.warning("Activity %s: could not fetch the detail: %s", activity_id, error)
+
+    if refresh or not store.has_activity_file(activity_id):
+        try:
+            store.save_activity_file(activity_id, source.activity_file(activity_id))
+            result.files_saved += 1
+        except GarminAuthError:
+            raise
+        except GarminNoFileError:
+            result.files_missing += 1
+            log.info("Activity %s has no original file", activity_id)
+        except GarminError as error:
+            result.failures.append(f"activity {activity_id} file: {error}")
+            log.warning("Activity %s: could not fetch the file: %s", activity_id, error)
+
+    log.info("Activity %s done (%d of %d)", activity_id, number, total)

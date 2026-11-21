@@ -1,0 +1,86 @@
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from runlog.config import SettingsError, load_settings
+
+
+def test_defaults_when_nothing_is_set():
+    settings = load_settings({})
+    assert settings.data_dir == Path("data")
+    assert settings.db_path == Path("data/runlog.db")
+    assert settings.raw_dir == Path("data/raw")
+    assert settings.log_level == "INFO"
+    assert settings.allowed_hosts == ("localhost", "127.0.0.1")
+    assert settings.garmin_api_key is None
+    assert settings.garmin_key_expires is None
+
+
+def test_values_are_read_from_the_environment():
+    settings = load_settings(
+        {
+            "RUNLOG_DATA_DIR": "/somewhere/else",
+            "RUNLOG_LOG_LEVEL": "debug",
+            "RUNLOG_ALLOWED_HOSTS": "localhost, runlog.local ,,",
+            "GARMIN_PERSONAL_API_KEY": "  made-up-key  ",
+            "GARMIN_KEY_EXPIRES": "2027-11-21",
+        }
+    )
+    assert settings.data_dir == Path("/somewhere/else")
+    assert settings.log_level == "DEBUG"
+    assert settings.allowed_hosts == ("localhost", "runlog.local")
+    assert settings.garmin_api_key == "made-up-key"
+    assert settings.garmin_key_expires == date(2027, 11, 21)
+
+
+def test_blank_values_count_as_not_set():
+    # A line such as `GARMIN_PERSONAL_API_KEY=` in .env gives an empty string.
+    settings = load_settings(
+        {
+            "GARMIN_PERSONAL_API_KEY": "",
+            "GARMIN_KEY_EXPIRES": "",
+            "RUNLOG_DATA_DIR": "",
+            "RUNLOG_LOG_LEVEL": "",
+            "RUNLOG_ALLOWED_HOSTS": "",
+        }
+    )
+    assert settings.garmin_api_key is None
+    assert settings.garmin_key_expires is None
+    assert settings.data_dir == Path("data")
+    assert settings.log_level == "INFO"
+    assert settings.allowed_hosts == ("localhost", "127.0.0.1")
+
+
+def test_the_api_key_never_appears_in_repr_or_str():
+    settings = load_settings({"GARMIN_PERSONAL_API_KEY": "made-up-secret-key"})
+    assert "made-up-secret-key" not in repr(settings)
+    assert "made-up-secret-key" not in str(settings)
+
+
+def test_the_throttle_defaults_to_one_second_and_can_be_changed():
+    assert load_settings({}).garmin_throttle_seconds == 1.0
+    assert load_settings({"RUNLOG_GARMIN_THROTTLE_SECONDS": ""}).garmin_throttle_seconds == 1.0
+    assert load_settings({"RUNLOG_GARMIN_THROTTLE_SECONDS": "0.25"}).garmin_throttle_seconds == 0.25
+    assert load_settings({"RUNLOG_GARMIN_THROTTLE_SECONDS": "0"}).garmin_throttle_seconds == 0.0
+
+
+@pytest.mark.parametrize("bad_value", ["fast", "-1", "61", "nan"])
+def test_a_bad_throttle_is_rejected(bad_value):
+    with pytest.raises(SettingsError, match="RUNLOG_GARMIN_THROTTLE_SECONDS"):
+        load_settings({"RUNLOG_GARMIN_THROTTLE_SECONDS": bad_value})
+
+
+def test_the_token_cache_lives_inside_the_data_folder():
+    settings = load_settings({"RUNLOG_DATA_DIR": "/somewhere"})
+    assert settings.bearer_token_file == Path("/somewhere/bearer-token.json")
+
+
+def test_a_bad_log_level_is_rejected():
+    with pytest.raises(SettingsError, match="RUNLOG_LOG_LEVEL"):
+        load_settings({"RUNLOG_LOG_LEVEL": "LOUD"})
+
+
+def test_a_bad_expiry_date_is_rejected():
+    with pytest.raises(SettingsError, match="GARMIN_KEY_EXPIRES"):
+        load_settings({"GARMIN_KEY_EXPIRES": "next year"})

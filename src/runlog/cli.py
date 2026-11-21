@@ -1,0 +1,131 @@
+"""The `runlog` command. Run `runlog --help` to see what it can do.
+
+More commands arrive with later milestones (fetch, sync, export and so on).
+"""
+
+import argparse
+import logging
+import sys
+from collections.abc import Sequence
+from contextlib import closing
+
+from runlog.config import Settings, SettingsError, load_settings
+from runlog.db import MigrationError, connect, migrate
+from runlog.logging_setup import configure_logging
+
+log = logging.getLogger(__name__)
+
+
+def cmd_init_db(settings: Settings, args: argparse.Namespace) -> int:
+    """Create the database if it doesn't exist and apply any new migrations. Safe to repeat."""
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with closing(connect(settings.db_path)) as conn:
+            applied = migrate(conn)
+    except MigrationError as error:
+        print(f"Could not set up the database: {error}", file=sys.stderr)
+        return 1
+
+    if applied:
+        print(f"Applied {len(applied)} migration(s): {', '.join(applied)}")
+    else:
+        print("The database is already up to date.")
+    print(f"Database: {settings.db_path}")
+    return 0
+
+
+def cmd_serve(settings: Settings, args: argparse.Namespace) -> int:
+    """Run the web app. One process only, because the scheduler arrives later (milestone M7)."""
+    # Imported here so the other commands start fast and don't need the web libraries.
+    import uvicorn
+
+    from runlog.web.app import create_app
+
+    log.info("Serving on http://%s:%s", args.host, args.port)
+    uvicorn.run(
+        create_app(settings),
+        host=args.host,
+        port=args.port,
+        log_level=settings.log_level.lower(),
+    )
+    return 0
+
+
+def cmd_fetch(settings: Settings, args: argparse.Namespace) -> int:
+    """Download recent Garmin data into data/raw/. Safe to repeat: saved files are kept."""
+    if args.days < 1:
+        print("--days must be at least 1", file=sys.stderr)
+        return 2
+    if not settings.garmin_api_key:
+        print(
+            "No Garmin API key. Put GARMIN_PERSONAL_API_KEY=<your key> in .env (see .env.example).",
+            file=sys.stderr,
+        )
+        return 2
+
+    # Imported here so the other commands start fast and don't need the Garmin libraries.
+    from runlog.garmin import GarminError, open_source
+    from runlog.raw_store import RawStore
+    from runlog.sync.fetch import fetch_recent
+
+    try:
+        with open_source(
+            settings.garmin_api_key,
+            settings.bearer_token_file,
+            throttle_s=settings.garmin_throttle_seconds,
+        ) as source:
+            result = fetch_recent(
+                source, RawStore(settings.raw_dir), days=args.days, refresh=args.refresh
+            )
+    except GarminError as error:
+        print(f"Fetch stopped: {error}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Activities: {result.activities_seen} listed, {result.activities_new} new. "
+        f"Saved {result.details_saved} details and {result.files_saved} files "
+        f"({result.files_missing} had no file). "
+        f"Wellness: {result.wellness_days} days. Raw files are in {settings.raw_dir}"
+    )
+    for failure in result.failures:
+        print(f"Problem: {failure}", file=sys.stderr)
+    return 1 if result.failures else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="runlog", description="Personal running log.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    init_db = commands.add_parser("init-db", help="create the database and apply migrations")
+    init_db.set_defaults(func=cmd_init_db)
+
+    fetch = commands.add_parser("fetch", help="download recent Garmin data into data/raw/")
+    fetch.add_argument("--days", type=int, default=56, help="how many days back (default 56)")
+    fetch.add_argument(
+        "--refresh",
+        action="store_true",
+        help="download details and files again, even if they are already saved",
+    )
+    fetch.set_defaults(func=cmd_fetch)
+
+    serve = commands.add_parser("serve", help="run the web app")
+    serve.add_argument("--host", default="127.0.0.1", help="default 127.0.0.1 (this machine only)")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.set_defaults(func=cmd_serve)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        settings = load_settings()
+    except SettingsError as error:
+        print(f"Settings problem: {error}", file=sys.stderr)
+        return 2
+    configure_logging(settings.log_level)
+    return args.func(settings, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

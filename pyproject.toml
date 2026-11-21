@@ -1,0 +1,45 @@
+[project]
+name = "runlog"
+version = "0.1.0"
+description = "Personal running log: pulls Garmin data, adds my own notes, exports a pack for Claude."
+license = "MIT"
+requires-python = ">=3.12"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "fastapi>=0.165.0",
+    "garmin-connect-personal-api-python==1.1.0",
+    "jinja2>=3.1.6",
+    "requests>=2.34.2",
+    "uvicorn>=0.54.0",
+]
+
+[project.scripts]
+runlog = "runlog.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/runlog"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+# spikes/ is throwaway exploration code (see docs/PLAN.md, Phase 0), not part of the app.
+extend-exclude = ["spikes"]
+
+[tool.ruff.lint]
+# E/F: pyflakes and pycodestyle basics, I: import order, B: likely bugs, UP: modern syntax
+select = ["E", "F", "I", "B", "UP"]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.16.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]

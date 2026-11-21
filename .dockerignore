@@ -10,6 +10,9 @@ data/
 *.zip
 
 # Not needed in the image
+docs/
+spikes/
+tests/
 .git
 .idea
 .DS_Store
