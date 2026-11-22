@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import date
 
 import pytest
@@ -403,10 +404,15 @@ def test_a_prompt_goes_in_front_with_a_separator(pack):
     assert render_markdown(pack).startswith("# Training pack:")
 
 
-def test_the_analysis_prompt_exists_and_tells_the_runner_what_to_fill_in():
+def test_the_analysis_prompt_has_the_runners_goals_filled_in_and_explains_the_pack():
     assert "analysis" in available_prompts()
     text = load_prompt("analysis")
-    assert "[Replace this with your races" in text
+    # The template's placeholder has been replaced, and no other bracketed instruction is left.
+    # (The runner's own words are deliberately not checked here: the repo could one day be public.)
+    assert "[Replace this" not in text
+    assert not re.search(r"\[[^\]]{20,}\]", text)
+    goals = text.split("## About me and my goals")[1].split("## How to read the pack")[0]
+    assert len(goals.split()) >= 10  # there is something written under the goals heading
     assert '"Not recorded" means I didn\'t enter a value' in text
     assert "Data notes" in text
 
