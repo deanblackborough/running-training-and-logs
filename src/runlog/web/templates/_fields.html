@@ -1,0 +1,50 @@
+{#
+  How each kind of value is shown on a run's form. A field always sends a value_<id> entry, even
+  when it is empty, which is how the server knows the field was on the form and should be cleared.
+#}
+
+{% macro note_input(f) %}
+  <input class="note" type="text" name="note_{{ f.type.id }}" value="{{ f.note }}" maxlength="500"
+         placeholder="Note (optional), for example: from km 5" aria-label="Note for {{ f.type.label }}">
+{% endmacro %}
+
+{% macro field(f) %}
+  {% set t = f.type %}
+  <fieldset class="field{% if f.error %} has-error{% endif %}" id="field-{{ t.id }}">
+    <legend>{{ t.label }}{% if f.retired %} <span class="tag">retired</span>{% endif %}</legend>
+
+    {% if t.value_kind == 'scale' and t.scale_choices|length <= 21 %}
+      <div class="choices">
+        <label class="choice none"><input type="radio" name="value_{{ t.id }}" value=""{% if f.value == '' %} checked{% endif %}><span title="Not recorded">–</span></label>
+        {% for n in t.scale_choices %}
+          <label class="choice"><input type="radio" name="value_{{ t.id }}" value="{{ n }}"{% if f.value == n|string %} checked{% endif %}><span>{{ n }}</span></label>
+        {% endfor %}
+      </div>
+      {% if t.scale_hint %}<p class="hint">{{ t.scale_hint }}</p>{% endif %}
+      {{ note_input(f) }}
+
+    {% elif t.value_kind in ('scale', 'number') %}
+      <input class="number" type="number" inputmode="decimal" name="value_{{ t.id }}" value="{{ f.value }}"
+             step="{{ '1' if t.value_kind == 'scale' else 'any' }}"
+             {% if t.value_kind == 'scale' %}min="{{ t.scale_min }}" max="{{ t.scale_max }}"{% endif %}>
+      {% if t.scale_hint %}<p class="hint">{{ t.scale_hint }}</p>{% endif %}
+      {{ note_input(f) }}
+
+    {% elif t.value_kind == 'bool' %}
+      <div class="choices">
+        <label class="choice none"><input type="radio" name="value_{{ t.id }}" value=""{% if f.value == '' %} checked{% endif %}><span title="Not recorded">–</span></label>
+        <label class="choice wide"><input type="radio" name="value_{{ t.id }}" value="1"{% if f.value == '1' %} checked{% endif %}><span>Yes</span></label>
+        <label class="choice wide"><input type="radio" name="value_{{ t.id }}" value="0"{% if f.value == '0' %} checked{% endif %}><span>No</span></label>
+      </div>
+      {% if t.scale_hint %}<p class="hint">{{ t.scale_hint }}</p>{% endif %}
+      {{ note_input(f) }}
+
+    {% else %}
+      <textarea name="value_{{ t.id }}" rows="2" maxlength="2000" aria-label="{{ t.label }}">{{ f.value }}</textarea>
+      {% if t.scale_hint %}<p class="hint">{{ t.scale_hint }}</p>{% endif %}
+    {% endif %}
+
+    {% if f.from_watch %}<p class="hint watch">From your watch. Save to keep it.</p>{% endif %}
+    {% if f.error %}<p class="error" role="alert">{{ f.error }}</p>{% endif %}
+  </fieldset>
+{% endmacro %}

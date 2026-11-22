@@ -17,7 +17,11 @@ def test_a_fresh_database_gets_every_migration(settings):
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-    assert applied == ["0001_initial_schema", "0002_seed_enrichment_types"]
+    assert applied == [
+        "0001_initial_schema",
+        "0002_seed_enrichment_types",
+        "0003_watch_self_evaluation",
+    ]
     assert {
         "activities",
         "laps",
@@ -32,7 +36,7 @@ def test_a_fresh_database_gets_every_migration(settings):
 
 def test_migrating_twice_changes_nothing(conn):
     assert migrate(conn) == []
-    assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 3
     assert conn.execute("SELECT COUNT(*) FROM enrichment_types").fetchone()[0] == 6
 
 
@@ -232,8 +236,9 @@ def test_status_counts_what_is_there(conn, settings):
     add_activity(conn, 1, is_run=1)
     add_activity(conn, 2, is_run=0)
     assert read_status(settings.db_path) == {
-        "schema_version": "0002_seed_enrichment_types",
+        "schema_version": "0003_watch_self_evaluation",
         "activities": 2,
         "runs": 1,
         "enrichment_types": 6,
+        "pending_migrations": 0,
     }

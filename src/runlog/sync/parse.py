@@ -39,6 +39,8 @@ ACTIVITY_COLUMNS = (
     "aerobic_training_effect",
     "anaerobic_training_effect",
     "training_load",
+    "watch_feel",
+    "watch_rpe",
 )
 
 WELLNESS_COLUMNS = (
@@ -138,6 +140,10 @@ def activity_row(summary: dict[str, Any], detail: dict[str, Any] | None = None) 
         "aerobic_training_effect": _number(pick("aerobicTrainingEffect", "trainingEffect")),
         "anaerobic_training_effect": _number(pick("anaerobicTrainingEffect")),
         "training_load": _number(pick("activityTrainingLoad")),
+        # The watch's own self evaluation. Only the detail JSON has it, and only for runs
+        # recorded after the setting was turned on and answered.
+        "watch_feel": _whole(pick("directWorkoutFeel")),
+        "watch_rpe": _whole(pick("directWorkoutRpe")),
     }
 
 

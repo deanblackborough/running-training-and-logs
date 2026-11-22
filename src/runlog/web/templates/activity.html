@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ view.title }} · runlog{% endblock %}
+{% block content %}
+  <p class="back"><a href="/">← All runs</a></p>
+
+  <header class="run-header">
+    <h1 id="run-title">{{ view.title }}</h1>
+    <p id="run-garmin-name" class="muted">{% if view.garmin_name %}Garmin calls it: {{ view.garmin_name }}{% endif %}</p>
+    <p class="muted">{{ view.date_label }} · {{ view.type_label }} <span id="needs-badge">{% if view.needs_enrichment %}<span class="badge">Needs notes</span>{% endif %}</span></p>
+  </header>
+
+  <dl class="stats">
+    {% for label, value in view.stats %}
+      <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+    {% endfor %}
+  </dl>
+
+  {% if laps %}
+    <h2>Laps</h2>
+    <div class="table-wrap">
+      <table class="laps">
+        <thead><tr><th>Lap</th><th>Distance</th><th>Time</th><th>Pace</th><th>HR</th><th>Cadence</th><th>Up</th></tr></thead>
+        <tbody>
+          {% for lap in laps %}
+            <tr{% if lap.is_partial %} class="partial" title="The leftover last lap: shorter than the others"{% endif %}>
+              <td>{{ lap.number }}</td><td>{{ lap.distance }}</td><td>{{ lap.time }}</td>
+              <td>{{ lap.pace }}</td><td>{{ lap.avg_hr }}</td><td>{{ lap.cadence }}</td><td>{{ lap.elevation }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+
+  {% include "_enrichment_form.html" %}
+{% endblock %}

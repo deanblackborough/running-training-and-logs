@@ -28,10 +28,17 @@ class Settings:
     garmin_key_expires: date | None = None
     # Minimum pause between Garmin requests. Garmin doesn't publish rate limits; this is polite.
     garmin_throttle_seconds: float = 1.0
+    # A second place to put backups, ideally on another disk. In Docker it must be a folder you
+    # have mounted into the container (see compose.yaml), or it only exists inside the container.
+    backup_copy_dir: Path | None = None
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "runlog.db"
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.data_dir / "backups"
 
     @property
     def raw_dir(self) -> Path:
@@ -75,6 +82,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             f"RUNLOG_GARMIN_THROTTLE_SECONDS must be a number from 0 to 60, got {throttle_text!r}"
         )
 
+    copy_text = env.get("RUNLOG_BACKUP_COPY_DIR", "").strip()
+
     return Settings(
         data_dir=Path(env.get("RUNLOG_DATA_DIR", "").strip() or "data"),
         log_level=log_level,
@@ -83,4 +92,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         garmin_api_key=env.get("GARMIN_PERSONAL_API_KEY", "").strip() or None,
         garmin_key_expires=expires,
         garmin_throttle_seconds=throttle,
+        backup_copy_dir=Path(copy_text) if copy_text else None,
     )

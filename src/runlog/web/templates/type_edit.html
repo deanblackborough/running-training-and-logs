@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ type.label }} · Types · runlog{% endblock %}
+{% block content %}
+  {% set v = typed or {} %}
+  {% set show_default = ('show_by_default' in v) if typed else type.show_by_default %}
+  {% set is_active = ('active' in v) if typed else type.active %}
+  <p class="back"><a href="/types">← All types</a></p>
+  <h1>{{ type.label }}</h1>
+  <p class="muted">Key <code>{{ type.key }}</code> · {{ type.value_kind }} · used on {{ uses }} run{{ '' if uses == 1 else 's' }}.
+    The key and kind never change.</p>
+
+  {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+
+  <form method="post" action="/types/{{ type.id }}" class="type-form">
+    <label>Name
+      <input name="label" required maxlength="40" value="{{ v.get('label', type.label) }}">
+    </label>
+
+    {% if type.value_kind == 'scale' %}
+      {% if uses > 0 %}
+        {# Locked: changing the scale would change what existing values mean. The values are sent
+           back unchanged so the form still validates. #}
+        <p>Scale <strong>{{ type.scale_min }} to {{ type.scale_max }}</strong>
+          <small>Locked, because runs already have values. To change it, retire this type and add a new one.</small></p>
+        <input type="hidden" name="scale_min" value="{{ type.scale_min }}">
+        <input type="hidden" name="scale_max" value="{{ type.scale_max }}">
+      {% else %}
+        <div class="two">
+          <label>Scale lowest <input name="scale_min" inputmode="numeric" value="{{ v.get('scale_min', type.scale_min) }}"></label>
+          <label>Scale highest <input name="scale_max" inputmode="numeric" value="{{ v.get('scale_max', type.scale_max) }}"></label>
+        </div>
+      {% endif %}
+    {% endif %}
+
+    <label>Hint
+      <input name="scale_hint" maxlength="120" value="{{ v.get('scale_hint', type.scale_hint or '') }}">
+    </label>
+    <label class="check"><input type="checkbox" name="show_by_default" value="1"{% if show_default %} checked{% endif %}> Show on every run's form</label>
+    <label class="check"><input type="checkbox" name="active" value="1"{% if is_active %} checked{% endif %}> Active (untick to retire it)</label>
+    <label>Order <input name="sort_order" inputmode="numeric" value="{{ v.get('sort_order', type.sort_order) }}"></label>
+    <button type="submit" class="primary">Save</button>
+  </form>
+{% endblock %}

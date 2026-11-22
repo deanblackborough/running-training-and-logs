@@ -5,6 +5,7 @@ More commands arrive with later milestones (fetch, sync, export and so on).
 
 import argparse
 import logging
+import sqlite3
 import sys
 from collections.abc import Sequence
 from contextlib import closing
@@ -117,6 +118,23 @@ def cmd_parse(settings: Settings, args: argparse.Namespace) -> int:
     return 1 if result.failures else 0
 
 
+def cmd_backup(settings: Settings, args: argparse.Namespace) -> int:
+    """Copy the database into data/backups/ (and the second folder, if one is set)."""
+    from runlog.backup import BackupError, backup_database
+
+    destinations = [settings.backup_dir]
+    if settings.backup_copy_dir is not None:
+        destinations.append(settings.backup_copy_dir)
+    try:
+        for destination in destinations:
+            target = backup_database(settings.db_path, destination, keep=args.keep)
+            print(f"Backed up to {target}")
+    except (BackupError, sqlite3.Error) as error:
+        print(f"Backup failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="runlog", description="Personal running log.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -135,6 +153,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     parse = commands.add_parser("parse", help="turn the raw files in data/raw/ into database rows")
     parse.set_defaults(func=cmd_parse)
+
+    backup = commands.add_parser("backup", help="back up the database (safe while the app runs)")
+    backup.add_argument(
+        "--keep", type=int, default=14, help="how many backups to keep (default 14)"
+    )
+    backup.set_defaults(func=cmd_backup)
 
     serve = commands.add_parser("serve", help="run the web app")
     serve.add_argument("--host", default="127.0.0.1", help="default 127.0.0.1 (this machine only)")

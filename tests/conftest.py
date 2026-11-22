@@ -1,5 +1,6 @@
 """Shared test setup. Everything uses a temporary folder, never the real data/ folder."""
 
+import logging
 from contextlib import closing
 
 import pytest
@@ -8,10 +9,43 @@ from runlog.config import Settings, load_settings
 from runlog.db import connect, migrate
 
 
+@pytest.fixture(autouse=True)
+def isolate_from_real_data(monkeypatch, tmp_path_factory):
+    """Every test gets its own empty data folder and no Garmin key, whatever the shell has set.
+
+    Without this, a test that runs a command but forgets to set RUNLOG_DATA_DIR would read and
+    write the real data/ folder, and `uv run --env-file .env pytest` would put the real API key
+    in the tests' environment. A test that needs different settings just sets them itself.
+    """
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path_factory.mktemp("isolated-data")))
+    for name in (
+        "GARMIN_PERSONAL_API_KEY",
+        "GARMIN_KEY_EXPIRES",
+        "RUNLOG_BACKUP_COPY_DIR",
+        "RUNLOG_GARMIN_THROTTLE_SECONDS",
+        "RUNLOG_ALLOWED_HOSTS",
+        "RUNLOG_LOG_LEVEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    # `runlog` commands install a log handler on the terminal pytest is capturing. Put the logging
+    # set-up back afterwards, or the next test logs into a closed stream.
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    yield
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
 @pytest.fixture
-def settings(tmp_path) -> Settings:
-    """Settings that point at a temporary data folder."""
-    return load_settings({"RUNLOG_DATA_DIR": str(tmp_path / "data")})
+def settings(tmp_path, monkeypatch) -> Settings:
+    """Settings that point at a temporary data folder.
+
+    The environment is pointed there too, because commands such as `runlog backup` read their
+    settings from the environment rather than from this object.
+    """
+    data_dir = tmp_path / "data"
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(data_dir))
+    return load_settings({"RUNLOG_DATA_DIR": str(data_dir)})
 
 
 @pytest.fixture

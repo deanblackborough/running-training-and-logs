@@ -24,11 +24,18 @@ def test_home_page_says_when_the_database_is_missing(client):
     assert "runlog init-db" in response.text
 
 
-def test_home_page_shows_the_database_once_it_exists(client, conn):
+def test_other_pages_say_the_database_is_missing_instead_of_crashing(client):
+    for path in ("/types", "/settings", "/activities/1"):
+        response = client.get(path)
+        assert response.status_code == 503, path
+        assert "runlog init-db" in response.text
+
+
+def test_home_page_lists_runs_once_the_database_exists(client, conn):
     response = client.get("/")
     assert response.status_code == 200
-    assert "0002_seed_enrichment_types" in response.text
-    assert "Enrichment types" in response.text
+    assert "<h1>Runs</h1>" in response.text
+    assert "Database not set up yet" not in response.text
 
 
 def test_requests_for_other_hostnames_are_refused(client):
@@ -39,3 +46,42 @@ def test_requests_for_other_hostnames_are_refused(client):
 def test_the_interactive_api_docs_are_switched_off(client):
     assert client.get("/docs").status_code == 404
     assert client.get("/openapi.json").status_code == 404
+
+
+# ---------------------------------------------------------------- a database that needs updating
+
+
+def pretend_the_last_migration_is_new(conn):
+    conn.execute("DELETE FROM schema_migrations WHERE version = '0003_watch_self_evaluation'")
+    conn.commit()
+
+
+def test_a_database_with_pending_migrations_is_reported_not_crashed_on(client, conn):
+    pretend_the_last_migration_is_new(conn)
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "The database needs updating" in home.text and "runlog init-db" in home.text
+    assert "Database not set up yet" not in home.text
+    for path in ("/types", "/settings", "/activities/1"):
+        response = client.get(path)
+        assert response.status_code == 503, path
+        assert "needs updating" in response.text and "runlog init-db" in response.text
+
+
+def test_posting_to_a_database_that_needs_updating_changes_nothing(client, conn):
+    pretend_the_last_migration_is_new(conn)
+    response = client.post("/settings", data={"enrichment_start_date": "2026-11-22"})
+    assert response.status_code == 503
+    assert conn.execute("SELECT COUNT(*) FROM profile").fetchone()[0] == 0
+
+
+def test_errors_are_readable_pages_not_raw_json(client, conn):
+    missing = client.get("/activities/999")
+    assert missing.status_code == 404 and "text/html" in missing.headers["content-type"]
+    assert (
+        "Not found" in missing.text
+        and "No such activity" in missing.text
+        and "<html" in missing.text
+    )
+    unknown_page = client.get("/no-such-page")
+    assert unknown_page.status_code == 404 and "Not found" in unknown_page.text

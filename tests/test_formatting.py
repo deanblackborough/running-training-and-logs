@@ -1,0 +1,68 @@
+import pytest
+
+from runlog.formatting import (
+    format_date,
+    format_duration,
+    format_km,
+    format_number,
+    format_pace,
+    format_type,
+)
+
+
+@pytest.mark.parametrize(
+    ("metres", "expected"),
+    [(8123.4, "8.12 km"), (1000, "1.00 km"), (9, "0.01 km"), (0, "–"), (None, "–"), (-5, "–")],
+)
+def test_distance(metres, expected):
+    assert format_km(metres) == expected
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (2700.6, "45:01"),
+        (2700.4, "45:00"),
+        (7394, "2:03:14"),
+        (59, "0:59"),
+        (3600, "1:00:00"),
+        (0, "0:00"),
+        (None, "–"),
+    ],
+)
+def test_duration(seconds, expected):
+    assert format_duration(seconds) == expected
+
+
+@pytest.mark.parametrize(
+    ("metres", "seconds", "expected"),
+    [
+        (1000, 371, "6:11 /km"),
+        (8000, 2700, "5:38 /km"),
+        (5000, 1500, "5:00 /km"),
+        (9, 4, "–"),  # a 9 m leftover lap has no meaningful pace
+        (99, 30, "–"),
+        (100, 30, "5:00 /km"),
+        (None, 100, "–"),
+        (1000, None, "–"),
+        (1000, 0, "–"),
+    ],
+)
+def test_pace(metres, seconds, expected):
+    assert format_pace(metres, seconds) == expected
+
+
+def test_date():
+    assert format_date("2026-11-21") == "Sat 21 Nov 2026"
+    assert format_date("2026-01-05") == "Mon 5 Jan 2026"
+
+
+def test_type():
+    assert format_type("trail_running") == "Trail running"
+    assert format_type("running") == "Running"
+
+
+def test_number():
+    assert format_number(None) == "–"
+    assert format_number(151.4) == "151"
+    assert format_number(3.14159, 1) == "3.1"

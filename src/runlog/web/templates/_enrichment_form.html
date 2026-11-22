@@ -1,0 +1,39 @@
+{% from "_fields.html" import field %}
+<form id="enrichment-form" class="enrichment" method="post" action="/activities/{{ view.id }}/enrichments"
+      hx-post="/activities/{{ view.id }}/enrichments" hx-target="#enrichment-form" hx-swap="outerHTML">
+  <h2>Notes</h2>
+
+  <div aria-live="polite">
+    {% if message %}
+      <p class="status ok" role="status">{{ message }}
+        {% if next_id %}<a href="/activities/{{ next_id }}">Next run needing notes →</a>{% endif %}</p>
+    {% endif %}
+    {% if has_errors %}
+      <p class="status error" role="alert">Some values need fixing. Nothing was saved.</p>
+    {% endif %}
+  </div>
+
+  <div id="fields">
+    {% for f in form.fields %}{{ field(f) }}{% endfor %}
+  </div>
+
+  {% if form.addable %}
+    <div class="add-another">
+      <label for="add-field">Add another</label>
+      <select id="add-field" name="type_id" hx-get="/activities/{{ view.id }}/field" hx-trigger="change"
+              hx-target="#fields" hx-swap="beforeend">
+        <option value="">Choose a field…</option>
+        {% for t in form.addable %}<option id="add-option-{{ t.id }}" value="{{ t.id }}">{{ t.label }}</option>{% endfor %}
+      </select>
+    </div>
+  {% endif %}
+
+  <button type="submit" class="primary">Save notes</button>
+</form>
+
+{% if oob %}
+  {# Sent only to htmx, which swaps these into the top of the page: saving may change the title. #}
+  <h1 id="run-title" hx-swap-oob="true">{{ view.title }}</h1>
+  <p id="run-garmin-name" class="muted" hx-swap-oob="true">{% if view.garmin_name %}Garmin calls it: {{ view.garmin_name }}{% endif %}</p>
+  <span id="needs-badge" hx-swap-oob="true">{% if view.needs_enrichment %}<span class="badge">Needs notes</span>{% endif %}</span>
+{% endif %}

@@ -52,7 +52,20 @@ def test_the_summary_is_mapped_to_columns():
         "aerobic_training_effect": 3.1,
         "anaerobic_training_effect": 0.4,
         "training_load": 120.0,
+        "watch_feel": None,  # the list entry never has the watch's self evaluation
+        "watch_rpe": None,
     }
+
+
+def test_the_watchs_self_evaluation_comes_from_the_detail_json():
+    detail = {"summaryDTO": {"directWorkoutFeel": 50, "directWorkoutRpe": 40}}
+    row = activity_row(make_full_summary(11), detail)
+    assert (row["watch_feel"], row["watch_rpe"]) == (50, 40)
+
+
+def test_a_run_recorded_before_self_evaluation_was_on_has_none():
+    row = activity_row(make_full_summary(11), {"summaryDTO": {"distance": 1.0}})
+    assert (row["watch_feel"], row["watch_rpe"]) == (None, None)
 
 
 def test_the_detail_fills_gaps_the_summary_leaves():

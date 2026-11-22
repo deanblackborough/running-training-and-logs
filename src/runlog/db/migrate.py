@@ -45,6 +45,15 @@ def load_migrations(source: Traversable | None = None) -> list[tuple[str, str]]:
     return [found[number] for number in sorted(found)]
 
 
+def pending_versions(conn: sqlite3.Connection, source: Traversable | None = None) -> list[str]:
+    """The migrations that have not been applied yet. Changes nothing."""
+    try:
+        applied = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")}
+    except sqlite3.OperationalError:  # no schema_migrations table yet: nothing has been applied
+        applied = set()
+    return [version for version, _ in load_migrations(source) if version not in applied]
+
+
 def migrate(conn: sqlite3.Connection, source: Traversable | None = None) -> list[str]:
     """Apply every migration that has not been applied yet. Returns the versions it applied."""
     conn.execute(

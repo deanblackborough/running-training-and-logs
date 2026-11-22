@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}{{ status }} · runlog{% endblock %}
+{% block content %}
+  <h1>{% if status == 404 %}Not found{% elif status == 503 %}Not ready yet{% else %}Something went wrong{% endif %}</h1>
+  <p>{{ message }}</p>
+  <p><a href="/">← Back to the runs</a></p>
+{% endblock %}

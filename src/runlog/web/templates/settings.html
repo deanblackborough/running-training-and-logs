@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Settings · runlog{% endblock %}
+{% block content %}
+  <h1>Settings</h1>
+
+  {% if saved %}<p class="status ok" role="status">Saved.</p>{% endif %}
+  {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+
+  <form method="post" action="/settings" class="type-form">
+    <label>Ask for notes from
+      <input type="date" name="enrichment_start_date" value="{{ start }}" required>
+    </label>
+    <p class="hint">Runs on or after this date show "Needs notes" until you add something. Older runs are
+      history: you can still add notes to them, but they are never flagged.
+      {% if not start %}This is set automatically to today the first time you save notes on a run.{% endif %}</p>
+    <button type="submit" class="primary">Save</button>
+  </form>
+{% endblock %}

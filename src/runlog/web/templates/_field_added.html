@@ -1,0 +1,4 @@
+{% from "_fields.html" import field %}
+{{ field(form_field) }}
+{# Take this type out of the "add another" list, so it can't be added twice. #}
+<div id="add-option-{{ form_field.type.id }}" hx-swap-oob="delete"></div>

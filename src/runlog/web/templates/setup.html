@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}runlog{% endblock %}
+{% block content %}
+  {% if needs_update %}
+    <h1>The database needs updating</h1>
+    <p>This version of runlog has database changes that haven't been applied yet. Apply them with
+       <code>docker compose run --rm app runlog init-db</code> (your data is kept), then reload this page.</p>
+  {% else %}
+    <h1>Database not set up yet</h1>
+    <p>Create it with <code>docker compose run --rm app runlog init-db</code>, then load your Garmin
+       data with <code>runlog fetch</code> and <code>runlog parse</code>.</p>
+  {% endif %}
+{% endblock %}

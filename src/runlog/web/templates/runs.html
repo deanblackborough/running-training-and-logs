@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Runs · runlog{% endblock %}
+{% block content %}
+  <h1>Runs</h1>
+
+  <nav class="filters" aria-label="Which activities to show">
+    <a href="/"{% if show != 'runs' %} aria-current="true"{% endif %}>All activities</a>
+    <a href="/?show=runs"{% if show == 'runs' %} aria-current="true"{% endif %}>Runs only</a>
+  </nav>
+
+  {% if not start %}
+    <p class="note">No run is flagged as needing notes yet. That starts the first time you save notes
+      on a run (or set the date in <a href="/settings">Settings</a>). Older runs stay as history.</p>
+  {% endif %}
+
+  {% if not rows %}
+    <p>Nothing here yet. Load your Garmin data with <code>runlog fetch</code> and <code>runlog parse</code>.</p>
+  {% else %}
+    <ul class="run-list">
+      {% for r in rows %}
+        <li class="run{% if not r.is_run %} other{% endif %}">
+          <a href="/activities/{{ r.id }}">
+            <span class="run-head">
+              <span class="run-title">{{ r.title }}</span>
+              {% if r.needs_enrichment %}<span class="badge">Needs notes</span>{% endif %}
+            </span>
+            <span class="run-meta">{{ r.date_label }} · {{ r.type_label }}{% if r.garmin_name %} · {{ r.garmin_name }}{% endif %}</span>
+            <span class="run-stats">{{ r.distance }} · {{ r.time }}{% if r.is_run %} · {{ r.pace }}{% endif %} · HR {{ r.avg_hr }}</span>
+            {% if r.chips %}
+              <span class="chips">{% for chip in r.chips %}<span class="chip">{{ chip }}</span>{% endfor %}</span>
+            {% endif %}
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+
+    <nav class="pager" aria-label="Pages">
+      {% if result.has_newer %}<a href="/?page={{ page - 1 }}&amp;show={{ show }}">← Newer</a>{% endif %}
+      <span>Page {{ page }}</span>
+      {% if result.has_older %}<a href="/?page={{ page + 1 }}&amp;show={{ show }}">Older →</a>{% endif %}
+    </nav>
+  {% endif %}
+{% endblock %}
