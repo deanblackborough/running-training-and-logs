@@ -6,8 +6,20 @@ well when pasted into Claude. JSON is there for anything that wants the structur
 
 import json
 from dataclasses import asdict
+from datetime import date
 
-from runlog.export.pack import LapLine, Pack, RunEntry
+from runlog.export.pack import (
+    MIN_STANDING_S,
+    WEEKDAYS,
+    LapLine,
+    OtherActivity,
+    Pack,
+    RunEntry,
+    RunWalk,
+    Totals,
+    WeekEntry,
+    ZoneTime,
+)
 from runlog.formatting import format_type
 
 # A lap this close to a kilometre is shown by its pace alone. Anything else, such as an interval
@@ -24,7 +36,7 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
     lines: list[str] = []
     add = lines.append
 
-    add(f"# Training pack: {pack.window_start} to {pack.window_end} ({pack.weeks} weeks)")
+    add(f"# Training pack: {pack.window_start} to {pack.window_end} ({pack.selection.label})")
     add("")
     add(f"Generated on {pack.generated_on} by runlog.")
     add("")
@@ -45,37 +57,27 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
         lines += [_legend_line(item) for item in pack.legend]
         add("")
 
-    totals = pack.totals
     add("## Totals")
-    add(
-        f"{_count(totals.runs, 'run')} · {totals.distance_km:.1f} km"
-        f" · {totals.duration or '0:00'} running time"
-        f" · {_count(totals.other_activities, 'other activity', 'other activities')}"
-        f" · notes on {totals.runs_with_notes} of {totals.runs}"
-    )
+    lines += _totals_lines(pack.totals, notes=True)
     add("")
 
-    add("## Runs, oldest first")
-    add("")
-    if not pack.runs:
-        add("No runs in this period.")
+    if len(pack.weeks) > 1:
+        # Several weeks: each gets a heading and its own totals at the top.
+        for week in pack.weeks:
+            lines += _week_lines(week)
+    else:
+        add("## Runs, oldest first")
         add("")
-    for run in pack.runs:
-        lines += _run_lines(run)
-        add("")
-
-    if pack.other_activities:
-        add("## Other activities")
-        for activity in pack.other_activities:
-            parts = [format_type(activity.type).lower()]
-            if activity.duration:
-                parts.append(activity.duration)
-            if activity.distance_km:
-                parts.append(f"{activity.distance_km:.2f} km")
-            if activity.avg_hr is not None:
-                parts.append(f"avg HR {activity.avg_hr}")
-            add(f"- {activity.date} ({activity.weekday}) " + ", ".join(parts))
-        add("")
+        if not pack.runs:
+            add("No runs in this period.")
+            add("")
+        for run in pack.runs:
+            lines += _run_lines(run)
+            add("")
+        if pack.other_activities:
+            add("## Other activities")
+            lines += _other_lines(pack.other_activities)
+            add("")
 
     text = "\n".join(lines).rstrip() + "\n"
     return f"{prompt.rstrip()}\n\n---\n\n{text}" if prompt else text
@@ -115,6 +117,89 @@ def _legend_line(item) -> str:
     return f"- {item.key}: {item.label}, {meaning}{hint}{retired}"
 
 
+def _week_lines(week: WeekEntry) -> list[str]:
+    first = date.fromisoformat(week.week_start)
+    heading = f"## Week of {WEEKDAYS[first.weekday()]} {week.week_start}"
+    if week.partial:
+        heading += f" ({week.partial})"
+    lines = [heading, ""]
+    lines += _totals_lines(week.totals, prefix="Week total: ")
+    lines.append("")
+    if not week.runs:
+        lines += ["No runs this week.", ""]
+    for run in week.runs:
+        lines += _run_lines(run)
+        lines.append("")
+    if week.other_activities:
+        lines.append("Other activities:")
+        lines += _other_lines(week.other_activities)
+        lines.append("")
+    return lines
+
+
+def _totals_lines(totals: Totals, *, prefix: str = "", notes: bool = False) -> list[str]:
+    """The added-up figures for a pack or for one week: a summary line, then zones if any."""
+    parts = [_count(totals.runs, "run")]
+    if totals.runs:
+        parts.append(f"{totals.distance_km:.1f} km")
+        time = totals.duration or "0:00"
+        if totals.run_walk:
+            split = _split_parts(totals.run_walk)
+            if totals.run_walk_runs < totals.runs:
+                split.append(f"for {totals.run_walk_runs} of {totals.runs} runs")
+            time += f" ({', '.join(split)})"
+        parts.append(time)
+        if totals.avg_pace:
+            parts.append(f"{totals.avg_pace}/km")
+        if totals.climb_m:
+            parts.append(f"climb {totals.climb_m} m")
+        if totals.avg_hr is not None:
+            parts.append(f"avg HR {totals.avg_hr}")
+    if notes:
+        parts.append(f"notes on {totals.runs_with_notes} of {totals.runs}")
+    lines = [prefix + " · ".join(parts)]
+    if totals.zones:
+        text = _zones_text(totals.zones)
+        if totals.zones_runs < totals.runs:
+            text += f" (for {totals.zones_runs} of {totals.runs} runs)"
+        lines.append(f"Zones: {text}")
+    if totals.other_activities:
+        lines.append(
+            f"Other activities: {totals.other_activities}, {totals.other_duration or '0:00'}"
+            " in total"
+        )
+    return lines
+
+
+def _split_parts(split: RunWalk, *, pace: bool = False) -> list[str]:
+    """['running 41:20', 'walking 5:50'], with standing when it is notable, and the running pace."""
+    running = f"running {split.running}"
+    if pace and split.running_pace:
+        running += f" ({split.running_pace}/km)"
+    parts = [running, f"walking {split.walking}"]
+    if split.standing_s >= MIN_STANDING_S:
+        parts.append(f"standing {split.standing}")
+    return parts
+
+
+def _zones_text(zones: list[ZoneTime]) -> str:
+    return " · ".join(f"Z{zone.zone} {zone.time}" for zone in zones)
+
+
+def _other_lines(activities: list[OtherActivity]) -> list[str]:
+    lines = []
+    for activity in activities:
+        parts = [format_type(activity.type).lower()]
+        if activity.duration:
+            parts.append(activity.duration)
+        if activity.distance_km:
+            parts.append(f"{activity.distance_km:.2f} km")
+        if activity.avg_hr is not None:
+            parts.append(f"avg HR {activity.avg_hr}")
+        lines.append(f"- {activity.date} ({activity.weekday}) " + ", ".join(parts))
+    return lines
+
+
 def _run_lines(run: RunEntry) -> list[str]:
     header = [run.date]
     if run.title:
@@ -132,6 +217,15 @@ def _run_lines(run: RunEntry) -> list[str]:
         facts.append(f"max HR {run.max_hr}")
     lines = [f"### {header[0]} ({', '.join(facts)})"]
 
+    if run.run_walk:
+        text = " · ".join(_split_parts(run.run_walk, pace=True))
+        lines.append(text[0].upper() + text[1:])
+    if run.zones:
+        text = _zones_text(run.zones)
+        if run.below_zone1:
+            text += f" ({run.below_zone1} below Z1)"
+        lines.append(f"Zones: {text}")
+
     parts = [_rating_text(entry) for entry in run.entries]
     parts += [f"{key} {value} (watch)" for key, value in run.watch_suggestions.items()]
     if parts:
@@ -141,7 +235,7 @@ def _run_lines(run: RunEntry) -> list[str]:
 
     if run.laps:
         lines.append(
-            "Laps (pace per km, average HR in brackets): "
+            "Laps (pace per km; in brackets average HR and climb): "
             + " · ".join(_lap_text(lap) for lap in run.laps)
         )
 
@@ -172,7 +266,12 @@ def _rating_text(entry) -> str:
 
 
 def _lap_text(lap: LapLine) -> str:
-    heart_rate = f" ({lap.avg_hr})" if lap.avg_hr is not None else ""
+    details = []
+    if lap.avg_hr is not None:
+        details.append(str(lap.avg_hr))
+    if lap.climb_m is not None:
+        details.append(f"↑{lap.climb_m} m")
+    heart_rate = f" ({', '.join(details)})" if details else ""
     full = (
         lap.distance_km is not None
         and FULL_LAP_RANGE_KM[0] <= lap.distance_km <= FULL_LAP_RANGE_KM[1]

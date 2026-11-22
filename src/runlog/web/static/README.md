@@ -17,3 +17,7 @@ To upgrade, download the new tarball, check its integrity the same way, replace 
 this note.
 
 `app.css` is our own stylesheet.
+
+`copy.js` and `export-choice.js` are our own small scripts for the Export page (the copy button, and
+selecting a choice when you type in it). They are plain files, so the page's security policy allows
+them without any inline script.

@@ -11,6 +11,7 @@ from runlog.formatting import (
     format_pace,
     format_type,
 )
+from runlog.rollups import MIN_STANDING_S
 
 PAGE_SIZE = 40
 
@@ -31,6 +32,17 @@ class RunRow:
     avg_hr: str
     chips: list[str]  # short summaries of the saved ratings, like 'feel 3'
     needs_enrichment: bool
+
+
+@dataclass
+class ZoneRow:
+    """One line of a run's time in heart rate zones."""
+
+    label: str  # "Zone 3", or "Below zone 1"
+    time: str
+    share: str  # "34%" of the run
+    seconds: int  # for the bar
+    total: int  # what a full bar means: the whole run
 
 
 @dataclass
@@ -162,6 +174,53 @@ def has_enrichment(conn: sqlite3.Connection, activity_id: int) -> bool:
         ).fetchone()
         is not None
     )
+
+
+def zone_rows(activity: sqlite3.Row) -> list[ZoneRow]:
+    """A run's time in each zone, then the rest. Nothing at all when the watch gave no zones."""
+    seconds = [activity[f"zone{number}_s"] for number in range(1, 6)]
+    if any(value is None for value in seconds):
+        return []
+    zones = sum(seconds)
+    duration = activity["duration_s"] or 0
+    total = max(duration, zones)  # never a bar longer than the whole
+    if total <= 0:
+        return []
+    rows = [(f"Zone {number}", value) for number, value in enumerate(seconds, start=1)]
+    if duration - zones >= 1:  # the rest: below zone 1, or with no heart rate reading
+        rows.append(("Below zone 1", duration - zones))
+    return [
+        ZoneRow(
+            label=label,
+            time=format_duration(value),
+            share=f"{value / total * 100:.0f}%",
+            seconds=round(value),
+            total=round(total),
+        )
+        for label, value in rows
+    ]
+
+
+def run_walk_stats(activity: sqlite3.Row) -> list[tuple[str, str]]:
+    """Running, walking and standing time (with its share of the run), for the run's stats."""
+    if activity["run_s"] is None:
+        return []
+    running, walking, standing = (activity[c] or 0 for c in ("run_s", "walk_s", "stand_s"))
+    total = running + walking + standing
+    if total <= 0:
+        return []
+
+    def share(seconds: float) -> str:
+        return f"{format_duration(seconds)} ({seconds / total * 100:.0f}%)"
+
+    stats = [("Running time", share(running)), ("Walking time", share(walking))]
+    if standing >= MIN_STANDING_S:
+        stats.append(("Standing time", share(standing)))
+    if activity["run_distance_m"]:
+        stats.append(
+            ("Running pace", format_pace(activity["run_distance_m"], running) + " (no walking)")
+        )
+    return stats
 
 
 def get_laps(conn: sqlite3.Connection, activity_id: int) -> list[LapRow]:

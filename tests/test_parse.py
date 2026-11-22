@@ -54,6 +54,17 @@ def test_the_summary_is_mapped_to_columns():
         "training_load": 120.0,
         "watch_feel": None,  # the list entry never has the watch's self evaluation
         "watch_rpe": None,
+        # No zone times or run/walk split in this made-up entry: not recorded.
+        "zone1_s": None,
+        "zone2_s": None,
+        "zone3_s": None,
+        "zone4_s": None,
+        "zone5_s": None,
+        "run_s": None,
+        "walk_s": None,
+        "stand_s": None,
+        "run_distance_m": None,
+        "walk_distance_m": None,
     }
 
 
@@ -66,6 +77,115 @@ def test_the_watchs_self_evaluation_comes_from_the_detail_json():
 def test_a_run_recorded_before_self_evaluation_was_on_has_none():
     row = activity_row(make_full_summary(11), {"summaryDTO": {"distance": 1.0}})
     assert (row["watch_feel"], row["watch_rpe"]) == (None, None)
+
+
+# ---------------------------------------------------------------- time in zones and run/walk
+
+ZONE_COLUMNS = ("zone1_s", "zone2_s", "zone3_s", "zone4_s", "zone5_s")
+SPLIT_COLUMNS = ("run_s", "walk_s", "stand_s", "run_distance_m", "walk_distance_m")
+
+
+def zones_summary(**overrides):
+    """A list entry with Garmin's five zone times, made up. Pass hrTimeInZone_3=None to drop one."""
+    values = {f"hrTimeInZone_{n}": float(n * 100 + 5) for n in range(1, 6)}
+    values.update(overrides)
+    return make_full_summary(11, **values)
+
+
+def split_detail(*parts):
+    """A detail JSON with Garmin's run/walk/stand entries: parts are (type, seconds, metres)."""
+    splits = [
+        {"splitType": kind, "duration": seconds, "distance": metres}
+        for kind, seconds, metres in parts
+    ]
+    splits.append({"splitType": "INTERVAL_ACTIVE", "duration": 9999.0, "distance": 99999.0})
+    return {"summaryDTO": {}, "splitSummaries": splits}
+
+
+def test_time_in_each_zone_comes_from_the_list_entry():
+    row = activity_row(zones_summary())
+    assert [row[column] for column in ZONE_COLUMNS] == [105.0, 205.0, 305.0, 405.0, 505.0]
+
+
+def test_a_zone_with_no_time_is_zero_not_missing():
+    row = activity_row(zones_summary(hrTimeInZone_5=0.0))
+    assert row["zone5_s"] == 0.0
+
+
+def test_zone_times_are_all_or_nothing():
+    row = activity_row(zones_summary(hrTimeInZone_3=None))
+    assert [row[column] for column in ZONE_COLUMNS] == [None] * 5
+
+
+def test_zone_times_that_are_negative_or_not_numbers_count_as_missing():
+    for bad in (-1.0, "lots", True):
+        row = activity_row(zones_summary(hrTimeInZone_2=bad))
+        assert [row[column] for column in ZONE_COLUMNS] == [None] * 5, bad
+
+
+def test_the_detail_json_can_supply_zone_times_the_list_entry_lacks():
+    detail = {"summaryDTO": {f"hrTimeInZone_{n}": float(n) for n in range(1, 6)}}
+    row = activity_row(make_full_summary(11), detail)
+    assert [row[column] for column in ZONE_COLUMNS] == [1.0, 2.0, 3.0, 4.0, 5.0]
+
+
+def test_the_run_walk_and_stand_split_comes_from_the_detail_json():
+    detail = split_detail(
+        ("RWD_RUN", 2211.6, 6223.1), ("RWD_WALK", 510.0, 763.1), ("RWD_STAND", 3.0, 0.0)
+    )
+    row = activity_row(make_full_summary(11), detail)
+    assert [row[column] for column in SPLIT_COLUMNS] == [2211.6, 510.0, 3.0, 6223.1, 763.1]
+
+
+def test_a_part_garmin_left_out_is_zero_when_the_rest_of_the_split_is_there():
+    # A run with no walking in it has no walking entry. That is a measured zero.
+    row = activity_row(make_full_summary(11), split_detail(("RWD_RUN", 2700.0, 8100.0)))
+    assert [row[column] for column in SPLIT_COLUMNS] == [2700.0, 0.0, 0.0, 8100.0, 0.0]
+
+
+def test_no_split_at_all_is_not_recorded_rather_than_zero():
+    for detail in (
+        None,
+        {"summaryDTO": {}},
+        {"summaryDTO": {}, "splitSummaries": []},
+        {"summaryDTO": {}, "splitSummaries": [{"splitType": "INTERVAL_ACTIVE", "duration": 5.0}]},
+        {"summaryDTO": {}, "splitSummaries": "oops"},
+    ):
+        row = activity_row(make_full_summary(11), detail)
+        assert [row[column] for column in SPLIT_COLUMNS] == [None] * 5, detail
+
+
+def test_a_split_entry_with_a_bad_number_is_missing_not_an_error():
+    detail = {
+        "summaryDTO": {},
+        "splitSummaries": [{"splitType": "RWD_RUN", "duration": "x"}, "junk", None],
+    }
+    row = activity_row(make_full_summary(11), detail)
+    assert row["run_s"] is None and row["walk_s"] == 0.0
+
+
+def test_zones_and_the_split_reach_the_database_and_reparsing_changes_nothing(conn, store):
+    store.save_activity_summary(11, zones_summary())
+    store.save_activity_detail(
+        11, split_detail(("RWD_RUN", 2400.0, 7000.0), ("RWD_WALK", 300.0, 400.0))
+    )
+    store.save_activity_file(11, make_fit_zip([lap()]))
+    parse_all(conn, store)
+    columns = ", ".join(ZONE_COLUMNS + SPLIT_COLUMNS)
+    saved = tuple(conn.execute(f"SELECT {columns} FROM activities").fetchone())
+    assert saved == (105.0, 205.0, 305.0, 405.0, 505.0, 2400.0, 300.0, 0.0, 7000.0, 400.0)
+    before = table(conn, "activities", "garmin_activity_id")
+    parse_all(conn, store)
+    assert table(conn, "activities", "garmin_activity_id") == before
+
+
+def test_a_later_fetch_with_the_split_fills_in_a_run_that_had_none(conn, store):
+    save_run(store, 11)
+    parse_all(conn, store)
+    assert conn.execute("SELECT run_s FROM activities").fetchone()[0] is None
+    store.save_activity_detail(11, split_detail(("RWD_RUN", 100.0, 300.0)))
+    parse_all(conn, store)
+    assert conn.execute("SELECT run_s FROM activities").fetchone()[0] == 100.0
 
 
 def test_the_detail_fills_gaps_the_summary_leaves():

@@ -9,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import seed as seeded
-from runlog import profile
+from runlog import dashboard, profile
+from runlog.export import build_pack
 from runlog.web.app import create_app
 
 HTMX = {"HX-Request": "true"}
@@ -103,7 +104,7 @@ def test_runs_are_listed_newest_first_with_their_numbers(client, conn):
 def test_other_activities_are_muted_and_never_get_a_pace_or_a_badge(client, conn):
     set_start_date(conn)
     add_run(conn, 1, "2026-11-12", type_key="walking", is_run=0, name="Evening walk")
-    text = client.get("/").text
+    text = client.get("/?show=all").text
     assert 'class="run other"' in text
     assert "/km" not in text
     assert "Needs notes" not in text
@@ -117,7 +118,7 @@ def test_the_needs_notes_badge_follows_the_start_date_and_saved_values(client, c
     add_run(conn, 4, "2026-11-12", type_key="walking", is_run=0, name="A walk")
     save_form(client, conn, 3, feel="3")
 
-    html = client.get("/").text
+    html = client.get("/?show=all").text
     items = {
         m.group(1): m.group(0)
         for m in re.finditer(
@@ -150,12 +151,102 @@ def test_a_title_replaces_the_garmin_name_and_ratings_show_as_chips(client, conn
     assert "achilles" not in text  # nothing recorded: no chip, and certainly not "achilles 0"
 
 
-def test_the_runs_only_filter(client, conn):
+def test_the_list_opens_on_runs_and_all_activities_is_one_click_away(client, conn):
     add_run(conn, 1, "2026-11-12", name="A run")
     add_run(conn, 2, "2026-11-13", type_key="walking", is_run=0, name="A walk")
-    assert "A walk" in client.get("/").text
-    filtered = client.get("/?show=runs").text
-    assert "A run" in filtered and "A walk" not in filtered
+    opening = client.get("/").text
+    assert "A run" in opening and "A walk" not in opening
+    assert '<a href="/" aria-current="true">Runs</a>' in opening
+    assert '<a href="/?show=all">All activities</a>' in opening
+    everything = client.get("/?show=all").text
+    assert "A run" in everything and "A walk" in everything
+    assert '<a href="/?show=all" aria-current="true">All activities</a>' in everything
+    explicit = client.get("/?show=runs").text
+    assert "A run" in explicit and "A walk" not in explicit
+
+
+def test_anything_but_all_means_runs(client, conn):
+    add_run(conn, 1, "2026-11-12", name="A run")
+    add_run(conn, 2, "2026-11-13", type_key="walking", is_run=0, name="A walk")
+    assert "A walk" not in client.get("/?show=nonsense").text
+
+
+def test_the_pager_keeps_the_choice_of_activities(client, conn):
+    first = date(2026, 1, 1)
+    for number in range(45):
+        add_run(conn, number + 1, (first + timedelta(days=number)).isoformat())
+    assert "/?page=2&amp;show=runs" in client.get("/").text
+    assert "/?page=2&amp;show=all" in client.get("/?show=all").text
+
+
+def week_of(today):
+    return today - timedelta(days=today.weekday())
+
+
+def test_the_main_page_shows_this_and_last_week_and_month(client, conn):
+    today = date.today()
+    add_run(conn, 1, today.isoformat(), distance=8000.0, duration=2700.0)
+    add_run(conn, 2, (week_of(today) - timedelta(days=3)).isoformat(), distance=5000.0)
+    text = client.get("/").text
+    for heading in ("This week", "Last week", "This month", "Last month"):
+        assert heading in text, heading
+    assert "8.0 km" in text  # today's run, this week
+    assert "<summary>Weeks</summary>" in text and "<summary>Months</summary>" in text
+    assert '<details class="totals-table" open>\n          <summary>Weeks' in text  # shown
+    assert '<details class="totals-table">\n          <summary>Months' in text  # a click away
+    assert text.count("<meter") >= 20  # a bar for each of the 8 weeks and 12 months
+
+
+def test_the_totals_count_runs_and_not_other_activities(client, conn):
+    today = date.today().isoformat()
+    add_run(conn, 1, today, distance=8000.0)
+    add_run(conn, 2, today, type_key="indoor_cycling", is_run=0, distance=40000.0, duration=1800.0)
+    text = client.get("/").text
+    tile = re.search(r'<div class="tile">\s*<h2>This week.*?</div>', text, re.S).group(0)
+    assert "8.0 km" in tile and "40.0 km" not in tile
+    assert "1 other · 30:00" in tile  # cross-training time is shown, separately
+
+
+def test_the_totals_appear_on_the_first_page_only(client, conn):
+    first = date.today() - timedelta(days=60)
+    for number in range(45):
+        add_run(conn, number + 1, (first + timedelta(days=number)).isoformat())
+    assert 'class="totals"' in client.get("/").text
+    assert 'class="totals"' not in client.get("/?page=2").text
+
+
+def test_the_totals_follow_the_runs_even_when_all_activities_are_listed(client, conn):
+    add_run(conn, 1, date.today().isoformat(), distance=8000.0)
+    add_run(conn, 2, date.today().isoformat(), type_key="walking", is_run=0, distance=3000.0)
+    text = client.get("/?show=all").text
+    assert 'class="totals"' in text
+    tile = re.search(r'<div class="tile">\s*<h2>This week.*?</div>', text, re.S).group(0)
+    assert "8.0 km" in tile and "11.0 km" not in tile
+
+
+def test_there_are_no_totals_until_there_is_a_run(client, conn):
+    assert 'class="totals"' not in client.get("/").text
+    add_run(conn, 1, date.today().isoformat(), type_key="walking", is_run=0)
+    assert 'class="totals"' not in client.get("/?show=all").text
+
+
+def test_the_main_pages_week_matches_the_export_packs_week(client, conn):
+    today = date.today()
+    for number, days_ago in enumerate((1, 3, 6, 9), start=1):
+        add_run(conn, number, (today - timedelta(days=days_ago)).isoformat(),
+                distance=1000.0 * number, duration=300.0 * number, elev_gain_m=10.0 * number)  # fmt: skip
+    pack = build_pack(conn, weeks=2, today=today)
+    this_week = dict(dashboard.build(conn, today).tiles)["This week"]
+    packed = pack.weeks[-1].totals
+    assert this_week.runs == str(packed.runs)
+    assert this_week.distance == f"{packed.distance_km:.1f} km"
+
+
+def test_the_main_page_needs_no_inline_styles_or_scripts(client, conn):
+    add_run(conn, 1, date.today().isoformat())
+    text = client.get("/").text
+    assert not re.search(r'\sstyle="|\son[a-z]+=', text)
+    assert not re.search(r"<script(?![^>]*\bsrc=)", text)
 
 
 def test_the_list_is_paged(client, conn):
@@ -209,6 +300,96 @@ def test_a_walk_has_no_laps_or_pace(client, conn):
     add_laps(conn, 1, (1000.0, 600.0, False))  # even if laps were somehow there
     text = client.get("/activities/1").text
     assert "<h2>Laps</h2>" not in text and "Pace" not in text
+
+
+ZONES = dict(zone1_s=130.0, zone2_s=860.0, zone3_s=1205.0, zone4_s=510.0, zone5_s=45.0)
+
+
+def zone_table(text):
+    """The rows of the zones table as (zone, time, share), or None if the page has none."""
+    match = re.search(r'<table class="zones">(.*?)</table>', text, re.S)
+    if not match:
+        return None
+    rows = re.findall(r"<tr[^>]*>(.*?)</tr>", match.group(1), re.S)[1:]
+    return [
+        (
+            re.search(r"<td>([^<]+)</td>", row).group(1),
+            *re.findall(r"<td>([^<]+)</td>", row)[1:],
+        )
+        for row in rows
+    ]
+
+
+def test_a_run_page_shows_the_time_in_each_zone_and_the_rest(client, conn):
+    add_run(conn, 1, duration=2830.0, **ZONES)  # the zones add up to 2750 s
+    text = client.get("/activities/1").text
+    assert "Time in heart rate zones" in text
+    assert zone_table(text) == [
+        ("Zone 1", "2:10", "5%"),
+        ("Zone 2", "14:20", "30%"),
+        ("Zone 3", "20:05", "43%"),
+        ("Zone 4", "8:30", "18%"),
+        ("Zone 5", "0:45", "2%"),
+        ("Below zone 1", "1:20", "3%"),
+    ]
+    assert "had set on the day of the run" in text
+
+
+def test_the_zone_bars_are_meters_scaled_to_the_whole_run(client, conn):
+    add_run(conn, 1, duration=2830.0, **ZONES)
+    text = client.get("/activities/1").text
+    assert '<meter min="0" max="2830" value="1205">43%</meter>' in text
+
+
+def test_a_run_whose_zones_fill_it_has_no_below_zone_1_row(client, conn):
+    add_run(conn, 1, duration=2750.0, **ZONES)
+    assert "Below zone 1" not in client.get("/activities/1").text
+
+
+def test_a_run_with_no_zone_times_has_no_zones_section(client, conn):
+    add_run(conn, 1)
+    text = client.get("/activities/1").text
+    assert "heart rate zones" not in text and zone_table(text) is None
+
+
+def test_a_walk_never_shows_zones_or_run_walk_time(client, conn):
+    add_run(conn, 1, type_key="walking", is_run=0, run_s=100.0, walk_s=50.0, **ZONES)
+    text = client.get("/activities/1").text
+    assert "heart rate zones" not in text and "Running time" not in text
+
+
+def test_a_run_page_shows_running_and_walking_time_with_their_share(client, conn):
+    add_run(conn, 1, duration=2830.0, run_s=2480.0, walk_s=350.0, stand_s=3.0,
+            run_distance_m=7800.0, walk_distance_m=400.0)  # fmt: skip
+    text = client.get("/activities/1").text
+    assert "<dt>Running time</dt><dd>41:20 (88%)</dd>" in text
+    assert "<dt>Walking time</dt><dd>5:50 (12%)</dd>" in text
+    assert "<dt>Running pace</dt><dd>5:18 /km (no walking)</dd>" in text
+    assert "Standing time" not in text  # three seconds is not worth a tile
+
+
+def test_standing_shows_once_it_is_long_enough_to_matter(client, conn):
+    add_run(conn, 1, run_s=2400.0, walk_s=100.0, stand_s=15.0, run_distance_m=7000.0)
+    assert "<dt>Standing time</dt><dd>0:15 (1%)</dd>" in client.get("/activities/1").text
+
+
+def test_a_run_with_no_walking_says_zero_walking(client, conn):
+    add_run(conn, 1, run_s=2700.0, walk_s=0.0, stand_s=0.0, run_distance_m=8000.0)
+    text = client.get("/activities/1").text
+    assert "<dt>Walking time</dt><dd>0:00 (0%)</dd>" in text
+
+
+def test_a_run_with_no_split_shows_no_running_or_walking_time(client, conn):
+    add_run(conn, 1)
+    text = client.get("/activities/1").text
+    assert "Running time" not in text and "Walking time" not in text and "Running pace" not in text
+
+
+def test_the_run_page_with_zones_needs_no_inline_styles_or_scripts(client, conn):
+    add_run(conn, 1, duration=2830.0, **ZONES)
+    text = client.get("/activities/1").text
+    assert not re.search(r'\sstyle="|\son[a-z]+=', text)
+    assert not re.search(r"<script(?![^>]*\bsrc=)", text)
 
 
 def test_the_form_has_the_default_fields_with_buttons_for_each_scale(client, conn):
@@ -857,7 +1038,7 @@ def test_the_export_page_shows_the_pack_ready_to_copy(client, conn):
     assert 'id="pack-text" class="pack" readonly' in page
     assert '<button type="button" id="copy-pack"' in page
     assert '<script src="/static/copy.js" defer></script>' in page
-    assert "/export/download?weeks=8&amp;prompt=analysis&amp;format=md" in page
+    assert "/export/download?by=last&amp;last=2&amp;prompt=analysis&amp;format=md" in page
     assert "read the pack through before you" in page  # the warning about your own words
 
 
@@ -870,7 +1051,8 @@ def test_the_request_for_claude_can_be_left_out(client, conn):
 def test_the_export_page_can_show_json(client, conn):
     seeded_run(conn, 1, recent_day())
     data = json.loads(textarea_text(client.get("/export?format=json").text))
-    assert data["schema_version"] == 1 and len(data["runs"]) == 1
+    assert data["schema_version"] == 2
+    assert sum(len(week["runs"]) for week in data["weeks"]) == 1
 
 
 def test_the_weeks_choice_changes_the_window(client, conn):
@@ -881,12 +1063,92 @@ def test_the_weeks_choice_changes_the_window(client, conn):
 
 
 @pytest.mark.parametrize(
-    "query", ["weeks=0", "weeks=abc", "weeks=999", "weeks=-2", "format=xml", "prompt=nope"]
+    "query",
+    [
+        "weeks=0",
+        "weeks=abc",
+        "weeks=999",
+        "weeks=-2",
+        "format=xml",
+        "prompt=nope",
+        "by=last&last=0",
+        "by=last&last=abc",
+        "by=last&last=501",
+        "by=last&last=-1",
+        "by=weeks&weeks=0",
+        "by=since&since=",
+        "by=since&since=yesterday",
+        "by=since&since=2999-01-01",
+        "by=since&since=2000-01-01",
+        "by=nonsense",
+    ],
 )
 def test_bad_export_choices_show_a_message_not_a_pack(client, conn, query):
     page = client.get(f"/export?{query}")
     assert page.status_code == 200
     assert 'role="alert"' in page.text and textarea_text(page.text) is None
+
+
+def test_the_export_page_opens_on_the_last_two_runs(client, conn):
+    for number, days_ago in enumerate((3, 5, 9), start=1):
+        seeded.add_run(conn, number, recent_day(days_ago), distance=1000.0 * number)
+    page = client.get("/export?prompt=none").text
+    text = textarea_text(page)
+    assert "(last 2 runs)" in text.splitlines()[0]
+    assert "1.00 km" in text and "2.00 km" in text and "3.00 km" not in text
+    assert re.search(r'id="by-last" name="by" value="last" checked', page)
+    assert 'name="last" inputmode="numeric" value="2"' in page
+
+
+def test_the_last_run_can_be_chosen(client, conn):
+    seeded.add_run(conn, 1, recent_day(3), distance=7000.0)
+    seeded.add_run(conn, 2, recent_day(5), distance=4000.0)
+    text = textarea_text(client.get("/export?by=last&last=1&prompt=none").text)
+    assert "(last run)" in text.splitlines()[0]
+    assert "7.00 km" in text and "4.00 km" not in text
+
+
+def test_everything_since_a_date_can_be_chosen_and_the_page_remembers_it(client, conn):
+    seeded.add_run(conn, 1, recent_day(3), distance=7000.0)
+    seeded.add_run(conn, 2, recent_day(30), distance=4000.0)
+    since = recent_day(10)
+    page = client.get(f"/export?by=since&since={since}&prompt=none").text
+    text = textarea_text(page)
+    assert f"(since {since})" in text.splitlines()[0]
+    assert "7.00 km" in text and "4.00 km" not in text
+    assert re.search(r'id="by-since" name="by" value="since" checked', page)
+    assert f'name="since" value="{since}"' in page
+    assert 'id="by-last" name="by" value="last" checked' not in page
+
+
+def test_each_choice_keeps_what_was_typed_in_the_others(client, conn):
+    seeded_run(conn, 1, recent_day())
+    page = client.get("/export?by=weeks&weeks=6&last=3&since=2026-01-01").text
+    assert 'name="weeks" inputmode="numeric" value="6"' in page
+    assert 'name="last" inputmode="numeric" value="3"' in page
+    assert re.search(r'id="by-weeks" name="by" value="weeks" checked', page)
+
+
+def test_the_download_link_carries_only_the_choice_made(client, conn):
+    seeded_run(conn, 1, recent_day())
+    page = client.get(f"/export?by=since&since={recent_day(4)}&last=9&prompt=none&format=md").text
+    assert (
+        f"/export/download?by=since&amp;since={recent_day(4)}&amp;prompt=none&amp;format=md" in page
+    )
+
+
+def test_the_download_follows_the_choice(client, conn):
+    seeded.add_run(conn, 1, recent_day(3), distance=7000.0)
+    seeded.add_run(conn, 2, recent_day(5), distance=4000.0)
+    text = client.get("/export/download?by=last&last=1&prompt=none").text
+    assert "(last run)" in text.splitlines()[0] and "4.00 km" not in text
+    text = client.get(f"/export/download?by=since&since={recent_day(4)}&prompt=none").text
+    assert "7.00 km" in text and "4.00 km" not in text
+
+
+@pytest.mark.parametrize("query", ["by=last&last=0", "by=since&since=nope", "by=other"])
+def test_a_bad_choice_in_a_download_is_a_readable_400(client, conn, query):
+    assert client.get(f"/export/download?{query}").status_code == 400
 
 
 def test_the_pack_never_contains_garmins_own_name_for_a_run(client, conn):
@@ -919,7 +1181,7 @@ def test_the_pack_can_be_downloaded_as_a_file(client, conn):
     assert js.headers["content-type"].startswith("application/json") and js.headers[
         "content-disposition"
     ].endswith('.json"')
-    assert json.loads(js.text)["schema_version"] == 1
+    assert json.loads(js.text)["schema_version"] == 2
 
 
 def test_a_bad_download_request_is_a_readable_400(client, conn):
@@ -931,6 +1193,12 @@ def test_the_export_link_is_in_the_menu_and_the_copy_script_is_served(client, co
     assert '<a href="/export">Export</a>' in client.get("/").text
     script = client.get("/static/copy.js")
     assert script.status_code == 200 and "navigator.clipboard.writeText" in script.text
+
+
+def test_typing_in_an_export_choice_selects_it_with_a_plain_script_file(client, conn):
+    assert '<script src="/static/export-choice.js" defer></script>' in client.get("/export").text
+    script = client.get("/static/export-choice.js")
+    assert script.status_code == 200 and "radio.checked = true" in script.text
 
 
 def test_the_export_page_needs_no_inline_scripts(client, conn):

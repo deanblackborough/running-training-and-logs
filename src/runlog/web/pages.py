@@ -6,18 +6,21 @@ from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from runlog import enrichment, profile, runs
+from runlog import dashboard, enrichment, profile, runs
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.export import (
+    MAX_RUNS,
     MAX_WEEKS,
     available_prompts,
     build_pack,
+    check_choice,
     load_prompt,
     render_json,
     render_markdown,
@@ -70,7 +73,8 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
     # ------------------------------------------------------------ run list
 
     @app.get("/", response_class=HTMLResponse)
-    def run_list(request: Request, page: int = 1, show: str = "all") -> HTMLResponse:
+    def run_list(request: Request, page: int = 1, show: str = "runs") -> HTMLResponse:
+        show = "all" if show == "all" else "runs"  # runs unless all activities were asked for
         status = read_status(settings.db_path)
         if status is None or status["pending_migrations"]:
             return TEMPLATES.TemplateResponse(
@@ -79,6 +83,8 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         with database() as conn:
             start = profile.get_enrichment_start_date(conn)
             result = runs.list_page(conn, page=page, runs_only=show == "runs", start=start)
+            # The totals go above the first page only, not above every page of older runs.
+            totals = dashboard.build(conn, date.today()) if result.page == 1 else None
         return TEMPLATES.TemplateResponse(
             request,
             "runs.html",
@@ -88,6 +94,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 "result": result,
                 "show": show,
                 "start": start,
+                "dashboard": totals if totals and totals.has_runs else None,
             },
         )
 
@@ -121,6 +128,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         return {
             "view": view,
             "laps": runs.get_laps(conn, activity_id) if is_run else [],
+            "zones": runs.zone_rows(activity) if is_run else [],
             "form": enrichment.build_form(conn, activity, submission),
             "has_errors": bool(submission and submission.errors),
             "message": message,
@@ -141,6 +149,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         ]
         if is_run:
             stats.append(("Pace", format_pace(activity["distance_m"], activity["duration_s"])))
+            stats += runs.run_walk_stats(activity)
         stats += [
             ("Average heart rate", format_number(activity["avg_hr"])),
             ("Max heart rate", format_number(activity["max_hr"])),
@@ -350,50 +359,114 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
 
     # ------------------------------------------------------------ export
 
-    def export_text(conn: sqlite3.Connection, weeks: int, prompt: str, output_format: str) -> str:
-        pack = build_pack(conn, weeks=weeks, today=date.today())
+    def export_text(
+        conn: sqlite3.Connection, choice: dict[str, Any], prompt: str, output_format: str
+    ) -> str:
+        pack = build_pack(conn, today=date.today(), **choice)
         if output_format == "json":
             return render_json(pack)
         return render_markdown(pack, load_prompt(prompt) if prompt != "none" else None)
 
-    def export_options(weeks: str, prompt: str, output_format: str) -> tuple[int, str, str]:
-        """Check the choices from the page. Raises ValueError with a message for the person."""
-        if not weeks.strip().isdecimal() or not 1 <= int(weeks) <= MAX_WEEKS:
-            raise ValueError(f"Choose a number of weeks from 1 to {MAX_WEEKS}.")
+    def export_by(params: Mapping[str, str]) -> str:
+        """Which choice was made: the last runs, the last weeks, or since a date.
+
+        Older links only have `weeks=4`, so without a `by` the choice follows what is there.
+        """
+        by = params.get("by")
+        if by is not None:
+            return by
+        if "weeks" in params:
+            return "weeks"
+        return "since" if params.get("since") else "last"
+
+    def export_choice(by: str, last: str, weeks: str, since: str) -> dict[str, Any]:
+        """Check the choice from the page. Raises ValueError with a message for the person."""
+        if by == "last":
+            if not last.strip().isdecimal() or not 1 <= int(last) <= MAX_RUNS:
+                raise ValueError(f"Choose a number of runs from 1 to {MAX_RUNS}.")
+            choice: dict[str, Any] = {"last": int(last)}
+        elif by == "weeks":
+            if not weeks.strip().isdecimal() or not 1 <= int(weeks) <= MAX_WEEKS:
+                raise ValueError(f"Choose a number of weeks from 1 to {MAX_WEEKS}.")
+            choice = {"weeks": int(weeks)}
+        elif by == "since":
+            try:
+                day = date.fromisoformat(since.strip())
+            except ValueError:
+                raise ValueError("Enter a date, for example 2026-11-01.") from None
+            if day > date.today():
+                raise ValueError("That date is in the future.")
+            if (date.today() - day).days >= MAX_WEEKS * 7:
+                raise ValueError(f"Choose a date within the last {MAX_WEEKS} weeks.")
+            choice = {"since": day}
+        else:
+            raise ValueError("Choose the last runs, the last weeks, or a date to start from.")
+        check_choice(today=date.today(), **choice)
+        return choice
+
+    def export_options(prompt: str, output_format: str) -> tuple[str, str]:
         if output_format not in ("md", "json"):
             raise ValueError("Choose Markdown or JSON.")
         if prompt != "none" and prompt not in available_prompts():
             raise ValueError("Choose one of the listed requests, or none.")
-        return int(weeks), prompt, output_format
+        return prompt, output_format
 
     @app.get("/export", response_class=HTMLResponse)
     def export_page(
-        request: Request, weeks: str = "8", prompt: str = "analysis", format: str = "md"
+        request: Request,
+        last: str = "2",
+        weeks: str = "8",
+        since: str = "",
+        prompt: str = "analysis",
+        format: str = "md",
     ) -> HTMLResponse:
+        by = export_by(request.query_params)
         context: dict[str, Any] = {
+            "by": by,
+            "last": last,
             "weeks": weeks,
+            "since": since,
             "prompt": prompt,
             "format": format,
             "prompts": available_prompts(),
             "text": None,
             "error": None,
+            "download": None,
         }
         with database() as conn:
             try:
-                number, chosen_prompt, chosen_format = export_options(weeks, prompt, format)
-                context["text"] = export_text(conn, number, chosen_prompt, chosen_format)
+                choice = export_choice(by, last, weeks, since)
+                chosen_prompt, chosen_format = export_options(prompt, format)
+                context["text"] = export_text(conn, choice, chosen_prompt, chosen_format)
+                # Only the choice made goes in the link, so it stays short.
+                context["download"] = urlencode(
+                    {
+                        "by": by,
+                        by: {"last": last, "weeks": weeks, "since": since}[by],
+                        "prompt": prompt,
+                        "format": format,
+                    }
+                )
             except ValueError as error:
                 context["error"] = str(error)
         return TEMPLATES.TemplateResponse(request, "export.html", context)
 
     @app.get("/export/download")
-    def export_download(weeks: str = "8", prompt: str = "analysis", format: str = "md") -> Response:
+    def export_download(
+        request: Request,
+        last: str = "2",
+        weeks: str = "8",
+        since: str = "",
+        prompt: str = "analysis",
+        format: str = "md",
+    ) -> Response:
         try:
-            number, chosen_prompt, chosen_format = export_options(weeks, prompt, format)
+            choice = export_choice(export_by(request.query_params), last, weeks, since)
+            chosen_prompt, chosen_format = export_options(prompt, format)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
         with database() as conn:
-            text = export_text(conn, number, chosen_prompt, chosen_format)
+            text = export_text(conn, choice, chosen_prompt, chosen_format)
         extension, media_type = (
             ("json", "application/json") if chosen_format == "json" else ("md", "text/markdown")
         )

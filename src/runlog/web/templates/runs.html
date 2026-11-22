@@ -3,9 +3,49 @@
 {% block content %}
   <h1>Runs</h1>
 
+  {% if dashboard %}
+    <section class="totals" aria-label="Totals">
+      <div class="tiles">
+        {% for name, row in dashboard.tiles %}
+          <div class="tile">
+            <h2>{{ name }}{% if row.note %} <small>({{ row.note }})</small>{% endif %}</h2>
+            <p class="big">{{ row.distance }}</p>
+            <p class="muted">{{ row.runs }} {% if row.runs == '1' %}run{% else %}runs{% endif %} · {{ row.time }}{% if row.climb != '–' %} · {{ row.climb }} climb{% endif %}</p>
+            {% if row.other %}<p class="muted">{{ row.other }}</p>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+
+      {# The weeks are open and the months closed, so the run list is never far down the page. #}
+      {% for table, is_open in ((dashboard.weeks, true), (dashboard.months, false)) %}
+        <details class="totals-table"{% if is_open %} open{% endif %}>
+          <summary>{{ table.title }}</summary>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>{{ table.first_column }}</th><th>Runs</th><th>Distance</th><th class="bar-column"><span class="visually-hidden">Compared with the longest</span></th><th>Time</th><th>Pace</th><th>Climb</th></tr></thead>
+              <tbody>
+                {% for row in table.rows %}
+                  <tr>
+                    <td>{{ row.label }}{% if row.note %} <small>({{ row.note }})</small>{% endif %}</td>
+                    <td>{{ row.runs }}</td>
+                    <td>{{ row.distance }}</td>
+                    <td class="bar-column"><meter min="0" max="{{ table.longest_km }}" value="{{ row.kilometres }}">{{ row.distance }}</meter></td>
+                    <td>{{ row.time }}</td>
+                    <td>{{ row.pace }}</td>
+                    <td>{{ row.climb }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {% endfor %}
+    </section>
+  {% endif %}
+
   <nav class="filters" aria-label="Which activities to show">
-    <a href="/"{% if show != 'runs' %} aria-current="true"{% endif %}>All activities</a>
-    <a href="/?show=runs"{% if show == 'runs' %} aria-current="true"{% endif %}>Runs only</a>
+    <a href="/"{% if show != 'all' %} aria-current="true"{% endif %}>Runs</a>
+    <a href="/?show=all"{% if show == 'all' %} aria-current="true"{% endif %}>All activities</a>
   </nav>
 
   {% if not start %}

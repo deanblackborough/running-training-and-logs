@@ -10,10 +10,28 @@
     included.</p>
 
   <form method="get" action="/export" class="type-form export-options">
+    <fieldset class="field export-choice">
+      <legend>What to include</legend>
+      <div class="pick">
+        <input type="radio" id="by-last" name="by" value="last"{% if by == 'last' %} checked{% endif %}>
+        <label for="by-last">The last</label>
+        <input class="short" name="last" inputmode="numeric" value="{{ last }}" aria-label="How many runs">
+        <span>runs</span>
+      </div>
+      <div class="pick">
+        <input type="radio" id="by-weeks" name="by" value="weeks"{% if by == 'weeks' %} checked{% endif %}>
+        <label for="by-weeks">The last</label>
+        <input class="short" name="weeks" inputmode="numeric" value="{{ weeks }}" aria-label="How many weeks">
+        <span>weeks</span>
+      </div>
+      <div class="pick">
+        <input type="radio" id="by-since" name="by" value="since"{% if by == 'since' %} checked{% endif %}>
+        <label for="by-since">Everything since</label>
+        <input type="date" name="since" value="{{ since }}" aria-label="Start date">
+      </div>
+      <p class="hint">Other activities since your oldest chosen run are included too, so the load is complete.</p>
+    </fieldset>
     <div class="fields-grid">
-      <label>Weeks
-        <input name="weeks" inputmode="numeric" value="{{ weeks }}">
-      </label>
       <label>Start with a request for Claude
         <select name="prompt">
           <option value="none"{% if prompt == 'none' %} selected{% endif %}>No, just the data</option>
@@ -31,13 +49,14 @@
     </div>
     <button type="submit" class="secondary">Update</button>
   </form>
+  <script src="/static/export-choice.js" defer></script>
 
   {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
 
   {% if text %}
     <div class="export-actions">
       <button type="button" id="copy-pack" class="primary">Copy to clipboard</button>
-      <a href="/export/download?weeks={{ weeks }}&amp;prompt={{ prompt }}&amp;format={{ format }}">Download as a file</a>
+      <a href="/export/download?{{ download | e }}">Download as a file</a>
       <span id="copy-status" role="status"></span>
     </div>
     <textarea id="pack-text" class="pack" readonly rows="28" aria-label="The export pack">{{ text }}</textarea>

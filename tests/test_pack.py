@@ -1,6 +1,6 @@
 import json
 from dataclasses import asdict
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -17,6 +17,13 @@ def pack(conn):
     return build_pack(conn, weeks=4, today=TODAY)
 
 
+@pytest.fixture
+def pack_conn(conn):
+    """The made-up training log, ready for a test to build its own pack from."""
+    make_training_log(conn)
+    return conn
+
+
 def run_on(pack, day):
     return next(run for run in pack.runs if run.date == day)
 
@@ -26,7 +33,9 @@ def run_on(pack, day):
 
 def test_the_window_covers_whole_weeks_ending_today(conn):
     pack = build_pack(conn, weeks=8, today=TODAY)
-    assert (pack.window_start, pack.window_end, pack.weeks) == ("2026-09-28", "2026-11-22", 8)
+    assert (pack.window_start, pack.window_end) == ("2026-09-28", "2026-11-22")
+    assert (pack.selection.kind, pack.selection.label) == ("weeks", "last 8 weeks")
+    assert len(pack.weeks) == 8  # a window of whole weeks, ending on a Sunday
     assert pack.generated_on == "2026-11-22"
 
 
@@ -189,6 +198,251 @@ def test_a_run_without_laps_has_an_empty_list(pack):
     assert run_on(pack, "2026-11-12").laps == []
 
 
+def test_each_lap_carries_its_climb(conn):
+    add_run(conn, 1, "2026-11-20")
+    add_laps(conn, 1, (1000.0, 360.0, 140, False, 12.4), (1000.0, 350.0, 150, False, 0.0),
+             (1000.0, 350.0, 150, False))  # fmt: skip
+    laps = build_pack(conn, weeks=4, today=TODAY).runs[0].laps
+    assert [lap.climb_m for lap in laps] == [12, 0, None]  # none recorded is not zero
+
+
+# ---------------------------------------------------------------- time in zones
+
+
+ZONES = dict(zone1_s=130.0, zone2_s=860.0, zone3_s=1205.0, zone4_s=510.0, zone5_s=45.0)
+
+
+def test_a_run_has_its_time_in_each_zone_and_the_rest_below_zone_1(conn):
+    add_run(conn, 1, "2026-11-20", duration=2830.0, **ZONES)  # zones add up to 2750 s
+    run = build_pack(conn, weeks=4, today=TODAY).runs[0]
+    assert [(z.zone, z.seconds, z.time) for z in run.zones] == [
+        (1, 130, "2:10"),
+        (2, 860, "14:20"),
+        (3, 1205, "20:05"),
+        (4, 510, "8:30"),
+        (5, 45, "0:45"),
+    ]
+    assert (run.below_zone1_s, run.below_zone1) == (80, "1:20")
+
+
+def test_a_run_whose_zones_fill_it_exactly_has_nothing_below_zone_1(conn):
+    add_run(conn, 1, "2026-11-20", duration=2750.0, **ZONES)
+    run = build_pack(conn, weeks=4, today=TODAY).runs[0]
+    assert (run.below_zone1_s, run.below_zone1) == (None, None)
+
+
+def test_a_run_with_no_zone_times_has_none_not_five_zeros(conn):
+    add_run(conn, 1, "2026-11-20")
+    run = build_pack(conn, weeks=4, today=TODAY).runs[0]
+    assert run.zones == [] and run.below_zone1 is None
+
+
+# ---------------------------------------------------------------- running and walking
+
+
+def test_a_run_has_its_running_walking_and_standing_time(conn):
+    add_run(conn, 1, "2026-11-20", duration=2830.0, run_s=2480.0, walk_s=350.0, stand_s=3.0,
+            run_distance_m=7800.0, walk_distance_m=400.0)  # fmt: skip
+    split = build_pack(conn, weeks=4, today=TODAY).runs[0].run_walk
+    assert (split.running, split.walking, split.standing) == ("41:20", "5:50", "0:03")
+    assert (split.running_km, split.walking_km) == (7.8, 0.4)
+    assert split.running_pace == "5:18"  # the pace with the walking left out
+
+
+def test_a_run_with_no_walking_at_all_has_zero_walking_time(conn):
+    add_run(conn, 1, "2026-11-20", run_s=2700.0, walk_s=0.0, stand_s=0.0, run_distance_m=8000.0,
+            walk_distance_m=0.0)  # fmt: skip
+    split = build_pack(conn, weeks=4, today=TODAY).runs[0].run_walk
+    assert (split.walking, split.walking_s, split.walking_km) == ("0:00", 0, None)
+
+
+def test_a_run_with_no_split_has_none_rather_than_all_running(conn):
+    add_run(conn, 1, "2026-11-20")
+    assert build_pack(conn, weeks=4, today=TODAY).runs[0].run_walk is None
+
+
+# ---------------------------------------------------------------- choosing what to export
+
+
+def test_the_last_run_is_just_the_most_recent_run(pack_conn):
+    conn = pack_conn
+    pack = build_pack(conn, last=1, today=TODAY)
+    assert [run.date for run in pack.runs] == ["2026-11-20"]
+    assert (pack.selection.kind, pack.selection.label) == ("last_runs", "last run")
+    assert (pack.window_start, pack.window_end) == ("2026-11-20", "2026-11-22")
+
+
+def test_the_last_few_runs_start_from_the_oldest_of_them(pack_conn):
+    pack = build_pack(pack_conn, last=2, today=TODAY)
+    assert [run.date for run in pack.runs] == ["2026-11-15", "2026-11-20"]
+    assert pack.selection.label == "last 2 runs"
+    assert pack.window_start == "2026-11-15"
+
+
+def test_cross_training_since_the_oldest_of_the_last_runs_is_included(pack_conn):
+    pack = build_pack(pack_conn, last=2, today=TODAY)
+    assert [a.date for a in pack.other_activities] == ["2026-11-16"]  # the indoor cycling
+    pack = build_pack(pack_conn, last=1, today=TODAY)
+    assert pack.other_activities == []  # it was before the last run
+
+
+def test_asking_for_more_runs_than_there_are_gives_all_of_them_and_says_how_many(pack_conn):
+    pack = build_pack(pack_conn, last=50, today=TODAY)
+    assert len(pack.runs) == 5  # the six activities include one that isn't a run
+    assert pack.selection.label == "last 5 runs"
+    assert pack.window_start == "2026-01-01"
+
+
+def test_runs_after_today_are_not_the_last_runs(pack_conn):
+    add_run(pack_conn, 77, "2026-11-25")
+    assert [r.date for r in build_pack(pack_conn, last=1, today=TODAY).runs] == ["2026-11-20"]
+
+
+def test_two_runs_on_one_day_are_told_apart_when_asking_for_the_last_one(conn):
+    add_run(conn, 1, "2026-11-20", hour=7, distance=5000.0)
+    add_run(conn, 2, "2026-11-20", hour=18, distance=10000.0)
+    pack = build_pack(conn, last=1, today=TODAY)
+    assert [run.distance_km for run in pack.runs] == [10.0]  # only the evening run
+    assert pack.totals.runs == 1 and pack.weeks[0].totals.runs == 1  # and the totals agree
+
+
+def test_the_last_run_with_no_runs_at_all_is_an_empty_pack(conn):
+    pack = build_pack(conn, last=1, today=TODAY)
+    assert pack.runs == [] and pack.totals.runs == 0
+    assert pack.selection.label == "last 0 runs"
+
+
+def test_everything_since_a_date_includes_that_day(conn):
+    add_run(conn, 1, "2026-11-09")
+    add_run(conn, 2, "2026-11-08")
+    pack = build_pack(conn, since=date(2026, 11, 9), today=TODAY)
+    assert [run.date for run in pack.runs] == ["2026-11-09"]
+    assert (pack.window_start, pack.window_end) == ("2026-11-09", "2026-11-22")
+    assert (pack.selection.kind, pack.selection.label) == ("since", "since 2026-11-09")
+
+
+def test_since_today_is_just_today(conn):
+    add_run(conn, 1, "2026-11-22")
+    add_run(conn, 2, "2026-11-21")
+    assert [r.date for r in build_pack(conn, since=TODAY, today=TODAY).runs] == ["2026-11-22"]
+
+
+@pytest.mark.parametrize(
+    ("choice", "message"),
+    [
+        ({"since": date(2026, 11, 23)}, "future"),
+        ({"since": date(2024, 11, 1)}, "104 weeks"),
+        ({"last": 0}, "last"),
+        ({"last": 501}, "last"),
+        ({}, "exactly one"),
+        ({"weeks": 4, "last": 2}, "exactly one"),
+        ({"last": 2, "since": date(2026, 11, 1)}, "exactly one"),
+    ],
+)
+def test_a_bad_or_ambiguous_choice_is_refused(conn, choice, message):
+    with pytest.raises(ValueError, match=message):
+        build_pack(conn, today=TODAY, **choice)
+
+
+def test_since_can_reach_back_as_far_as_the_longest_weeks_choice(conn):
+    oldest = TODAY - timedelta(days=104 * 7 - 1)
+    assert build_pack(conn, since=oldest, today=TODAY).window_start == oldest.isoformat()
+    with pytest.raises(ValueError, match="104 weeks"):
+        build_pack(conn, since=oldest - timedelta(days=1), today=TODAY)
+
+
+# ---------------------------------------------------------------- weeks and their totals
+
+
+def test_runs_are_grouped_into_monday_to_sunday_weeks_with_their_own_totals(pack):
+    assert [(w.week_start, w.week_end, w.totals.runs) for w in pack.weeks] == [
+        ("2026-10-26", "2026-11-01", 1),
+        ("2026-11-02", "2026-11-08", 0),
+        ("2026-11-09", "2026-11-15", 2),
+        ("2026-11-16", "2026-11-22", 1),
+    ]
+    assert [r.date for r in pack.weeks[2].runs] == ["2026-11-12", "2026-11-15"]
+
+
+def test_a_weeks_totals_add_up_its_runs(pack):
+    week = pack.weeks[2]  # 5 km and 8.2 km
+    assert (week.totals.distance_km, week.totals.duration) == (13.2, "1:12:10")
+    assert week.totals.avg_pace == "5:28"
+    assert week.totals.climb_m == 55
+    assert week.totals.runs_with_notes == 1
+
+
+def test_a_weeks_other_activities_sit_under_that_week(pack):
+    assert [len(w.other_activities) for w in pack.weeks] == [0, 0, 0, 1]
+    assert (pack.weeks[3].totals.other_activities, pack.weeks[3].totals.other_duration) == (
+        1,
+        "16:51",
+    )
+
+
+def test_the_packs_totals_are_the_weeks_added_together(pack):
+    assert pack.totals.runs == sum(w.totals.runs for w in pack.weeks) == 4
+    assert pack.totals.duration_s == sum(w.totals.duration_s for w in pack.weeks)
+
+
+def test_a_week_totals_zones_and_split_add_up_the_runs_that_have_them(conn):
+    add_run(conn, 1, "2026-11-17", duration=2750.0, run_s=2400.0, walk_s=350.0, stand_s=0.0,
+            run_distance_m=7000.0, walk_distance_m=500.0, **ZONES)  # fmt: skip
+    add_run(conn, 2, "2026-11-19", duration=1500.0, run_s=1500.0, walk_s=0.0, stand_s=0.0,
+            run_distance_m=4000.0, walk_distance_m=0.0, **ZONES)  # fmt: skip
+    add_run(conn, 3, "2026-11-20")  # no zones and no split
+    week = build_pack(conn, weeks=1, today=TODAY).weeks[0]
+    assert week.totals.runs == 3
+    assert (week.totals.run_walk_runs, week.totals.zones_runs) == (2, 2)
+    split = week.totals.run_walk
+    assert (split.running, split.walking, split.running_km) == ("1:05:00", "5:50", 11.0)
+    assert [z.seconds for z in week.totals.zones] == [260, 1720, 2410, 1020, 90]
+
+
+def test_a_week_with_no_zone_or_split_data_has_none_of_it(pack):
+    totals = pack.weeks[2].totals
+    assert totals.run_walk is None and totals.zones == []
+
+
+def test_a_week_cut_short_at_the_start_or_end_is_labelled(conn):
+    midweek = build_pack(conn, since=date(2026, 11, 12), today=date(2026, 11, 19))
+    first, second = midweek.weeks
+    assert first.partial == "from Thu 2026-11-12"
+    assert (first.counted_from, first.counted_to) == ("2026-11-12", "2026-11-15")
+    assert second.partial == "so far"
+    assert (second.week_start, second.counted_to) == ("2026-11-16", "2026-11-19")
+
+
+def test_a_whole_week_is_not_labelled(pack):
+    assert [w.partial for w in pack.weeks] == [None, None, None, None]
+
+
+def test_a_single_cut_short_week_is_labelled_with_both_ends(conn):
+    pack = build_pack(conn, since=date(2026, 11, 18), today=date(2026, 11, 19))
+    assert pack.weeks[0].partial == "Wed 2026-11-18 to Thu 2026-11-19"
+
+
+def test_only_the_days_inside_the_window_count_towards_a_cut_week(conn):
+    add_run(conn, 1, "2026-11-10")  # before the window, in the same week
+    add_run(conn, 2, "2026-11-13", distance=5000.0)
+    pack = build_pack(conn, since=date(2026, 11, 12), today=TODAY)
+    assert pack.weeks[0].totals.runs == 1 and pack.weeks[0].totals.distance_km == 5.0
+
+
+def test_the_packs_week_totals_are_the_main_pages_week_totals(conn):
+    from runlog import rollups
+
+    make_training_log(conn)
+    pack = build_pack(conn, weeks=4, today=TODAY)
+    rows = rollups.load_activities(conn, date(2026, 10, 26), TODAY)
+    for week, period in zip(
+        pack.weeks, rollups.weeks(rows, date(2026, 10, 26), TODAY), strict=True
+    ):
+        assert week.totals.runs == period.runs
+        assert week.totals.distance_km == round(period.distance_m / 1000, 1)
+        assert week.totals.duration_s == period.duration_s
+
+
 # ---------------------------------------------------------------- other activities and totals
 
 
@@ -331,7 +585,7 @@ def test_the_pack_is_one_object_both_formats_agree(conn):
     data = json.loads(render_json(pack))
     assert data == json.loads(json.dumps(asdict(pack)))
     markdown = render_markdown(pack)
-    for run in data["runs"]:
+    for run in [run for week in data["weeks"] for run in week["runs"]]:
         assert run["date"] in markdown
         if run["distance_km"]:
             assert f"{run['distance_km']:.2f} km" in markdown

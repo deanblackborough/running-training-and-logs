@@ -35,12 +35,12 @@ def add_run(conn, activity_id, day, *, hour=7, type_key="running", is_run=1, dis
 
 
 def add_laps(conn, activity_id, *laps):
-    """Each lap is (distance_m, seconds, avg_hr, is_partial)."""
-    for index, (distance, seconds, heart_rate, partial) in enumerate(laps):
+    """Each lap is (distance_m, seconds, avg_hr, is_partial), and optionally the climb in metres."""
+    for index, (distance, seconds, heart_rate, partial, *climb) in enumerate(laps):
         conn.execute(
-            "INSERT INTO laps (activity_id, lap_index, distance_m, duration_s, avg_hr, is_partial)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (activity_id, index, distance, seconds, heart_rate, int(partial)),
+            "INSERT INTO laps (activity_id, lap_index, distance_m, duration_s, avg_hr, is_partial,"
+            " elev_gain_m) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (activity_id, index, distance, seconds, heart_rate, int(partial), *(climb or [None])),
         )
     conn.commit()
 

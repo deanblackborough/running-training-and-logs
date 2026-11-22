@@ -40,15 +40,25 @@ def test_the_sections_come_in_a_sensible_order(markdown):
         if line.startswith("#") and not line.startswith("###")
     ]
     assert headings == [
-        "# Training pack: 2026-10-26 to 2026-11-22 (4 weeks)",
+        "# Training pack: 2026-10-26 to 2026-11-22 (last 4 weeks)",
         "## How to read this pack",
         "## Data notes",
         "## Athlete",
         "## Ratings and notes: what each one means",
         "## Totals",
-        "## Runs, oldest first",
-        "## Other activities",
+        "## Week of Mon 2026-10-26",
+        "## Week of Mon 2026-11-02",
+        "## Week of Mon 2026-11-09",
+        "## Week of Mon 2026-11-16",
     ]
+
+
+def test_a_pack_within_one_week_has_no_week_headings(conn):
+    make_training_log(conn)
+    text = render_markdown(build_pack(conn, since=date(2026, 11, 16), today=TODAY))  # one week
+    headings = [line for line in text.splitlines() if line.startswith("## ")]
+    assert headings[-3:] == ["## Totals", "## Runs, oldest first", "## Other activities"]
+    assert "## Week of" not in text
 
 
 def test_the_reading_guide_explains_not_recorded_and_the_leftover_lap(markdown):
@@ -100,16 +110,16 @@ def test_the_legend_words_for_other_kinds_of_value(conn):
 
 def test_the_totals_line(markdown):
     assert (
-        "4 runs · 30.2 km · 2:57:35 running time · 1 other activity · notes on 1 of 4" in markdown
-    )
+        "4 runs · 30.2 km · 2:57:35 · 5:53/km · climb 55 m · avg HR 143 · notes on 1 of 4\n"
+        "Other activities: 1, 16:51 in total\n"
+    ) in markdown
 
 
 def test_the_totals_line_for_a_single_run_and_no_other_activities(conn):
     add_run(conn, 1, "2026-11-20")
-    assert (
-        "1 run · 8.0 km · 45:00 running time · 0 other activities · notes on 0 of 1"
-        in render_markdown(build_pack(conn, weeks=4, today=TODAY))
-    )
+    text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
+    assert "1 run · 8.0 km · 45:00 · 5:38/km · avg HR 150 · notes on 0 of 1\n" in text
+    assert "Other activities" not in text
 
 
 # ---------------------------------------------------------------- a run
@@ -119,7 +129,7 @@ def test_a_run_with_everything(markdown):
     assert (
         '### 2026-11-15 "Hill reps by the canal" (Sun, 8.20 km, 47:10, 5:45/km, avg HR 151, max HR 170)\n'
         "notes: stiff after sitting all day · feel 3 · rpe 6 · back 4 (from km 5) · achilles 0\n"
-        "Laps (pace per km, average HR in brackets): 6:00 (140) · 5:40 (150) · 5:50 (155) · +0.70 km 4:05 (150)\n"
+        "Laps (pace per km; in brackets average HR and climb): 6:00 (140) · 5:40 (150) · 5:50 (155) · +0.70 km 4:05 (150)\n"
         "Also: cadence 160 spm · climb 55 m · training effect 3.1 aerobic, 0.4 anaerobic · load 120\n"
     ) in markdown
 
@@ -140,7 +150,7 @@ def test_a_run_after_the_start_date_with_no_notes_says_so(markdown):
 
 def test_a_run_from_before_notes_started_has_no_ratings_line_at_all(markdown):
     assert (
-        "### 2026-11-01 (Sun, 10.00 km, 1:00:00, 6:00/km, avg HR 140, max HR 170)\n\n### 2026-11-12"
+        "### 2026-11-01 (Sun, 10.00 km, 1:00:00, 6:00/km, avg HR 140, max HR 170)\n\n## Week of Mon 2026-11-02"
     ) in markdown
 
 
@@ -184,7 +194,7 @@ def test_a_lap_close_to_a_kilometre_shows_its_pace_alone(conn):
     add_run(conn, 1, "2026-11-20")
     add_laps(conn, 1, (960.0, 360.0, 140, False), (1040.0, 360.0, 141, False))
     text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
-    assert "Laps (pace per km, average HR in brackets): 6:15 (140) · 5:46 (141)" in text
+    assert "Laps (pace per km; in brackets average HR and climb): 6:15 (140) · 5:46 (141)" in text
 
 
 def test_intervals_show_their_distance_and_time(conn):
@@ -205,9 +215,128 @@ def test_lap_text_without_a_heart_rate_or_distance():
         duration="1:00",
         pace=None,
         avg_hr=None,
+        climb_m=None,
         partial=False,
     )
     assert _lap_text(bare) == "1:00"
+
+
+# ---------------------------------------------------------------- zones, running and walking, weeks
+
+THURSDAY = date(2026, 11, 19)
+
+
+@pytest.fixture
+def busy_week(conn):
+    """Two runs and a strength session in the week of 16 November, with the new details."""
+    add_run(conn, 1, "2026-11-17", distance=8200.0, duration=2830.0, avg_hr=151, elev_gain_m=55.2,
+            run_s=2480.0, walk_s=350.0, stand_s=3.0, run_distance_m=7800.0, walk_distance_m=400.0,
+            zone1_s=130.0, zone2_s=860.0, zone3_s=1205.0, zone4_s=510.0, zone5_s=45.0)  # fmt: skip
+    add_laps(conn, 1, (1000.0, 360.0, 140, False, 4.0), (1000.0, 340.0, 150, False, 12.0),
+             (700.0, 245.0, 150, True, 0.0))  # fmt: skip
+    add_run(conn, 2, "2026-11-18", distance=6400.0, duration=2035.0, avg_hr=145, run_s=1870.0,
+            walk_s=165.0, stand_s=0.0, run_distance_m=6100.0, walk_distance_m=300.0,
+            zone1_s=240.0, zone2_s=1020.0, zone3_s=520.0, zone4_s=220.0, zone5_s=20.0)  # fmt: skip
+    add_run(conn, 3, "2026-11-18", type_key="strength_training", is_run=0, distance=0.0,
+            duration=2400.0, avg_hr=None)  # fmt: skip
+    return render_markdown(build_pack(conn, since=date(2026, 11, 13), today=THURSDAY))
+
+
+def test_a_week_starts_with_its_heading_and_totals(busy_week):
+    assert (
+        "## Week of Mon 2026-11-16 (so far)\n\n"
+        "Week total: 2 runs · 14.6 km · 1:21:05 (running 1:12:30, walking 8:35) · 5:33/km"
+        " · climb 55 m · avg HR 148\n"
+        "Zones: Z1 6:10 · Z2 31:20 · Z3 28:45 · Z4 12:10 · Z5 1:05\n"
+        "Other activities: 1, 40:00 in total\n"
+    ) in busy_week
+
+
+def test_a_run_shows_running_and_walking_time_and_the_pace_without_the_walking(busy_week):
+    assert "Running 41:20 (5:18/km) · walking 5:50\n" in busy_week
+
+
+def test_a_run_shows_its_time_in_each_zone_and_the_rest(busy_week):
+    assert "Zones: Z1 2:10 · Z2 14:20 · Z3 20:05 · Z4 8:30 · Z5 0:45 (1:20 below Z1)\n" in busy_week
+
+
+def test_laps_show_their_climb_after_the_heart_rate(busy_week):
+    assert "6:00 (140, ↑4 m) · 5:40 (150, ↑12 m) · +0.70 km 4:05 (150, ↑0 m)" in busy_week
+
+
+def test_the_other_activities_of_a_week_are_listed_under_it(busy_week):
+    week = busy_week.split("## Week of Mon 2026-11-16")[1]
+    assert "Other activities:\n- 2026-11-18 (Wed) strength training, 40:00\n" in week
+    assert "## Other activities" not in busy_week  # there is no separate section in a long pack
+
+
+def test_the_reading_guide_explains_zones_walking_weeks_and_climb(busy_week):
+    assert "(for example 5:41 (149, ↑12 m))" in busy_week
+    assert "leaves the walking out" in busy_week
+    assert "Below Z1 is the rest of the run" in busy_week
+    assert "Weeks run Monday to Sunday" in busy_week
+
+
+def test_standing_is_only_mentioned_when_it_is_long_enough_to_matter(conn):
+    add_run(conn, 1, "2026-11-17", run_s=2400.0, walk_s=100.0, stand_s=14.0, run_distance_m=7000.0)
+    add_run(conn, 2, "2026-11-18", run_s=2400.0, walk_s=100.0, stand_s=15.0, run_distance_m=7000.0)
+    text = render_markdown(build_pack(conn, since=date(2026, 11, 16), today=THURSDAY))
+    assert "Running 40:00 (5:43/km) · walking 1:40\n" in text  # 14 s: left out
+    assert "Running 40:00 (5:43/km) · walking 1:40 · standing 0:15\n" in text
+
+
+def test_runs_without_zones_or_a_split_have_no_such_lines(conn):
+    add_run(conn, 1, "2026-11-17")
+    text = render_markdown(build_pack(conn, since=date(2026, 11, 16), today=THURSDAY))
+    body = text.split("### 2026-11-17")[1]
+    assert "Zones:" not in body and "walking" not in body
+
+
+def test_a_week_total_covering_only_some_runs_says_so(conn):
+    add_run(conn, 1, "2026-11-17", run_s=2400.0, walk_s=300.0, stand_s=0.0, run_distance_m=7000.0,
+            zone1_s=1.0, zone2_s=2.0, zone3_s=3.0, zone4_s=4.0, zone5_s=5.0)  # fmt: skip
+    add_run(conn, 2, "2026-11-18")  # no split and no zones
+    text = render_markdown(build_pack(conn, since=date(2026, 11, 16), today=THURSDAY))
+    assert "(running 40:00, walking 5:00, for 1 of 2 runs)" in text
+    assert "Z5 0:05 (for 1 of 2 runs)" in text
+
+
+def test_a_pack_that_starts_midweek_labels_the_first_week(conn):
+    add_run(conn, 1, "2026-11-13")
+    text = render_markdown(build_pack(conn, weeks=1, today=THURSDAY))  # 13 to 19 November
+    assert "## Week of Mon 2026-11-09 (from Fri 2026-11-13)" in text
+    assert "## Week of Mon 2026-11-16 (so far)" in text
+
+
+def test_a_single_week_pack_gets_the_same_totals_lines_in_its_totals_section(conn):
+    add_run(conn, 1, "2026-11-17", run_s=2400.0, walk_s=300.0, stand_s=0.0, run_distance_m=7000.0,
+            zone1_s=1.0, zone2_s=2.0, zone3_s=3.0, zone4_s=4.0, zone5_s=5.0)  # fmt: skip
+    text = render_markdown(build_pack(conn, since=date(2026, 11, 16), today=THURSDAY))
+    assert "## Week of" not in text
+    assert "(running 40:00, walking 5:00)" in text.split("## Totals")[1].split("## Runs")[0]
+
+
+def test_json_nests_runs_under_their_week_with_the_new_details(conn, busy_week):
+    data = json.loads(render_json(build_pack(conn, since=date(2026, 11, 13), today=THURSDAY)))
+    week = data["weeks"][1]
+    assert (week["week_start"], week["partial"]) == ("2026-11-16", "so far")
+    assert week["totals"]["zones"][0] == {"zone": 1, "seconds": 370, "time": "6:10"}
+    first = week["runs"][0]
+    assert first["run_walk"]["running_pace"] == "5:18"
+    assert first["below_zone1"] == "1:20"
+    assert [lap["climb_m"] for lap in first["laps"]] == [4, 12, 0]
+    assert data["selection"] == {"kind": "since", "label": "since 2026-11-13"}
+
+
+def test_the_header_says_what_was_asked_for(conn):
+    add_run(conn, 1, "2026-11-17")
+    assert "(last run)" in render_markdown(build_pack(conn, last=1, today=THURSDAY)).splitlines()[0]
+    assert (
+        "(since 2026-11-10)"
+        in render_markdown(build_pack(conn, since=date(2026, 11, 10), today=THURSDAY)).splitlines()[
+            0
+        ]
+    )
 
 
 # ---------------------------------------------------------------- other activities
@@ -256,8 +385,13 @@ def test_no_other_activities_means_no_section(conn):
 
 
 def test_an_empty_period_says_so(conn):
-    text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
-    assert "No runs in this period." in text
+    assert "No runs in this period." in render_markdown(build_pack(conn, last=1, today=TODAY))
+
+
+def test_an_empty_week_in_a_longer_pack_says_so_and_is_still_listed(conn):
+    text = render_markdown(build_pack(conn, weeks=2, today=TODAY))
+    assert text.count("No runs this week.") == 2
+    assert "Week total: 0 runs\n" in text
 
 
 # ---------------------------------------------------------------- the request in front of the pack
@@ -286,10 +420,15 @@ def test_an_unknown_or_unsafe_prompt_name_is_refused(bad):
 # ---------------------------------------------------------------- JSON
 
 
+def runs_in(data):
+    """Every run in the JSON, oldest first. They are nested under their week."""
+    return [run for week in data["weeks"] for run in week["runs"]]
+
+
 def test_json_is_valid_and_has_a_version(pack):
     data = json.loads(render_json(pack))
-    assert data["schema_version"] == 1
-    assert [run["date"] for run in data["runs"]] == [
+    assert data["schema_version"] == 2
+    assert [run["date"] for run in runs_in(data)] == [
         "2026-11-01",
         "2026-11-12",
         "2026-11-15",
@@ -299,15 +438,15 @@ def test_json_is_valid_and_has_a_version(pack):
 
 
 def test_json_carries_the_same_facts_as_markdown_with_the_structure_kept(pack):
-    run = next(r for r in json.loads(render_json(pack))["runs"] if r["date"] == "2026-11-15")
+    run = next(r for r in runs_in(json.loads(render_json(pack))) if r["date"] == "2026-11-15")
     assert run["title"] == "Hill reps by the canal" and run["notes_status"] == "recorded"
     assert {"key": "back", "kind": "scale", "value": 4, "note": "from km 5"} in run["entries"]
     assert {"key": "achilles", "kind": "scale", "value": 0, "note": None} in run["entries"]
     assert run["laps"][3]["partial"] is True
-    watch = next(r for r in json.loads(render_json(pack))["runs"] if r["date"] == "2026-11-20")
+    watch = next(r for r in runs_in(json.loads(render_json(pack))) if r["date"] == "2026-11-20")
     assert watch["watch_suggestions"] == {"feel": 3, "rpe": 4}
     assert (
-        next(r for r in json.loads(render_json(pack))["runs"] if r["date"] == "2026-11-12")[
+        next(r for r in runs_in(json.loads(render_json(pack))) if r["date"] == "2026-11-12")[
             "notes_status"
         ]
         == "not_recorded"

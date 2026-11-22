@@ -19,7 +19,7 @@ def test_init_db_creates_the_database(data_dir, capsys):
     assert main(["init-db"]) == 0
     assert (data_dir / "runlog.db").exists()
     output = capsys.readouterr().out
-    assert "Applied 3 migration(s)" in output
+    assert "Applied 4 migration(s)" in output
     assert str(data_dir / "runlog.db") in output
 
 
@@ -204,7 +204,45 @@ def test_export_can_print_json(logged, capsys):
 
     assert main(["export", "--format", "json", "--weeks", "4"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["weeks"] == 4 and len(data["runs"]) == 1
+    assert data["selection"] == {"kind": "weeks", "label": "last 4 weeks"}
+    assert len(data["weeks"]) == 4
+    assert sum(len(week["runs"]) for week in data["weeks"]) == 1
+
+
+def test_export_with_no_choice_is_the_last_eight_weeks(logged, capsys):
+    assert main(["export"]) == 0
+    assert "(last 8 weeks)" in capsys.readouterr().out.splitlines()[0]
+
+
+def test_export_can_give_just_the_last_run(logged, capsys):
+    import seed
+
+    seed.add_run(logged, 2, recent(5), distance=5000.0)  # an older, shorter run
+    assert main(["export", "--last", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "(last run)" in out.splitlines()[0]
+    assert "8.00 km" in out and "5.00 km" not in out  # only the most recent run
+
+
+def test_export_can_give_the_last_few_runs(logged, capsys):
+    import seed
+
+    seed.add_run(logged, 2, recent(5), distance=5000.0)
+    seed.add_run(logged, 3, recent(9), distance=6000.0)
+    assert main(["export", "--last", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "(last 2 runs)" in out.splitlines()[0]
+    assert "8.00 km" in out and "5.00 km" in out and "6.00 km" not in out
+
+
+def test_export_can_give_everything_since_a_date(logged, capsys):
+    import seed
+
+    seed.add_run(logged, 2, recent(20), distance=5000.0)
+    assert main(["export", "--since", recent(10)]) == 0
+    out = capsys.readouterr().out
+    assert f"(since {recent(10)})" in out.splitlines()[0]
+    assert "8.00 km" in out and "5.00 km" not in out
 
 
 def test_export_can_put_a_request_in_front(logged, capsys):
@@ -226,6 +264,10 @@ def test_export_can_write_to_a_file(logged, tmp_path, capsys):
     [
         (["--weeks", "0"], "--weeks must be from 1 to 104"),
         (["--weeks", "105"], "--weeks must be from 1 to 104"),
+        (["--last", "0"], "--last must be from 1 to 500"),
+        (["--last", "501"], "--last must be from 1 to 500"),
+        (["--since", "2999-01-01"], "--since must not be in the future"),
+        (["--since", "2000-01-01"], "--since must be within the last 104 weeks"),
         (["--format", "json", "--prompt", "analysis"], "only works with the Markdown format"),
         (["--prompt", "nope"], "There is no prompt called 'nope'"),
     ],
@@ -236,6 +278,29 @@ def test_export_refuses_bad_options(logged, capsys, args, message):
     assert message in captured.err and captured.out == ""
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--last", "2", "--weeks", "4"],
+        ["--weeks", "4", "--since", "2026-11-01"],
+        ["--last", "1", "--since", "2026-11-01"],
+    ],  # fmt: skip
+)
+def test_export_takes_only_one_of_last_weeks_and_since(logged, capsys, args):
+    with pytest.raises(SystemExit) as stopped:
+        main(["export", *args])
+    assert stopped.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad", ["yesterday", "2026-13-01", "01/11/2026", ""])
+def test_export_since_must_be_a_real_date(logged, capsys, bad):
+    with pytest.raises(SystemExit) as stopped:
+        main(["export", "--since", bad])
+    assert stopped.value.code == 2
+    assert "is not a date like 2026-11-01" in capsys.readouterr().err
+
+
 def test_export_without_a_database_says_what_to_do(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "empty"))
     assert main(["export"]) == 1
@@ -244,7 +309,7 @@ def test_export_without_a_database_says_what_to_do(tmp_path, monkeypatch, capsys
 
 
 def test_export_on_a_database_that_needs_updating_says_so(logged, capsys):
-    logged.execute("DELETE FROM schema_migrations WHERE version = '0003_watch_self_evaluation'")
+    logged.execute("DELETE FROM schema_migrations WHERE version = '0004_zones_and_run_walk'")
     logged.commit()
     assert main(["export"]) == 1
     assert "needs updating" in capsys.readouterr().err

@@ -52,7 +52,7 @@ def test_the_interactive_api_docs_are_switched_off(client):
 
 
 def pretend_the_last_migration_is_new(conn):
-    conn.execute("DELETE FROM schema_migrations WHERE version = '0003_watch_self_evaluation'")
+    conn.execute("DELETE FROM schema_migrations WHERE version = '0004_zones_and_run_walk'")
     conn.commit()
 
 

@@ -42,7 +42,20 @@ ACTIVITY_COLUMNS = (
     "training_load",
     "watch_feel",
     "watch_rpe",
+    "zone1_s",
+    "zone2_s",
+    "zone3_s",
+    "zone4_s",
+    "zone5_s",
+    "run_s",
+    "walk_s",
+    "stand_s",
+    "run_distance_m",
+    "walk_distance_m",
 )
+
+# Garmin's run, walk and stand split of an activity, as it names the parts in the detail JSON.
+SPLIT_PARTS = {"RWD_RUN": "run", "RWD_WALK": "walk", "RWD_STAND": "stand"}
 
 WELLNESS_COLUMNS = (
     "resting_hr",
@@ -146,6 +159,54 @@ def activity_row(summary: dict[str, Any], detail: dict[str, Any] | None = None) 
         # recorded after the setting was turned on and answered.
         "watch_feel": _whole(pick("directWorkoutFeel")),
         "watch_rpe": _whole(pick("directWorkoutRpe")),
+        **_zone_times(summary, inner),
+        **_run_walk_split(detail),
+    }
+
+
+def _zone_times(summary: dict[str, Any], inner: dict[str, Any]) -> dict[str, float | None]:
+    """Seconds in each of the five heart rate zones, from the list entry's hrTimeInZone_1 to _5.
+
+    All five or none: a run with only some of them would make the zone totals misleading.
+    """
+    keys = [f"hrTimeInZone_{number}" for number in range(1, 6)]
+    seconds = [_seconds(_first(summary.get(key), inner.get(key))) for key in keys]
+    if any(value is None for value in seconds):
+        seconds = [None] * 5
+    return {f"zone{number}_s": value for number, value in enumerate(seconds, start=1)}
+
+
+def _run_walk_split(detail: dict[str, Any]) -> dict[str, float | None]:
+    """Time spent running, walking and standing, and the distance run and walked.
+
+    These are Garmin's own RWD_RUN, RWD_WALK and RWD_STAND entries in the detail JSON. When Garmin
+    gave any of them, a part it left out really was zero (a run with no walking has no walking
+    entry). When it gave none, everything is NULL: not recorded, which is not the same as zero.
+    """
+    found: dict[str, dict[str, Any]] = {}
+    splits = detail.get("splitSummaries")
+    for split in splits if isinstance(splits, list) else []:
+        part = SPLIT_PARTS.get(split.get("splitType")) if isinstance(split, dict) else None
+        if part:
+            found[part] = split
+
+    def measured(part: str, key: str) -> float | None:
+        return _seconds(found[part].get(key)) if part in found else 0.0
+
+    if not found:
+        return {
+            "run_s": None,
+            "walk_s": None,
+            "stand_s": None,
+            "run_distance_m": None,
+            "walk_distance_m": None,
+        }
+    return {
+        "run_s": measured("run", "duration"),
+        "walk_s": measured("walk", "duration"),
+        "stand_s": measured("stand", "duration"),
+        "run_distance_m": measured("run", "distance"),
+        "walk_distance_m": measured("walk", "distance"),
     }
 
 
@@ -353,6 +414,17 @@ def _dig(data: Any, *keys: str) -> Any:
 
 def _number(value: Any) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _seconds(value: Any) -> float | None:
+    """A time or distance: a number that is not negative."""
+    number = _number(value)
+    return number if number is not None and number >= 0 else None
+
+
+def _first(*values: Any) -> Any:
+    """The first value that is not None."""
+    return next((value for value in values if value is not None), None)
 
 
 def _whole(value: Any) -> int | None:

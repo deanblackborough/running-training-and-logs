@@ -11,12 +11,24 @@ from collections.abc import Sequence
 from contextlib import closing
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from runlog.config import Settings, SettingsError, load_settings
 from runlog.db import MigrationError, connect, migrate
 from runlog.logging_setup import configure_logging
 
 log = logging.getLogger(__name__)
+
+
+DEFAULT_EXPORT_WEEKS = 8
+
+
+def iso_date(text: str) -> date:
+    """An argument like 2026-11-01, as a date."""
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a date like 2026-11-01") from None
 
 
 def cmd_init_db(settings: Settings, args: argparse.Namespace) -> int:
@@ -142,16 +154,26 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
     # Imported here so the other commands start fast.
     from runlog.db import pending_versions
     from runlog.export import (
-        MAX_WEEKS,
         PromptError,
         build_pack,
+        check_choice,
         load_prompt,
         render_json,
         render_markdown,
     )
 
-    if not 1 <= args.weeks <= MAX_WEEKS:
-        print(f"--weeks must be from 1 to {MAX_WEEKS}", file=sys.stderr)
+    # One of --last, --weeks or --since. With none of them, the last 8 weeks.
+    choice: dict[str, Any] = {"weeks": DEFAULT_EXPORT_WEEKS}
+    if args.last is not None:
+        choice = {"last": args.last}
+    elif args.since is not None:
+        choice = {"since": args.since}
+    elif args.weeks is not None:
+        choice = {"weeks": args.weeks}
+    try:
+        check_choice(today=date.today(), **choice)
+    except ValueError as error:
+        print(f"--{error}", file=sys.stderr)
         return 2
     if args.format == "json" and args.prompt:
         print("--prompt only works with the Markdown format", file=sys.stderr)
@@ -166,7 +188,7 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
             if pending_versions(conn):
                 print("The database needs updating. Run `runlog init-db` first.", file=sys.stderr)
                 return 1
-            pack = build_pack(conn, weeks=args.weeks, today=date.today())
+            pack = build_pack(conn, today=date.today(), **choice)
     except PromptError as error:
         print(error, file=sys.stderr)
         return 2
@@ -202,7 +224,18 @@ def build_parser() -> argparse.ArgumentParser:
     export = commands.add_parser(
         "export", help="print your recent training as a pack to paste into Claude"
     )
-    export.add_argument("--weeks", type=int, default=8, help="how many weeks back (default 8)")
+    # What goes in the pack: the last few runs, some weeks, or everything since a date.
+    what = export.add_mutually_exclusive_group()
+    what.add_argument("--last", type=int, metavar="N", help="just the last N runs, for example 1")
+    what.add_argument(
+        "--weeks",
+        type=int,
+        metavar="N",
+        help=f"the last N weeks (the default is {DEFAULT_EXPORT_WEEKS})",
+    )
+    what.add_argument(
+        "--since", type=iso_date, metavar="DATE", help="everything since a date, like 2026-11-01"
+    )
     export.add_argument("--format", choices=("md", "json"), default="md", help="default md")
     export.add_argument(
         "--prompt",
