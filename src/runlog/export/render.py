@@ -35,6 +35,7 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
     """The pack as Markdown, optionally with a request for Claude written in front of it."""
     lines: list[str] = []
     add = lines.append
+    notes_label = _notes_label(pack.notes_types)
 
     add(f"# Training pack: {pack.window_start} to {pack.window_end} ({pack.selection.label})")
     add("")
@@ -53,18 +54,18 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
         add("")
 
     if pack.legend:
-        add("## Ratings and notes: what each one means")
+        add("## What each note and rating means")
         lines += [_legend_line(item) for item in pack.legend]
         add("")
 
     add("## Totals")
-    lines += _totals_lines(pack.totals, notes=True)
+    lines += _totals_lines(pack.totals, notes_label=notes_label)
     add("")
 
     if len(pack.weeks) > 1:
         # Several weeks: each gets a heading and its own totals at the top.
         for week in pack.weeks:
-            lines += _week_lines(week)
+            lines += _week_lines(week, notes_label)
     else:
         add("## Runs, oldest first")
         add("")
@@ -72,7 +73,7 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
             add("No runs in this period.")
             add("")
         for run in pack.runs:
-            lines += _run_lines(run)
+            lines += _run_lines(run, notes_label)
             add("")
         if pack.other_activities:
             add("## Other activities")
@@ -103,7 +104,9 @@ def _athlete_lines(pack: Pack) -> list[str]:
             f"Z{zone['zone']} from {zone['starts_at_bpm']}" for zone in athlete["heart_rate_zones"]
         )
         method = athlete.get("heart_rate_zone_method")
-        lines.append(f"- Heart rate zones (bpm): {zones}" + (f" ({method})" if method else ""))
+        lines.append(
+            f"- Heart rate zones today (bpm): {zones}" + (f" ({method})" if method else "")
+        )
     return lines
 
 
@@ -114,10 +117,11 @@ def _legend_line(item) -> str:
         meaning = {"number": "a number", "bool": "yes or no", "text": "free text"}[item.kind]
     hint = f" ({item.hint})" if item.hint else ""
     retired = " [retired type]" if item.retired else ""
-    return f"- {item.key}: {item.label}, {meaning}{hint}{retired}"
+    watch = " [asked by the watch, not counted as notes]" if item.source == "watch" else ""
+    return f"- {item.key}: {item.label}, {meaning}{hint}{watch}{retired}"
 
 
-def _week_lines(week: WeekEntry) -> list[str]:
+def _week_lines(week: WeekEntry, notes_label: str) -> list[str]:
     first = date.fromisoformat(week.week_start)
     heading = f"## Week of {WEEKDAYS[first.weekday()]} {week.week_start}"
     if week.partial:
@@ -128,7 +132,7 @@ def _week_lines(week: WeekEntry) -> list[str]:
     if not week.runs:
         lines += ["No runs this week.", ""]
     for run in week.runs:
-        lines += _run_lines(run)
+        lines += _run_lines(run, notes_label)
         lines.append("")
     if week.other_activities:
         lines.append("Other activities:")
@@ -137,8 +141,16 @@ def _week_lines(week: WeekEntry) -> list[str]:
     return lines
 
 
-def _totals_lines(totals: Totals, *, prefix: str = "", notes: bool = False) -> list[str]:
-    """The added-up figures for a pack or for one week: a summary line, then zones if any."""
+def _notes_label(note_keys: list[str]) -> str:
+    """The word "notes", with what it covers spelled out: notes (title, notes, back, achilles)."""
+    return f"notes ({', '.join(note_keys)})" if note_keys else "notes"
+
+
+def _totals_lines(totals: Totals, *, prefix: str = "", notes_label: str | None = None) -> list[str]:
+    """The added-up figures for a pack or for one week: a summary line, then zones if any.
+
+    Pass `notes_label` to add how many runs have notes (the whole pack's totals do, a week's don't).
+    """
     parts = [_count(totals.runs, "run")]
     if totals.runs:
         parts.append(f"{totals.distance_km:.1f} km")
@@ -155,8 +167,8 @@ def _totals_lines(totals: Totals, *, prefix: str = "", notes: bool = False) -> l
             parts.append(f"climb {totals.climb_m} m")
         if totals.avg_hr is not None:
             parts.append(f"avg HR {totals.avg_hr}")
-    if notes:
-        parts.append(f"notes on {totals.runs_with_notes} of {totals.runs}")
+    if notes_label:
+        parts.append(f"{notes_label} on {totals.runs_with_notes} of {_count(totals.runs, 'run')}")
     lines = [prefix + " · ".join(parts)]
     if totals.zones:
         text = _zones_text(totals.zones)
@@ -183,7 +195,14 @@ def _split_parts(split: RunWalk, *, pace: bool = False) -> list[str]:
 
 
 def _zones_text(zones: list[ZoneTime]) -> str:
-    return " · ".join(f"Z{zone.zone} {zone.time}" for zone in zones)
+    """Z1 2:10 (98-122) · Z2 ...: the heart rates in brackets only when the run has them."""
+    return " · ".join(f"Z{zone.zone} {zone.time}{_zone_range(zone)}" for zone in zones)
+
+
+def _zone_range(zone: ZoneTime) -> str:
+    if zone.low_bpm is None or zone.high_bpm is None:
+        return ""
+    return f" ({zone.low_bpm}-{zone.high_bpm})"
 
 
 def _other_lines(activities: list[OtherActivity]) -> list[str]:
@@ -200,7 +219,7 @@ def _other_lines(activities: list[OtherActivity]) -> list[str]:
     return lines
 
 
-def _run_lines(run: RunEntry) -> list[str]:
+def _run_lines(run: RunEntry, notes_label: str) -> list[str]:
     header = [run.date]
     if run.title:
         header[0] += f' "{_one_line(run.title)}"'
@@ -223,15 +242,21 @@ def _run_lines(run: RunEntry) -> list[str]:
     if run.zones:
         text = _zones_text(run.zones)
         if run.below_zone1:
-            text += f" ({run.below_zone1} below Z1)"
+            under = (
+                f", under {run.below_zone1_under_bpm}"
+                if run.below_zone1_under_bpm is not None
+                else ""
+            )
+            text += f" ({run.below_zone1} below Z1{under})"
         lines.append(f"Zones: {text}")
 
     parts = [_rating_text(entry) for entry in run.entries]
     parts += [f"{key} {value} (watch)" for key, value in run.watch_suggestions.items()]
     if parts:
         lines.append(" · ".join(parts))
-    elif run.notes_status == "not_recorded":
-        lines.append("Ratings and notes: not recorded")
+    if run.notes_status == "not_recorded":
+        # Even a run with feel and effort from the watch says its own notes are missing (D25).
+        lines.append(f"{notes_label[0].upper()}{notes_label[1:]}: not recorded")
 
     if run.laps:
         lines.append(
@@ -266,20 +291,32 @@ def _rating_text(entry) -> str:
 
 
 def _lap_text(lap: LapLine) -> str:
+    """One lap: its pace, then in brackets its average heart rate and climb.
+
+    A lap that is not a whole kilometre says its distance and time first, so the pace beside it
+    can be checked: `+0.99 km in 7:55 = 8:02/km (134, ↑37 m)`. The + marks the leftover at the end.
+    """
     details = []
     if lap.avg_hr is not None:
         details.append(str(lap.avg_hr))
     if lap.climb_m is not None:
         details.append(f"↑{lap.climb_m} m")
-    heart_rate = f" ({', '.join(details)})" if details else ""
+    brackets = f" ({', '.join(details)})" if details else ""
     full = (
         lap.distance_km is not None
         and FULL_LAP_RANGE_KM[0] <= lap.distance_km <= FULL_LAP_RANGE_KM[1]
     )
     if full and not lap.partial and lap.pace:
-        return f"{lap.pace}{heart_rate}"
-    distance = f"{lap.distance_km:.2f} km " if lap.distance_km is not None else ""
-    return f"{'+' if lap.partial else ''}{distance}{lap.duration}{heart_rate}"
+        return f"{lap.pace}{brackets}"
+    text = "+" if lap.partial else ""
+    if lap.distance_km is not None:
+        text += f"{lap.distance_km:.2f} km"
+        text += f" in {lap.duration}" if lap.duration else ""
+    else:
+        text += lap.duration
+    if lap.pace:
+        text += f" = {lap.pace}/km"
+    return text + brackets
 
 
 def _count(number: int, singular: str, plural: str | None = None) -> str:

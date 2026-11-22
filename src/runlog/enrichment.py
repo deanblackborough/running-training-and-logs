@@ -260,10 +260,36 @@ def watch_rpe_to_scale(raw: int | None) -> int | None:
 def watch_suggestions(activity: sqlite3.Row) -> dict[str, int]:
     """Values the watch recorded for this run, by enrichment type key."""
     suggestions = {
-        "feel": watch_feel_to_scale(activity["watch_feel"]),
-        "rpe": watch_rpe_to_scale(activity["watch_rpe"]),
+        WATCH_FEEL: watch_feel_to_scale(activity["watch_feel"]),
+        WATCH_RPE: watch_rpe_to_scale(activity["watch_rpe"]),
     }
     return {key: value for key, value in suggestions.items() if value is not None}
+
+
+# ---------------------------------------------------------------- what counts as "notes"
+
+# The two enrichment types the watch answers itself, with its self evaluation (plan decision D25).
+# They are saved like any other rating, but they are not "notes": notes is anything the runner
+# adds themselves, so a title, the text notes, back and Achilles ratings, and any type added later.
+# This is the one place that says which types those are. The "Needs notes" badge, the pack's notes
+# counts and its wording all follow it.
+WATCH_FEEL = "feel"
+WATCH_RPE = "rpe"
+WATCH_KEYS = (WATCH_FEEL, WATCH_RPE)
+
+
+def is_note_key(key: str) -> bool:
+    """Does a saved value of this type count as a note? Everything except the watch's answers."""
+    return key not in WATCH_KEYS
+
+
+def note_type_keys(types: list[EnrichmentType]) -> list[str]:
+    """The keys of the active types that count as notes, in the runner's order.
+
+    This is what the pack spells out wherever it says "notes", so a type added later is named
+    there without a code change.
+    """
+    return [t.key for t in types if t.active and is_note_key(t.key)]
 
 
 # ---------------------------------------------------------------- the form a run is edited with

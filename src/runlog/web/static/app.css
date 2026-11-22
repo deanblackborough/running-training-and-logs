@@ -13,6 +13,13 @@
   --warn-bg: #fff1d6;
   --warn-text: #6b4300;
   --error: #b42318;
+  --row-alt: rgba(127, 127, 127, 0.1);
+  /* Heart rate zone colours: grey below zone 2, then blue, green, orange and red. */
+  --zone-grey: #8c877f;
+  --zone-2: #1d6fb8;
+  --zone-3: #2f9e55;
+  --zone-4: #e8890c;
+  --zone-5: #d63b2f;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -28,6 +35,11 @@
     --warn-bg: #4a3512;
     --warn-text: #ffd68a;
     --error: #ff8a80;
+    --zone-grey: #8d8881;
+    --zone-2: #5aa7ef;
+    --zone-3: #5fcf80;
+    --zone-4: #f5a34a;
+    --zone-5: #ff6b5e;
   }
 }
 
@@ -40,7 +52,9 @@ body {
   font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
-main { max-width: 44rem; margin: 0 auto; padding: 1rem 1rem 4rem; }
+/* Wide enough for a laptop. Pages made of forms and short text keep a narrow column (class "narrow"). */
+main { max-width: 80rem; margin: 0 auto; padding: 1rem 1rem 4rem; }
+main.narrow { max-width: 44rem; }
 h1 { font-size: 1.5rem; line-height: 1.25; margin: 0.5rem 0; }
 h2 { font-size: 1.15rem; margin: 1.5rem 0 0.5rem; }
 a { color: var(--accent); }
@@ -52,7 +66,7 @@ small, .muted, .hint { color: var(--muted); }
 
 /* ---- header ---- */
 .site-header { background: var(--surface); border-bottom: 1px solid var(--border); }
-.site-header nav { max-width: 44rem; margin: 0 auto; padding: 0.6rem 1rem; display: flex; gap: 1.25rem; align-items: baseline; }
+.site-header nav { max-width: 80rem; margin: 0 auto; padding: 0.6rem 1rem; display: flex; gap: 1.25rem; align-items: baseline; }
 .site-header a { text-decoration: none; }
 .site-header .brand { font-weight: 700; margin-right: auto; color: var(--text); }
 
@@ -63,6 +77,10 @@ small, .muted, .hint { color: var(--muted); }
 .note { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.8rem; color: var(--muted); }
 
 .run-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+/* Two columns on a laptop, where one column of wide cards looks empty. Newest first, left to right. */
+@media (min-width: 60rem) {
+  .run-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .run a {
   display: grid; gap: 0.15rem; padding: 0.75rem 0.9rem; text-decoration: none; color: inherit;
   background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
@@ -79,18 +97,28 @@ small, .muted, .hint { color: var(--muted); }
 .pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 1rem; color: var(--muted); }
 
 /* ---- run detail ---- */
+/* One column on a phone. On a laptop the notes form sits beside the numbers, zones and laps. */
+.run-layout { display: block; }
+.run-numbers, .run-notes { min-width: 0; }
+@media (min-width: 60rem) {
+  .run-layout { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: 2rem; align-items: start; }
+  /* The form sits level with the stat boxes, so its "Notes" title is not needed. Screen readers still get it. */
+  .run-notes { margin-top: 1rem; }
+  .run-notes h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+}
 .back { margin: 0.25rem 0 0; }
 .run-header p { margin: 0.1rem 0; }
-.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.5rem; margin: 1rem 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.5rem; margin: 1rem 0; }
 .stats div { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.7rem; }
 .stats dt { font-size: 0.8rem; color: var(--muted); }
-.stats dd { margin: 0; font-weight: 600; }
+.stats dd { margin: 0; font-weight: 600; font-size: 1.25rem; line-height: 1.3; }
 
 .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
 th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
 th { font-weight: 600; color: var(--muted); }
 tr.partial td { color: var(--muted); font-style: italic; }
+table.laps tbody tr:nth-child(even) { background: var(--row-alt); }
 tr.retired td { color: var(--muted); }
 
 /* ---- forms ---- */
@@ -162,21 +190,34 @@ textarea.pack { font: 0.85rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospac
 .pick input.short { width: 5rem; }
 
 /* ---- main page: totals ---- */
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.6rem; margin: 0.75rem 0 1rem; }
+/* Four tiles: two by two on a phone, one row of four from a small tablet up. */
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin: 0.75rem 0 1rem; }
+@media (min-width: 40rem) {
+  .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 0.8rem; }
 .tile h2 { font-size: 0.85rem; font-weight: 600; color: var(--muted); margin: 0; }
 .tile h2 small { font-weight: 400; }
 .tile p { margin: 0.1rem 0; }
 .tile .big { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
 .tile .muted { font-size: 0.85rem; }
+/* The weeks and months tables share a row on a laptop and stack on a phone. */
+.totals-tables { display: grid; gap: 0 2rem; }
+@media (min-width: 60rem) {
+  .totals-tables { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+}
 .totals-table { margin: 0.5rem 0; }
 .totals-table summary { cursor: pointer; font-weight: 600; padding: 0.3rem 0; }
 .totals-table td small { color: var(--muted); }
 
-/* A small bar in a table. <meter> needs no script and no inline style, so the security policy allows it. */
+/* A small bar in a table, drawn as SVG (see _bar.html) so every browser shows the same colours. */
 td.bar-column, th.bar-column { width: 30%; min-width: 3rem; padding-left: 0; padding-right: 0.4rem; }
-meter { width: 100%; height: 0.7rem; vertical-align: middle; }
-meter::-webkit-meter-bar { background: var(--border); border: 0; border-radius: 4px; }
-meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 4px; }
-meter::-moz-meter-bar { background: var(--accent); border-radius: 4px; }
+svg.bar { display: block; width: 100%; height: 0.7rem; border-radius: 4px; overflow: hidden; }
+svg.bar .bar-track { fill: var(--border); }
+svg.bar .bar-fill { fill: var(--bar, var(--accent)); }
+svg.bar.zone-below, svg.bar.zone-1 { --bar: var(--zone-grey); }
+svg.bar.zone-2 { --bar: var(--zone-2); }
+svg.bar.zone-3 { --bar: var(--zone-3); }
+svg.bar.zone-4 { --bar: var(--zone-4); }
+svg.bar.zone-5 { --bar: var(--zone-5); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

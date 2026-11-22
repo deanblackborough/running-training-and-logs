@@ -19,5 +19,6 @@ this note.
 `app.css` is our own stylesheet.
 
 `copy.js` and `export-choice.js` are our own small scripts for the Export page (the copy button, and
-selecting a choice when you type in it). They are plain files, so the page's security policy allows
-them without any inline script.
+selecting a choice when you type in it), and `totals-layout.js` closes the months table on the main
+page when the screen is narrow. They are plain files, so the page's security policy allows them
+without any inline script. Each page works without them.

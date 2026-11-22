@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from fakes import make_full_summary, make_full_wellness_day
-from fit_factory import lap, make_fit_zip, zip_of
+from fit_factory import lap, make_fit_zip, time_in_zone, zip_of
 from runlog.raw_store import RawStore
 from runlog.sync.parse import ParseError, activity_row, parse_all, wellness_row
 
@@ -546,3 +546,116 @@ def test_a_broken_wellness_file_is_reported_and_the_rest_are_saved(conn, store):
     result = parse_all(conn, store)
     assert result.wellness_days == 1
     assert len(result.failures) == 1 and "2026-11-02" in result.failures[0]
+
+
+# ---------------------------------------------------------------- zone boundaries from the FIT file
+
+BOUNDS = (98, 123, 139, 151, 165, 177)
+
+
+def boundaries(conn, activity_id=11):
+    row = conn.execute(
+        "SELECT zone1_low_bpm, zone2_low_bpm, zone3_low_bpm, zone4_low_bpm, zone5_low_bpm,"
+        " zone5_high_bpm FROM activities WHERE garmin_activity_id = ?",
+        (activity_id,),
+    ).fetchone()
+    return tuple(row)
+
+
+def save_zone_file(store, activity_id=11, records=None):
+    store.save_activity_file(activity_id, make_fit_zip([lap(), lap()], zone_records=records))
+
+
+def test_the_zone_boundaries_of_the_day_are_saved_with_the_run(conn, store):
+    save_run(store, 11)
+    save_zone_file(store, records=[time_in_zone(BOUNDS)])
+    assert parse_all(conn, store).failures == []
+    assert boundaries(conn) == BOUNDS
+
+
+def test_runs_on_different_days_keep_their_own_boundaries(conn, store):
+    save_run(store, 11)
+    save_zone_file(store, 11, [time_in_zone((98, 123, 139, 151, 165, 177))])
+    save_run(store, 22)
+    save_zone_file(store, 22, [time_in_zone((97, 122, 138, 150, 164, 175))])
+    parse_all(conn, store)
+    assert boundaries(conn, 11) == (98, 123, 139, 151, 165, 177)
+    assert boundaries(conn, 22) == (97, 122, 138, 150, 164, 175)
+
+
+def test_a_run_whose_file_has_no_time_in_zone_record_has_null_boundaries(conn, store):
+    save_run(store, 11)
+    save_zone_file(store, records=[])
+    parse_all(conn, store)
+    assert boundaries(conn) == (None,) * 6
+
+
+def test_a_run_whose_boundaries_are_not_trusted_has_null_boundaries(conn, store):
+    save_run(store, 11)
+    save_zone_file(store, records=[time_in_zone((98, 123, 139, 151, 165))])  # one short
+    parse_all(conn, store)
+    assert boundaries(conn) == (None,) * 6
+
+
+@pytest.mark.parametrize("bad", [(5, 123, 139, 151, 165, 177), (98, 123, 139, 151, 165, 252)])
+def test_boundaries_outside_a_possible_heart_rate_are_not_saved(conn, store, bad):
+    save_run(store, 11)
+    save_zone_file(store, records=[time_in_zone(bad)])
+    parse_all(conn, store)
+    assert boundaries(conn) == (None,) * 6
+
+
+def test_a_changed_file_updates_the_boundaries_and_none_replaces_old_ones(conn, store):
+    save_run(store, 11)
+    save_zone_file(store, records=[time_in_zone(BOUNDS)])
+    parse_all(conn, store)
+    save_zone_file(store, records=[time_in_zone((97, 122, 138, 150, 164, 175))])
+    parse_all(conn, store)
+    assert boundaries(conn) == (97, 122, 138, 150, 164, 175)
+    save_zone_file(store, records=[])  # a file with no record: the run really has none
+    parse_all(conn, store)
+    assert boundaries(conn) == (None,) * 6
+
+
+def test_an_unreadable_or_missing_file_leaves_saved_boundaries_alone(conn, store):
+    save_run(store, 11)
+    save_zone_file(store, records=[time_in_zone(BOUNDS)])
+    parse_all(conn, store)
+    store.save_activity_file(11, zip_of({"activity.fit": b"garbage, not a FIT file"}))
+    parse_all(conn, store)
+    assert boundaries(conn) == BOUNDS  # the file could not be read, so nothing is overwritten
+    (store.activity_dir(11) / "original.zip").unlink()
+    parse_all(conn, store)
+    assert boundaries(conn) == BOUNDS
+
+
+def test_parsing_again_with_boundaries_leaves_every_row_exactly_as_it_was(conn, store):
+    for activity_id in (11, 22):
+        save_run(store, activity_id)
+        save_zone_file(store, activity_id, [time_in_zone(BOUNDS)])
+    parse_all(conn, store)
+    before = table(conn, "activities", "garmin_activity_id")
+    parse_all(conn, store)
+    assert table(conn, "activities", "garmin_activity_id") == before
+
+
+def test_other_activity_types_never_get_boundaries(conn, store):
+    save_run(store, 22, type_key="walking")
+    store.save_activity_file(22, make_fit_zip([lap()], zone_records=[time_in_zone(BOUNDS)]))
+    parse_all(conn, store)
+    assert boundaries(conn, 22) == (None,) * 6
+
+
+def test_parsing_boundaries_never_touches_enrichment_or_the_zone_times(conn, store):
+    save_run(store, 11, hrTimeInZone_1=130.0, hrTimeInZone_2=860.0, hrTimeInZone_3=1205.0,
+             hrTimeInZone_4=510.0, hrTimeInZone_5=45.0)  # fmt: skip
+    parse_all(conn, store)
+    conn.execute("INSERT INTO enrichments (activity_id, type_id, value_text) VALUES (11, 1, 'x')")
+    conn.commit()
+    times_before = conn.execute("SELECT zone1_s, zone5_s FROM activities").fetchone()
+    save_zone_file(store, records=[time_in_zone(BOUNDS)])
+    parse_all(conn, store)
+    assert tuple(conn.execute("SELECT zone1_s, zone5_s FROM activities").fetchone()) == tuple(
+        times_before
+    )
+    assert conn.execute("SELECT COUNT(*) FROM enrichments").fetchone()[0] == 1

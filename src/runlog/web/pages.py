@@ -120,21 +120,23 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "date_label": format_date(activity["local_date"]),
             "type_label": format_type(activity["type"]),
             "is_run": is_run,
-            "needs_enrichment": runs.needs_enrichment(
-                is_run, activity["local_date"], runs.has_enrichment(conn, activity_id), start
+            "needs_notes": runs.needs_notes(
+                is_run, activity["local_date"], runs.has_notes(conn, activity_id), start
             ),
             "stats": _stats(activity, is_run),
         }
+        zone_rows = runs.zone_rows(activity) if is_run else []
         return {
             "view": view,
             "laps": runs.get_laps(conn, activity_id) if is_run else [],
-            "zones": runs.zone_rows(activity) if is_run else [],
+            "zones": zone_rows,
+            "zones_have_ranges": any(zone.heart_rate for zone in zone_rows),
             "form": enrichment.build_form(conn, activity, submission),
             "has_errors": bool(submission and submission.errors),
             "message": message,
             "oob": oob,
             "next_id": (
-                runs.next_needing_enrichment(
+                runs.next_needing_notes(
                     conn, before_start_time=activity["start_time_utc"], start=start
                 )
                 if message
@@ -150,6 +152,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         if is_run:
             stats.append(("Pace", format_pace(activity["distance_m"], activity["duration_s"])))
             stats += runs.run_walk_stats(activity)
+            stats += runs.zone2_stat(activity)
         stats += [
             ("Average heart rate", format_number(activity["avg_hr"])),
             ("Max heart rate", format_number(activity["max_hr"])),

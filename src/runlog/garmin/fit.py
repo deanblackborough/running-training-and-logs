@@ -42,8 +42,29 @@ def fit_from_zip(zip_bytes: bytes) -> bytes:
         raise FitError("the downloaded file is not a valid ZIP") from error
 
 
+@dataclass(frozen=True)
+class FitSummary:
+    """What we keep from a FIT file: the laps, and the heart rate zone boundaries of the run."""
+
+    laps: list[Lap]
+    # The lowest heart rate of zones 1 to 5, then the top of zone 5: six numbers, rising. None
+    # when the file has no usable time-in-zone record for the whole run.
+    zone_boundaries: tuple[int, ...] | None
+
+
+def read_fit(fit_bytes: bytes) -> FitSummary:
+    """Decode a FIT file once and read the laps and the zone boundaries from it."""
+    messages = _decode(fit_bytes)
+    return FitSummary(laps=_laps(messages), zone_boundaries=_zone_boundaries(messages))
+
+
 def parse_laps(fit_bytes: bytes) -> list[Lap]:
     """The laps of a FIT file, in order. An activity recorded without laps gives an empty list."""
+    return _laps(_decode(fit_bytes))
+
+
+def _decode(fit_bytes: bytes) -> dict:
+    """The decoded messages of a FIT file. A file with any decode error is refused."""
     try:
         if not Decoder(Stream.from_byte_array(bytearray(fit_bytes))).is_fit():
             raise FitError("the file is not a FIT file")
@@ -55,7 +76,33 @@ def parse_laps(fit_bytes: bytes) -> list[Lap]:
     if errors:
         # A damaged file could hide laps without any other sign, so we refuse it rather than guess.
         raise FitError(f"the FIT file has {len(errors)} decode error(s): {errors[0]}")
+    return messages
 
+
+def _zone_boundaries(messages: dict) -> tuple[int, ...] | None:
+    """The heart rate zone boundaries in force for the whole run, from its time-in-zone record.
+
+    The file has one time-in-zone record for the session (the whole run) and more for each lap and
+    split. Only the session's says which zones were in force on the day. Each record lists six
+    numbers: the lowest heart rate of zones 1 to 5, then the top of zone 5.
+    """
+    for record in messages.get("time_in_zone_mesgs") or []:
+        if record.get("reference_mesg") != "session":
+            continue
+        boundaries = record.get("hr_zone_high_boundary")
+        if not isinstance(boundaries, list) or len(boundaries) != 6:
+            return None
+        numbers = []
+        for value in boundaries:
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                return None
+            numbers.append(round(value))
+        rising = all(later > earlier for earlier, later in zip(numbers, numbers[1:], strict=False))
+        return tuple(numbers) if rising else None
+    return None
+
+
+def _laps(messages: dict) -> list[Lap]:
     raw_laps = messages.get("lap_mesgs") or []
     triggers = [str(raw.get("lap_trigger")) for raw in raw_laps]
     distances = [_number(raw.get("total_distance")) for raw in raw_laps]

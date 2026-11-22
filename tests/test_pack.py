@@ -141,6 +141,52 @@ def test_a_run_with_only_a_title_counts_as_having_notes(conn):
     assert run.notes_status == "recorded" and run.entries == []
 
 
+def test_feel_and_effort_do_not_count_as_notes(conn):
+    """Plan D25: they come from the watch, so a run with only those has not been given notes."""
+    set_profile(conn, enrichment_start_date="2026-11-10")
+    add_run(conn, 1, "2026-11-12")
+    save(conn, 1, "feel", num=4)
+    save(conn, 1, "rpe", num=5)
+    pack = build_pack(conn, weeks=4, today=TODAY)
+    assert pack.runs[0].notes_status == "not_recorded"
+    assert [e.key for e in pack.runs[0].entries] == ["feel", "rpe"]  # still shown
+    assert pack.totals.runs_with_notes == 0
+
+
+@pytest.mark.parametrize("key, kind", [("title", "text"), ("notes", "text"), ("back", "num"),
+                                       ("achilles", "num")])  # fmt: skip
+def test_every_other_saved_value_counts_as_a_note(conn, key, kind):
+    set_profile(conn, enrichment_start_date="2026-11-10")
+    add_run(conn, 1, "2026-11-12")
+    save(conn, 1, key, **({"text": "x"} if kind == "text" else {"num": 0}))
+    pack = build_pack(conn, weeks=4, today=TODAY)
+    assert pack.runs[0].notes_status == "recorded" and pack.totals.runs_with_notes == 1
+
+
+def test_a_type_added_later_counts_as_a_note_and_is_named(conn):
+    create_type(conn, {"key": "hamstring", "label": "Hamstring", "value_kind": "scale",
+                       "scale_min": "0", "scale_max": "10"})  # fmt: skip
+    set_profile(conn, enrichment_start_date="2026-11-10")
+    add_run(conn, 1, "2026-11-12")
+    save(conn, 1, "hamstring", num=3)
+    pack = build_pack(conn, weeks=4, today=TODAY)
+    assert pack.runs[0].notes_status == "recorded"
+    assert pack.notes_types == ["title", "notes", "back", "achilles", "hamstring"]
+
+
+def test_retired_types_are_not_named_as_notes(conn):
+    conn.execute("UPDATE enrichment_types SET active = 0 WHERE key = 'achilles'")
+    conn.commit()
+    assert build_pack(conn, weeks=4, today=TODAY).notes_types == ["title", "notes", "back"]
+
+
+def test_the_legend_marks_where_each_type_comes_from(conn):
+    add_run(conn, 1, "2026-11-12")
+    sources = {item.key: item.source for item in build_pack(conn, weeks=4, today=TODAY).legend}
+    assert sources == {"notes": "runner", "feel": "watch", "rpe": "watch", "back": "runner",
+                       "achilles": "runner"}  # fmt: skip
+
+
 def test_before_any_notes_are_recorded_no_run_is_flagged_as_missing_them(conn):
     add_run(conn, 1, "2026-11-12")
     assert build_pack(conn, weeks=4, today=TODAY).runs[0].notes_status == "before_notes_started"
@@ -513,14 +559,15 @@ def test_data_notes_say_when_notes_started_and_add_the_runners_own(conn):
     )
     notes = build_pack(conn, weeks=4, today=TODAY).data_notes
     assert (
-        "started recording ratings and notes on 2026-11-22" in notes[0] and "not zero" in notes[0]
+        "started recording notes (title, notes, back, achilles) on 2026-11-22" in notes[0]
+        and "not zero" in notes[0]
     )
     assert notes[1:] == ["From 2026-11-22 my watch records 3D distance.", "And I changed shoes"]
 
 
 def test_data_notes_say_so_when_nothing_has_been_recorded_yet(conn):
     assert (
-        "has not recorded ratings or notes for any run yet"
+        "has not recorded any notes (title, notes, back, achilles) for any run yet"
         in build_pack(conn, weeks=4, today=TODAY).data_notes[0]
     )
 

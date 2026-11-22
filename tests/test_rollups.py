@@ -192,6 +192,8 @@ def test_time_in_zones_is_added_up_only_over_runs_that_have_it(conn):
     assert (week.runs, week.zone_runs) == (3, 2)
     assert week.zone_s == (11.0, 22.0, 33.0, 44.0, 50.0)
     assert week.has_zones
+    # The time of the runs that have zones: run 1 is 2700 s, run 2 is 2700 s, run 3 is left out.
+    assert week.zone_run_s == 5400.0
 
 
 def test_totals_can_be_worked_out_from_plain_dicts_without_a_database():

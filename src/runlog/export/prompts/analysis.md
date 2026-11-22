@@ -16,7 +16,7 @@ I have a history of back issues due to sway posture and occasional Achilles issu
 - "Not recorded" means I didn't enter a value. It never means zero. A recorded 0 is a real answer (for example 0 = no pain).
 - A value marked (watch) came from the watch's own questions after the run and I haven't confirmed it yet.
 - My heart rate zones are in the pack, and each run shows how long I spent in each one. Use them to judge how hard the runs were, rather than assuming standard zones. Each run also splits its time into running and walking, and laps show their climb.
-- A lap marked + is the shorter leftover at the end of a run. Ignore its pace.
+- A lap marked + is the shorter leftover at the end of a run, after the last full lap. Its pace is worked out from its own short distance and can include a slow cool-down or walking, so don't compare it with the full laps.
 - Read the "Data notes" section first. It says what changed in the data and when.
 
 ## What I'd like

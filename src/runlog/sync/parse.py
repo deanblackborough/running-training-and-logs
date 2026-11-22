@@ -17,9 +17,10 @@ from datetime import date, datetime
 from typing import Any
 
 from runlog import profile
-from runlog.garmin.fit import FitError, Lap, fit_from_zip, parse_laps
+from runlog.garmin.fit import FitError, FitSummary, Lap, fit_from_zip, read_fit
 from runlog.raw_store import RawStore
 from runlog.run_types import is_run_type
+from runlog.zones import BOUNDARY_COLUMNS
 
 log = logging.getLogger(__name__)
 
@@ -215,6 +216,27 @@ def upsert_activity(conn: sqlite3.Connection, row: dict[str, Any], synced_at: da
     conn.execute(_UPSERT_ACTIVITY, {**row, "last_synced_at": _timestamp(synced_at)})
 
 
+def set_zone_boundaries(
+    conn: sqlite3.Connection, activity_id: int, boundaries: tuple[int, ...] | None
+) -> None:
+    """Save the heart rate zone boundaries that were in force on this run's day.
+
+    They come from the run's FIT file, not from the JSON, so this is its own step beside the laps.
+    Anything that isn't six plausible heart rates is saved as NULL (not recorded): a run is never
+    given today's zones instead.
+    """
+    if boundaries is not None and not all(
+        profile.MIN_BPM <= number <= profile.MAX_BPM for number in boundaries
+    ):
+        boundaries = None
+    values = boundaries or (None,) * len(BOUNDARY_COLUMNS)
+    assignments = ", ".join(f"{column} = ?" for column in BOUNDARY_COLUMNS)
+    conn.execute(
+        f"UPDATE activities SET {assignments} WHERE garmin_activity_id = ?",
+        (*values, activity_id),
+    )
+
+
 def replace_laps(conn: sqlite3.Connection, activity_id: int, laps: list[Lap]) -> None:
     """Make an activity's saved laps match this list. Laps are derived data, so this is safe.
 
@@ -367,27 +389,28 @@ def _parse_activity(
             f"the summary is for activity {row['garmin_activity_id']}, not {activity_id}"
         )
 
-    laps: list[Lap] | None = None  # None means "leave the laps already in the database alone"
+    fit: FitSummary | None = None  # None means "leave the laps and zones already saved alone"
     if row["is_run"]:
         zip_bytes = store.read_activity_file(activity_id)
         if zip_bytes is None:
             result.runs_without_file += 1
         else:
             try:
-                laps = parse_laps(fit_from_zip(zip_bytes))
+                fit = read_fit(fit_from_zip(zip_bytes))
             except FitError as error:
-                # The activity itself is still saved. Only its laps are skipped.
+                # The activity itself is still saved. Only what is in the file is skipped.
                 result.failures.append(f"activity {activity_id} laps: {error}")
-                log.warning("Activity %s: could not read the laps: %s", activity_id, error)
+                log.warning("Activity %s: could not read the FIT file: %s", activity_id, error)
 
-    with conn:  # one transaction: the activity and its laps are saved together or not at all
+    with conn:  # one transaction: the activity, its laps and its zones are saved together
         upsert_activity(conn, row, store.activity_saved_at(activity_id))
-        if laps is not None:
-            replace_laps(conn, activity_id, laps)
+        if fit is not None:
+            replace_laps(conn, activity_id, fit.laps)
+            set_zone_boundaries(conn, activity_id, fit.zone_boundaries)
 
     result.activities += 1
     result.runs += row["is_run"]
-    result.runs_with_laps += laps is not None
+    result.runs_with_laps += fit is not None
 
 
 # ---------------------------------------------------------------- small helpers

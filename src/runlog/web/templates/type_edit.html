@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ type.label }} · Types · runlog{% endblock %}
+{% block main_class %} class="narrow"{% endblock %}
 {% block content %}
   {% set v = typed or {} %}
   {% set show_default = ('show_by_default' in v) if typed else type.show_by_default %}

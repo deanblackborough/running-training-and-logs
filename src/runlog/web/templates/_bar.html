@@ -1,0 +1,10 @@
+{# A small horizontal bar showing `value` out of `maximum`.
+
+   It is drawn as SVG so it looks the same in every browser. A <meter> is drawn by the browser
+   itself, and some browsers ignore our colours on it. The width is an attribute, not a style, so
+   the page's security policy (which forbids inline styles) allows it. `tone` is a CSS class that
+   picks the colour: "accent", or "zone-below" and "zone-1" to "zone-5". #}
+{% macro bar(value, maximum, label, tone="accent") -%}
+{%- set share = [(value / maximum * 100) if maximum else 0, 100] | min -%}
+<svg class="bar {{ tone }}" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="{{ label }}"><rect class="bar-track" width="100" height="10"/><rect class="bar-fill" width="{{ share | round(2) }}" height="10"/></svg>
+{%- endmacro %}

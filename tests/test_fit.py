@@ -1,7 +1,7 @@
 import pytest
 
-from fit_factory import lap, make_fit, make_fit_zip, zip_of
-from runlog.garmin.fit import FitError, fit_from_zip, parse_laps
+from fit_factory import lap, make_fit, make_fit_zip, time_in_zone, zip_of
+from runlog.garmin.fit import FitError, fit_from_zip, parse_laps, read_fit
 
 # ---------------------------------------------------------------- getting the FIT file out of the ZIP
 
@@ -137,3 +137,59 @@ def test_an_empty_file_is_an_error():
 def test_the_zip_helper_and_parser_work_together():
     laps = parse_laps(fit_from_zip(make_fit_zip([lap(), lap()])))
     assert len(laps) == 2
+
+
+# ---------------------------------------------------------------- heart rate zone boundaries
+
+
+def test_the_zone_boundaries_come_from_the_session_record():
+    fit = make_fit([lap()], zone_records=[time_in_zone()])
+    assert read_fit(fit).zone_boundaries == (98, 123, 139, 151, 165, 177)
+
+
+def test_laps_and_boundaries_come_from_one_read_of_the_file():
+    summary = read_fit(make_fit([lap(), lap(950.0, 400.0)], zone_records=[time_in_zone()]))
+    assert [lap_.distance_m for lap_ in summary.laps] == [1000.0, 950.0]
+    assert summary.zone_boundaries is not None
+
+
+def test_only_the_whole_sessions_record_counts_not_a_laps_or_a_splits():
+    records = [
+        time_in_zone((90, 110, 130, 150, 170, 190), reference="split", reference_index=3),
+        time_in_zone((98, 123, 139, 151, 165, 177)),
+        time_in_zone((91, 111, 131, 151, 171, 191), reference="lap", reference_index=2),
+    ]
+    assert read_fit(make_fit([lap()], zone_records=records)).zone_boundaries == (
+        98, 123, 139, 151, 165, 177,
+    )  # fmt: skip
+
+
+def test_a_file_with_no_time_in_zone_record_has_no_boundaries():
+    assert read_fit(make_fit([lap()])).zone_boundaries is None
+
+
+def test_a_session_record_without_boundaries_gives_none():
+    fit = make_fit([lap()], zone_records=[time_in_zone(boundaries=None)])
+    assert read_fit(fit).zone_boundaries is None
+
+
+@pytest.mark.parametrize(
+    "boundaries",
+    [
+        (98, 123, 139, 151, 165),  # one short
+        (98, 123, 139, 151, 165, 177, 190),  # one too many
+        (98, 123, 123, 151, 165, 177),  # not rising
+        (98, 123, 139, 130, 165, 177),  # goes backwards
+    ],
+)
+def test_boundaries_that_are_not_six_rising_numbers_are_not_trusted(boundaries):
+    fit = make_fit([lap()], zone_records=[time_in_zone(boundaries)])
+    assert read_fit(fit).zone_boundaries is None
+
+
+def test_a_damaged_file_is_still_refused_by_the_new_reader():
+    good = make_fit([lap()], zone_records=[time_in_zone()])
+    with pytest.raises(FitError):
+        read_fit(good[:-30])
+    with pytest.raises(FitError, match="not a FIT file"):
+        read_fit(b"definitely not a FIT file at all")

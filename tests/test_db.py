@@ -22,6 +22,7 @@ def test_a_fresh_database_gets_every_migration(settings):
         "0002_seed_enrichment_types",
         "0003_watch_self_evaluation",
         "0004_zones_and_run_walk",
+        "0005_zone_boundaries",
     ]
     assert {
         "activities",
@@ -37,7 +38,7 @@ def test_a_fresh_database_gets_every_migration(settings):
 
 def test_migrating_twice_changes_nothing(conn):
     assert migrate(conn) == []
-    assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 4
+    assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 5
     assert conn.execute("SELECT COUNT(*) FROM enrichment_types").fetchone()[0] == 6
 
 
@@ -237,7 +238,7 @@ def test_status_counts_what_is_there(conn, settings):
     add_activity(conn, 1, is_run=1)
     add_activity(conn, 2, is_run=0)
     assert read_status(settings.db_path) == {
-        "schema_version": "0004_zones_and_run_walk",
+        "schema_version": "0005_zone_boundaries",
         "activities": 2,
         "runs": 1,
         "enrichment_types": 6,

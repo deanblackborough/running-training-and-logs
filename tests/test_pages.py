@@ -116,7 +116,7 @@ def test_the_needs_notes_badge_follows_the_start_date_and_saved_values(client, c
     add_run(conn, 2, "2026-11-10", name="On the start date")
     add_run(conn, 3, "2026-11-11", name="Already has notes")
     add_run(conn, 4, "2026-11-12", type_key="walking", is_run=0, name="A walk")
-    save_form(client, conn, 3, feel="3")
+    save_form(client, conn, 3, back="3")
 
     html = client.get("/?show=all").text
     items = {
@@ -129,6 +129,42 @@ def test_the_needs_notes_badge_follows_the_start_date_and_saved_values(client, c
     assert "Needs notes" in items["On the start date"]
     assert "Needs notes" not in items["Already has notes"]
     assert "Needs notes" not in items["A walk"]
+
+
+def test_feel_and_effort_from_the_watch_do_not_count_as_notes(client, conn):
+    """Plan D25: notes is anything the runner adds. Feel and effort are the watch's own questions."""
+    set_start_date(conn, "2026-11-10")
+    add_run(conn, 1, "2026-11-11", name="Only feel and effort")
+    add_run(conn, 2, "2026-11-12", name="A title is a note")
+    add_run(conn, 3, "2026-11-13", name="Text notes")
+    add_run(conn, 4, "2026-11-14", name="Back rating")
+    save_form(client, conn, 1, feel="3", rpe="5")
+    save_form(client, conn, 2, title="Hill reps")
+    save_form(client, conn, 3, notes="felt good")
+    save_form(client, conn, 4, back="2")
+
+    html = client.get("/").text
+    items = {
+        m.group(1): m.group(0)
+        for m in re.finditer(
+            r'<li class="run[^"]*">.*?<span class="run-title">([^<]+)</span>.*?</li>', html, re.S
+        )
+    }
+    assert "Needs notes" in items["Only feel and effort"]
+    assert "Needs notes" not in items["Hill reps"]  # the title replaces Garmin's name
+    assert "Needs notes" not in items["Text notes"]
+    assert "Needs notes" not in items["Back rating"]
+    # The run's own page agrees with the list.
+    assert "Needs notes" in client.get("/activities/1").text
+    assert "Needs notes" not in client.get("/activities/2").text
+
+
+def test_a_type_added_later_counts_as_a_note(client, conn):
+    set_start_date(conn, "2026-11-10")
+    add_run(conn, 1, "2026-11-11")
+    make_type(client)
+    save_form(client, conn, 1, hamstring="4")
+    assert "Needs notes" not in client.get("/activities/1").text
 
 
 def test_nothing_is_flagged_before_the_form_has_been_used(client, conn):
@@ -192,9 +228,127 @@ def test_the_main_page_shows_this_and_last_week_and_month(client, conn):
         assert heading in text, heading
     assert "8.0 km" in text  # today's run, this week
     assert "<summary>Weeks</summary>" in text and "<summary>Months</summary>" in text
-    assert '<details class="totals-table" open>\n          <summary>Weeks' in text  # shown
-    assert '<details class="totals-table">\n          <summary>Months' in text  # a click away
-    assert text.count("<meter") >= 20  # a bar for each of the 8 weeks and 12 months
+    # Both tables start open (side by side on a laptop). Only a narrow screen closes the months.
+    assert '<details class="totals-table" open>\n          <summary>Weeks' in text
+    assert (
+        '<details class="totals-table" open data-closed-on-narrow>\n          <summary>Months'
+        in text
+    )
+    assert text.count('<svg class="bar accent"') == 24  # a bar for each of 12 weeks and 12 months
+    assert "<meter" not in text
+
+
+def test_the_zone_2_tables_come_below_the_weeks_and_months_tables_and_line_up_with_them(
+    client, conn
+):
+    add_run(conn, 1, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
+    text = client.get("/").text
+    summaries = re.findall(r"<summary>([^<]+)</summary>", text)
+    assert summaries == ["Weeks", "Months", "Zone 2, last 12 weeks", "Zone 2, last 12 months"]
+    tables = re.findall(r"<table[^>]*>.*?</table>", text, re.S)
+    plain = [t for t in tables if 'class="zone2"' not in t and 'class="zones"' not in t]
+    zone2 = [t for t in tables if 'class="zone2"' in t]
+    assert len(zone2) == 2
+    for table in (*plain, *zone2):
+        assert table.count("<tr") - 1 == 12, table[:60]  # twelve rows under the header, each
+    # Two pairs, each side by side on a laptop; on a phone the months of each pair start closed.
+    assert text.count('<div class="totals-tables">') == 2
+    assert text.count("data-closed-on-narrow") == 2
+    assert text.index("Zone 2, last 12 weeks") > text.index("<summary>Months</summary>")
+
+
+def zone2_rows(text):
+    """The rows of the first zone 2 table (the weeks) as lists of cells, header left out."""
+    table = re.search(r'<table class="zone2">.*?</table>', text, re.S).group(0)
+    body = re.search(r"<tbody>(.*?)</tbody>", table, re.S).group(1)
+    return [
+        re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+        for row in re.findall(r"<tr>.*?</tr>", body, re.S)
+    ]
+
+
+def plain(cell):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", cell)).strip()
+
+
+def test_each_zone_2_row_shows_the_time_the_total_and_a_bar_for_the_share(client, conn):
+    add_run(conn, 1, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
+    text = client.get("/").text
+    assert "<th>Week</th><th>Zone 2</th><th>Total time</th>" in text
+    rows = zone2_rows(text)
+    assert len(rows) == 12
+    this_week, last_week = rows[0], rows[1]
+    assert [plain(c) for c in (this_week[1], this_week[2], this_week[4])] == [
+        "14:20",
+        "47:10",
+        "30%",
+    ]
+    # The bar is out of 100, in the zone 2 colour, and says what it shows for a screen reader.
+    assert 'class="bar zone-2"' in this_week[3]
+    assert 'aria-label="Zone 2: 30% of the time"' in this_week[3]
+    assert fill_width(this_week[3]) == pytest.approx(860 / 2830 * 100, abs=0.01)
+    # Last week had no runs: dashes, and an empty bar.
+    assert [plain(c) for c in (last_week[1], last_week[2], last_week[4])] == ["–", "–", "–"]
+    assert fill_width(last_week[3]) == 0
+
+
+def test_a_week_where_only_some_runs_have_zone_times_says_so_beside_the_share(client, conn):
+    add_run(conn, 1, date.today().isoformat(), duration=2830.0, **ZONES)
+    add_run(conn, 2, date.today().isoformat(), duration=3000.0)
+    assert "30% (1 of 2 runs)" in plain(zone2_rows(client.get("/").text)[0][4])
+
+
+def test_the_main_page_has_eight_tiles_with_zone_2_and_climb_in_the_second_row(client, conn):
+    today = date.today()
+    add_run(conn, 1, today.isoformat(), distance=8000.0, duration=2830.0, elev_gain_m=52.0, **ZONES)
+    text = client.get("/").text
+    tiles = re.findall(
+        r'<div class="tile">\s*<h2>(.*?)</h2>\s*<p class="big">(.*?)</p>', text, re.S
+    )
+    titles = [re.sub(r"\s*<small>.*?</small>", "", title).strip() for title, _ in tiles]
+    assert titles == [
+        "This week", "Last week", "This month", "Last month",
+        "Zone 2, this month", "Zone 2, last month", "Climb, this month", "Climb, last month",
+    ]  # fmt: skip
+    values = dict(zip(titles, [value for _, value in tiles], strict=True))
+    assert values["Zone 2, this month"] == "14:20"  # a time
+    assert values["Climb, this month"] == "52 m"
+    assert values["Zone 2, last month"] == values["Climb, last month"] == "–"
+    assert "grid-template-columns: repeat(4, minmax(0, 1fr))" in client.get("/static/app.css").text
+
+
+def test_the_tables_share_a_row_and_a_small_script_closes_the_months_on_a_phone(client, conn):
+    add_run(conn, 1, date.today().isoformat())
+    text = client.get("/").text
+    assert '<div class="totals-tables">' in text
+    assert '<script src="/static/totals-layout.js" defer></script>' in text
+    script = client.get("/static/totals-layout.js")
+    assert script.status_code == 200 and "data-closed-on-narrow" in script.text
+    assert "(max-width: 60rem)" in script.text
+    assert "@media (min-width: 60rem)" in client.get("/static/app.css").text  # the same breakpoint
+
+
+def test_the_main_pages_use_the_wide_layout_and_form_pages_keep_a_column(client, conn):
+    add_run(conn, 1, date.today().isoformat())
+    for path in ("/", "/activities/1", "/export"):
+        assert "<main>" in client.get(path).text, path
+    for path in ("/settings", "/types", f"/types/{type_ids(conn)['feel']}", "/missing"):
+        assert '<main class="narrow">' in client.get(path).text, path
+    css = client.get("/static/app.css").text
+    assert "main { max-width: 80rem;" in css and "main.narrow { max-width: 44rem; }" in css
+
+
+def test_the_run_page_puts_the_notes_form_beside_the_numbers_on_a_laptop(client, conn):
+    add_run(conn, 1, duration=2830.0, **ZONES)
+    add_laps(conn, 1, (1000.0, 360.0, False))
+    text = client.get("/activities/1").text
+    numbers = text.index('<div class="run-numbers">')
+    notes = text.index('<aside class="run-notes">')
+    assert text.index('<dl class="stats">') > numbers
+    assert text.index("Time in heart rate zones") > numbers
+    assert text.index("<h2>Laps</h2>") > numbers
+    assert text.index('id="enrichment-form"') > notes > text.index("<h2>Laps</h2>")
+    assert "grid-template-columns: minmax(0, 1fr) 24rem" in client.get("/static/app.css").text
 
 
 def test_the_totals_count_runs_and_not_other_activities(client, conn):
@@ -324,21 +478,175 @@ def test_a_run_page_shows_the_time_in_each_zone_and_the_rest(client, conn):
     add_run(conn, 1, duration=2830.0, **ZONES)  # the zones add up to 2750 s
     text = client.get("/activities/1").text
     assert "Time in heart rate zones" in text
-    assert zone_table(text) == [
+    assert zone_table(text) == [  # the rest of the run first, then zone 1 up to zone 5
+        ("Below zone 1", "1:20", "3%"),
         ("Zone 1", "2:10", "5%"),
         ("Zone 2", "14:20", "30%"),
         ("Zone 3", "20:05", "43%"),
         ("Zone 4", "8:30", "18%"),
         ("Zone 5", "0:45", "2%"),
-        ("Below zone 1", "1:20", "3%"),
     ]
     assert "had set on the day of the run" in text
 
 
-def test_the_zone_bars_are_meters_scaled_to_the_whole_run(client, conn):
+ZONE_BOUNDS = dict(
+    zone1_low_bpm=98,
+    zone2_low_bpm=123,
+    zone3_low_bpm=139,
+    zone4_low_bpm=151,
+    zone5_low_bpm=165,
+    zone5_high_bpm=177,
+)
+
+
+def test_a_run_page_shows_the_heart_rates_each_zone_covered_that_day(client, conn):
+    add_run(conn, 1, duration=2830.0, **ZONES, **ZONE_BOUNDS)
+    text = client.get("/activities/1").text
+    assert "<th>Heart rate</th>" in text
+    assert zone_table(text) == [
+        ("Below zone 1", "under 98 bpm", "1:20", "3%"),
+        ("Zone 1", "98 to 122 bpm", "2:10", "5%"),
+        ("Zone 2", "123 to 138 bpm", "14:20", "30%"),
+        ("Zone 3", "139 to 150 bpm", "20:05", "43%"),
+        ("Zone 4", "151 to 164 bpm", "8:30", "18%"),
+        ("Zone 5", "165 to 177 bpm", "0:45", "2%"),
+    ]
+    assert "can differ a few beats from other runs" in text
+
+
+def test_a_run_with_no_saved_ranges_shows_none_and_never_todays_zones(client, conn):
+    """Plan D22: a run without boundaries is left without, not given the profile's zones."""
+    profile.set_value(conn, "hr_zone1_floor", "111", "user")
+    profile.set_value(conn, "hr_zone2_floor", "133", "user")
+    conn.commit()
     add_run(conn, 1, duration=2830.0, **ZONES)
     text = client.get("/activities/1").text
-    assert '<meter min="0" max="2830" value="1205">43%</meter>' in text
+    assert "Heart rate</th>" not in text and "bpm" not in text.split("<h2>Notes</h2>")[0]
+    assert "111" not in text and "133" not in text
+    assert "This run has no saved heart rate ranges" in text
+    assert [row[0] for row in zone_table(text)][:2] == ["Below zone 1", "Zone 1"]
+
+
+def test_boundaries_that_are_not_rising_are_treated_as_not_recorded(client, conn):
+    broken = {**ZONE_BOUNDS, "zone3_low_bpm": 120}
+    add_run(conn, 1, duration=2830.0, **ZONES, **broken)
+    assert "bpm" not in client.get("/activities/1").text.split("<h2>Notes</h2>")[0]
+
+
+def zone_bars(text):
+    """Each zone bar on the page as (colour class, width of its filled part out of 100)."""
+    return [
+        (match.group(1), float(match.group(2)))
+        for match in re.finditer(
+            r'<svg class="bar (zone-[a-z0-9]+)"[^>]*><rect class="bar-track"[^>]*/>'
+            r'<rect class="bar-fill" width="([0-9.]+)"',
+            text,
+        )
+    ]
+
+
+def test_the_zone_bars_are_scaled_to_the_whole_run_and_each_zone_has_its_own_colour(client, conn):
+    add_run(conn, 1, duration=2830.0, **ZONES)
+    text = client.get("/activities/1").text
+    assert zone_bars(text) == [
+        ("zone-below", 2.83),  # 80 s of 2830
+        ("zone-1", 4.59),
+        ("zone-2", 30.39),
+        ("zone-3", 42.58),  # 1205 s of 2830, the 43% in the table
+        ("zone-4", 18.02),
+        ("zone-5", 1.59),
+    ]
+    assert 'aria-label="43% of the run"' in text  # what a screen reader says for a bar
+    assert "<meter" not in text  # drawn as SVG: a meter's colours are ignored by some browsers
+
+
+def test_a_bar_never_runs_past_the_end_of_its_track(client, conn):
+    add_run(conn, 1, duration=1000.0, **ZONES)  # the zones add up to more than the run's time
+    assert max(width for _, width in zone_bars(client.get("/activities/1").text)) <= 100
+
+
+def bar_markup(value, maximum, label="x", tone="accent"):
+    from runlog.web.pages import TEMPLATES
+
+    return str(TEMPLATES.env.get_template("_bar.html").module.bar(value, maximum, label, tone))
+
+
+def fill_width(markup):
+    return float(re.search(r'class="bar-fill" width="([0-9.]+)"', markup).group(1))
+
+
+def test_the_bar_template_clamps_and_copes_with_a_zero_maximum():
+    """The pages never hand it a bad value, but a bar must never draw past its track."""
+    assert fill_width(bar_markup(150, 100)) == 100  # over the end: stops at the end
+    assert fill_width(bar_markup(5, 10)) == 50
+    assert fill_width(bar_markup(0, 10)) == 0
+    assert fill_width(bar_markup(7, 0)) == 0  # nothing to scale by: empty, no crash
+    assert 'aria-label="a &amp; b"' in bar_markup(1, 2, "a & b")  # the label is escaped
+    assert 'class="bar zone-3"' in bar_markup(1, 2, tone="zone-3")
+
+
+def test_the_zone_colours_are_grey_then_blue_green_orange_and_red_in_both_themes(client):
+    css = client.get("/static/app.css").text
+    light, dark = css.split("@media (prefers-color-scheme: dark)")[:2]
+    for theme in (light, dark):
+        colours = dict(re.findall(r"--(zone-[a-z0-9]+): (#[0-9a-f]{6});", theme))
+        assert set(colours) == {"zone-grey", "zone-2", "zone-3", "zone-4", "zone-5"}
+        assert len(set(colours.values())) == 5  # five different colours
+    assert "svg.bar.zone-below, svg.bar.zone-1 { --bar: var(--zone-grey); }" in css  # the same grey
+    for zone in (2, 3, 4, 5):
+        assert f"svg.bar.zone-{zone} {{ --bar: var(--zone-{zone}); }}" in css
+
+
+def test_the_laps_table_has_alternate_row_shading(client, conn):
+    add_run(conn, 1)
+    add_laps(conn, 1, (1000.0, 360.0, False), (1000.0, 350.0, False), (1000.0, 340.0, False))
+    assert '<table class="laps">' in client.get("/activities/1").text
+    assert (
+        "table.laps tbody tr:nth-child(even) { background: var(--row-alt); }"
+        in client.get("/static/app.css").text
+    )
+
+
+def test_the_stat_numbers_are_larger(client):
+    assert "font-size: 1.25rem" in re.search(
+        r"\.stats dd \{[^}]*\}", client.get("/static/app.css").text
+    ).group(0)
+
+
+def test_the_notes_title_is_hidden_beside_the_numbers_on_a_laptop_but_kept_for_a_phone(
+    client, conn
+):
+    add_run(conn, 1)
+    assert "<h2>Notes</h2>" in client.get("/activities/1").text  # still there: phones and readers
+    css = client.get("/static/app.css").text
+    laptop = css.split("@media (min-width: 60rem)")[2]  # the run page's rules
+    assert ".run-notes h2 { position: absolute;" in laptop
+
+
+def stat_labels(text):
+    return re.findall(r"<dt>([^<]+)</dt>", text)
+
+
+def test_a_run_has_a_time_in_zone_2_stat_among_the_numbers_at_the_top(client, conn):
+    add_run(conn, 1, duration=2830.0, run_s=2480.0, walk_s=350.0, stand_s=0.0,
+            run_distance_m=7800.0, **ZONES)  # fmt: skip
+    text = client.get("/activities/1").text
+    assert "<div><dt>Time in zone 2</dt><dd>14:20 (30%)</dd></div>" in text
+    labels = stat_labels(text)
+    assert (
+        labels.index("Walking time")
+        < labels.index("Time in zone 2")
+        < labels.index("Average heart rate")
+    )
+    # It is the same figure as the zones table.
+    assert ("Zone 2", "14:20", "30%") in zone_table(text)
+
+
+def test_there_is_no_zone_2_stat_without_zone_times_or_for_a_walk(client, conn):
+    add_run(conn, 1)  # no zone times
+    add_run(conn, 2, type_key="walking", is_run=0, **ZONES)
+    assert "Time in zone 2" not in client.get("/activities/1").text
+    assert "Time in zone 2" not in client.get("/activities/2").text
 
 
 def test_a_run_whose_zones_fill_it_has_no_below_zone_1_row(client, conn):
@@ -548,6 +856,22 @@ def test_after_saving_there_is_a_link_to_the_next_run_needing_notes(client, conn
     assert 'href="/activities/1">Next run needing notes' in response.text
     last = save_form(client, conn, 1, headers=HTMX, feel="3")
     assert "Next run needing notes" not in last.text
+
+
+def test_the_next_run_shortcut_stops_at_runs_with_only_the_watchs_answers(client, conn):
+    set_start_date(conn, "2026-11-01")
+    add_run(conn, 1, "2026-11-08", name="Has notes")
+    add_run(conn, 2, "2026-11-09", name="Only feel and effort")
+    add_run(conn, 3, "2026-11-10", name="Newest")
+    save_form(client, conn, 1, back="1")
+    save_form(client, conn, 2, feel="3", rpe="4")
+
+    response = save_form(client, conn, 3, headers=HTMX, back="2")
+    assert 'href="/activities/2">Next run needing notes' in response.text  # not run 1
+
+    save_form(client, conn, 2, headers=HTMX, notes="easy")
+    again = save_form(client, conn, 3, headers=HTMX, back="3")
+    assert "Next run needing notes" not in again.text  # run 1 has notes too
 
 
 def test_a_note_can_go_with_a_rating(client, conn):

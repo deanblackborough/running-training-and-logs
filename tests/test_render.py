@@ -45,7 +45,7 @@ def test_the_sections_come_in_a_sensible_order(markdown):
         "## How to read this pack",
         "## Data notes",
         "## Athlete",
-        "## Ratings and notes: what each one means",
+        "## What each note and rating means",
         "## Totals",
         "## Week of Mon 2026-10-26",
         "## Week of Mon 2026-11-02",
@@ -73,7 +73,7 @@ def test_the_athlete_section(markdown):
         "- max heart rate 177 bpm · lactate threshold heart rate 156 bpm · resting heart rate 46 bpm"
         in markdown
     )
-    assert "- Heart rate zones (bpm): Z1 from 98 · Z2 from 123 (HR_RESERVE)" in markdown
+    assert "- Heart rate zones today (bpm): Z1 from 98 · Z2 from 123 (HR_RESERVE)" in markdown
 
 
 def test_there_is_no_athlete_section_when_nothing_is_set(conn):
@@ -88,6 +88,47 @@ def test_the_legend(markdown):
     )
     assert "- notes: Notes, free text" in markdown
     assert "- title:" not in markdown  # the title is in each run's heading
+
+
+def test_the_legend_says_feel_and_effort_come_from_the_watch_and_are_not_notes(markdown):
+    assert (
+        "- feel: How it felt, whole number 1 to 5 (1 = bad, 5 = great) [asked by the watch"
+        in markdown
+    )
+    assert (
+        "- rpe:" in markdown and markdown.count("[asked by the watch, not counted as notes]") == 2
+    )
+    back = next(line for line in markdown.splitlines() if line.startswith("- back:"))
+    assert "watch" not in back  # back is a note the runner adds
+
+
+def test_the_pack_never_uses_the_old_ambiguous_wording(markdown):
+    """Plan D25: the word notes always says what it covers. These are the old vague phrases."""
+    lowered = markdown.lower()
+    assert "ratings and notes" not in lowered
+    assert not re.search(r"\bnotes on \d", lowered)  # a count must say which notes: notes (...) on
+    assert "ratings or notes" not in lowered
+    # and the reading guide opens by pointing at the explanation
+    assert "what counts as notes is explained below" in markdown
+    assert "The Data notes section is something else" in markdown
+
+
+def test_a_type_added_later_is_named_wherever_the_pack_says_notes(conn):
+    from runlog.enrichment import create_type
+
+    create_type(conn, {"key": "hamstring", "label": "Hamstring", "value_kind": "scale",
+                       "scale_min": "0", "scale_max": "10"})  # fmt: skip
+    add_run(conn, 1, "2026-11-20")
+    set_profile(conn, enrichment_start_date="2026-11-01")
+    text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
+    covers = "(title, notes, back, achilles, hamstring)"
+    assert f"notes {covers} on 0 of 1 run" in text  # the totals line
+    assert f"Notes {covers}: not recorded" in text  # the run's line
+    assert (
+        "Notes means everything the runner adds themselves: title, notes, back, achilles, hamstring."
+        in text
+    )
+    assert f"recording notes {covers} on 2026-11-01" in text  # the data note
 
 
 def test_the_legend_words_for_other_kinds_of_value(conn):
@@ -111,7 +152,8 @@ def test_the_legend_words_for_other_kinds_of_value(conn):
 
 def test_the_totals_line(markdown):
     assert (
-        "4 runs · 30.2 km · 2:57:35 · 5:53/km · climb 55 m · avg HR 143 · notes on 1 of 4\n"
+        "4 runs · 30.2 km · 2:57:35 · 5:53/km · climb 55 m · avg HR 143"
+        " · notes (title, notes, back, achilles) on 1 of 4 runs\n"
         "Other activities: 1, 16:51 in total\n"
     ) in markdown
 
@@ -119,7 +161,10 @@ def test_the_totals_line(markdown):
 def test_the_totals_line_for_a_single_run_and_no_other_activities(conn):
     add_run(conn, 1, "2026-11-20")
     text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
-    assert "1 run · 8.0 km · 45:00 · 5:38/km · avg HR 150 · notes on 0 of 1\n" in text
+    assert (
+        "1 run · 8.0 km · 45:00 · 5:38/km · avg HR 150"
+        " · notes (title, notes, back, achilles) on 0 of 1 run\n"
+    ) in text
     assert "Other activities" not in text
 
 
@@ -130,7 +175,7 @@ def test_a_run_with_everything(markdown):
     assert (
         '### 2026-11-15 "Hill reps by the canal" (Sun, 8.20 km, 47:10, 5:45/km, avg HR 151, max HR 170)\n'
         "notes: stiff after sitting all day · feel 3 · rpe 6 · back 4 (from km 5) · achilles 0\n"
-        "Laps (pace per km; in brackets average HR and climb): 6:00 (140) · 5:40 (150) · 5:50 (155) · +0.70 km 4:05 (150)\n"
+        "Laps (pace per km; in brackets average HR and climb): 6:00 (140) · 5:40 (150) · 5:50 (155) · +0.70 km in 4:05 = 5:50/km (150)\n"
         "Also: cadence 160 spm · climb 55 m · training effect 3.1 aerobic, 0.4 anaerobic · load 120\n"
     ) in markdown
 
@@ -139,14 +184,37 @@ def test_a_run_with_only_the_watchs_answers(markdown):
     assert (
         "### 2026-11-20 (Fri, 6.99 km, 45:25, 6:30/km, avg HR 138, max HR 170)\n"
         "feel 3 (watch) · rpe 4 (watch)\n"
+        "Notes (title, notes, back, achilles): not recorded\n"
     ) in markdown
 
 
 def test_a_run_after_the_start_date_with_no_notes_says_so(markdown):
     assert (
         "### 2026-11-12 (Thu, 5.00 km, 25:00, 5:00/km, avg HR 145, max HR 170)\n"
-        "Ratings and notes: not recorded\n"
+        "Notes (title, notes, back, achilles): not recorded\n"
     ) in markdown
+
+
+def test_a_run_with_feel_and_effort_saved_by_the_runner_still_says_its_notes_are_missing(conn):
+    """Plan D25: feel and effort come from the watch, so they are not the runner's notes."""
+    set_profile(conn, enrichment_start_date="2026-11-01")
+    add_run(conn, 1, "2026-11-20")
+    save(conn, 1, "feel", num=4)
+    save(conn, 1, "rpe", num=5)
+    text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
+    assert "feel 4 · rpe 5\nNotes (title, notes, back, achilles): not recorded\n" in text
+
+
+def test_a_run_with_one_note_does_not_say_its_notes_are_missing(conn):
+    set_profile(conn, enrichment_start_date="2026-11-01")
+    for number, key in enumerate(("title", "notes", "back"), start=1):
+        add_run(conn, number, f"2026-11-{19 + number}")
+        if key == "back":
+            save(conn, number, "back", num=0)  # a recorded 0 is a real answer
+        else:
+            save(conn, number, key, text="something")
+    text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
+    assert "not recorded\n" not in text.split("## Week of Mon 2026-11-16")[1]
 
 
 def test_a_run_from_before_notes_started_has_no_ratings_line_at_all(markdown):
@@ -201,9 +269,38 @@ def test_a_lap_close_to_a_kilometre_shows_its_pace_alone(conn):
 def test_intervals_show_their_distance_and_time(conn):
     add_run(conn, 1, "2026-11-20")
     add_laps(conn, 1, (400.0, 92.0, 170, False), (200.0, 70.0, None, False))
-    assert "0.40 km 1:32 (170) · 0.20 km 1:10" in render_markdown(
+    assert "0.40 km in 1:32 = 3:50/km (170) · 0.20 km in 1:10 = 5:50/km" in render_markdown(
         build_pack(conn, weeks=4, today=TODAY)
     )
+
+
+def test_a_leftover_lap_shows_its_own_pace_not_just_its_time(conn):
+    """The reported problem: '+0.99 km 7:55' read like a pace. Its real pace is 8:02/km."""
+    add_run(conn, 1, "2026-11-20")
+    add_laps(conn, 1, (1000.0, 371.0, 140, False), (990.0, 475.0, 134, True, 37.0))
+    text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
+    assert "6:11 (140) · +0.99 km in 7:55 = 8:00/km (134, ↑37 m)" in text
+    assert "+0.99 km 7:55" not in text
+
+
+def test_every_kind_of_lap_token(conn):
+    add_run(conn, 1, "2026-11-20")
+    add_laps(
+        conn, 1,
+        (1000.0, 371.0, 140, False, 12.0),   # a full kilometre: pace alone
+        (400.0, 92.0, 170, False, 0.0),      # an interval: distance, time, pace
+        (60.0, 20.0, 150, False),            # too short for a pace: distance and time only
+        (320.0, 130.0, 120, True, 3.0),      # the leftover
+    )  # fmt: skip
+    laps = [
+        line
+        for line in render_markdown(build_pack(conn, weeks=4, today=TODAY)).splitlines()
+        if line.startswith("Laps")
+    ][0]
+    assert laps.endswith(
+        ": 6:11 (140, ↑12 m) · 0.40 km in 1:32 = 3:50/km (170, ↑0 m) · 0.06 km in 0:20 (150)"
+        " · +0.32 km in 2:10 = 6:46/km (120, ↑3 m)"
+    )  # fmt: skip
 
 
 def test_lap_text_without_a_heart_rate_or_distance():
@@ -232,7 +329,9 @@ def busy_week(conn):
     """Two runs and a strength session in the week of 16 November, with the new details."""
     add_run(conn, 1, "2026-11-17", distance=8200.0, duration=2830.0, avg_hr=151, elev_gain_m=55.2,
             run_s=2480.0, walk_s=350.0, stand_s=3.0, run_distance_m=7800.0, walk_distance_m=400.0,
-            zone1_s=130.0, zone2_s=860.0, zone3_s=1205.0, zone4_s=510.0, zone5_s=45.0)  # fmt: skip
+            zone1_s=130.0, zone2_s=860.0, zone3_s=1205.0, zone4_s=510.0, zone5_s=45.0,
+            zone1_low_bpm=98, zone2_low_bpm=123, zone3_low_bpm=139, zone4_low_bpm=151,
+            zone5_low_bpm=165, zone5_high_bpm=177)  # fmt: skip
     add_laps(conn, 1, (1000.0, 360.0, 140, False, 4.0), (1000.0, 340.0, 150, False, 12.0),
              (700.0, 245.0, 150, True, 0.0))  # fmt: skip
     add_run(conn, 2, "2026-11-18", distance=6400.0, duration=2035.0, avg_hr=145, run_s=1870.0,
@@ -257,12 +356,28 @@ def test_a_run_shows_running_and_walking_time_and_the_pace_without_the_walking(b
     assert "Running 41:20 (5:18/km) · walking 5:50\n" in busy_week
 
 
-def test_a_run_shows_its_time_in_each_zone_and_the_rest(busy_week):
-    assert "Zones: Z1 2:10 · Z2 14:20 · Z3 20:05 · Z4 8:30 · Z5 0:45 (1:20 below Z1)\n" in busy_week
+def test_a_run_shows_its_time_in_each_zone_with_the_heart_rates_of_that_day(busy_week):
+    assert (
+        "Zones: Z1 2:10 (98-122) · Z2 14:20 (123-138) · Z3 20:05 (139-150) · Z4 8:30 (151-164)"
+        " · Z5 0:45 (165-177) (1:20 below Z1, under 98)\n"
+    ) in busy_week
+
+
+def test_a_run_with_no_saved_ranges_shows_its_zone_times_without_any(busy_week):
+    """Plan D22: the second run has none, and is never given today's zones in their place."""
+    assert "Zones: Z1 4:00 · Z2 17:00 · Z3 8:40 · Z4 3:40 · Z5 0:20 (0:15 below Z1)\n" in busy_week
+
+
+def test_the_weeks_total_adds_up_time_only_so_it_has_no_ranges(busy_week):
+    totals = [line for line in busy_week.splitlines() if line.startswith("Zones: Z1 6:10")]
+    assert totals  # the pack's totals and the week's total
+    assert set(totals) == {"Zones: Z1 6:10 · Z2 31:20 · Z3 28:45 · Z4 12:10 · Z5 1:05"}
 
 
 def test_laps_show_their_climb_after_the_heart_rate(busy_week):
-    assert "6:00 (140, ↑4 m) · 5:40 (150, ↑12 m) · +0.70 km 4:05 (150, ↑0 m)" in busy_week
+    assert (
+        "6:00 (140, ↑4 m) · 5:40 (150, ↑12 m) · +0.70 km in 4:05 = 5:50/km (150, ↑0 m)" in busy_week
+    )
 
 
 def test_the_other_activities_of_a_week_are_listed_under_it(busy_week):
@@ -273,6 +388,10 @@ def test_the_other_activities_of_a_week_are_listed_under_it(busy_week):
 
 def test_the_reading_guide_explains_zones_walking_weeks_and_climb(busy_week):
     assert "(for example 5:41 (149, ↑12 m))" in busy_week
+    assert "(for example 0.40 km in 1:30 = 3:45/km)" in busy_week
+    assert "(for example Z2 14:20 (123-138))" in busy_week
+    assert "as the watch had them set on that run's day" in busy_week
+    assert "The zone boundaries under Athlete are today's" in busy_week
     assert "leaves the walking out" in busy_week
     assert "Below Z1 is the rest of the run" in busy_week
     assert "Weeks run Monday to Sunday" in busy_week
@@ -321,8 +440,24 @@ def test_json_nests_runs_under_their_week_with_the_new_details(conn, busy_week):
     data = json.loads(render_json(build_pack(conn, since=date(2026, 11, 13), today=THURSDAY)))
     week = data["weeks"][1]
     assert (week["week_start"], week["partial"]) == ("2026-11-16", "so far")
-    assert week["totals"]["zones"][0] == {"zone": 1, "seconds": 370, "time": "6:10"}
+    assert week["totals"]["zones"][0] == {
+        "zone": 1,
+        "seconds": 370,
+        "time": "6:10",
+        "low_bpm": None,  # a total adds up time only
+        "high_bpm": None,
+    }
     first = week["runs"][0]
+    assert first["zones"][1] == {
+        "zone": 2,
+        "seconds": 860,
+        "time": "14:20",
+        "low_bpm": 123,
+        "high_bpm": 138,
+    }
+    assert first["below_zone1_under_bpm"] == 98
+    assert week["runs"][1]["zones"][0]["low_bpm"] is None  # no saved ranges: none made up
+    assert week["runs"][1]["below_zone1_under_bpm"] is None
     assert first["run_walk"]["running_pace"] == "5:18"
     assert first["below_zone1"] == "1:20"
     assert [lap["climb_m"] for lap in first["laps"]] == [4, 12, 0]

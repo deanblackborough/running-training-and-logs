@@ -50,6 +50,7 @@ class PeriodTotals:
     walk_distance_m: float
     zone_runs: int  # runs that have their time in zones
     zone_s: tuple[float, ...]  # seconds in zones 1 to 5, only over the runs that have them
+    zone_run_s: float  # how long those runs lasted in all, for a zone's share of their time
     other_activities: int  # cross-training: anything that isn't a run
     other_duration_s: float
 
@@ -156,6 +157,7 @@ def _summarise(
         walk_distance_m=_sum(with_split, "walk_distance_m"),
         zone_runs=len(with_zones),
         zone_s=tuple(_sum(with_zones, f"zone{number}_s") for number in range(1, ZONES + 1)),
+        zone_run_s=_sum(with_zones, "duration_s"),
         other_activities=len(others),
         other_duration_s=_sum(others, "duration_s"),
     )

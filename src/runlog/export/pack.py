@@ -18,6 +18,7 @@ from typing import Any
 from runlog import enrichment, profile, rollups
 from runlog.enrichment import EnrichmentType
 from runlog.rollups import MIN_STANDING_S, PeriodTotals
+from runlog.zones import BOUNDARY_COLUMNS, ZoneRanges, ranges_of
 
 SCHEMA_VERSION = 2  # 2: runs are nested under their week (M5b)
 MAX_WEEKS = 104
@@ -30,28 +31,43 @@ WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")  # not locale depen
 # What the "pace" of a lap or a run means, below this distance it is not worked out.
 MIN_DISTANCE_FOR_PACE_M = 100
 
-READING_GUIDE = (
-    "This pack comes from a runner's own training log: numbers recorded by a Garmin watch, "
-    "plus the runner's own ratings and notes in their own words.",
-    'A missing value means "not recorded". It never means zero. A recorded 0 is a real answer '
-    "(for example 0 = no pain).",
-    "Pace is minutes per kilometre. Laps show each lap's pace, then in brackets its average "
-    "heart rate and the metres climbed (for example 5:41 (149, ↑12 m)). A lap marked + is the "
-    "shorter leftover at the end of the run and is not comparable with the full laps.",
-    "Running, walking and standing are the watch's own split of a run's time. The pace beside "
-    "the running time leaves the walking out, so it is faster than the run's average pace. "
-    f"Standing is only listed when it is {MIN_STANDING_S} seconds or more.",
-    "Zones (Z1 to Z5) shows the time spent in each of the watch's five heart rate zones, as the "
-    "watch had them set on the day. The zone boundaries under Athlete are today's. Below Z1 is "
-    "the rest of the run: time below zone 1, or with no heart rate reading.",
-    "Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts "
-    "only the days in this pack.",
-    "A value marked (watch) was recorded by the watch's own questions after the run and has "
-    "not been confirmed by the runner.",
-    "A run with no line of ratings under its heading is from before the runner started "
-    "recording them (see the data notes).",
-    "Names and places are deliberately left out of this pack.",
-)
+
+def reading_guide(note_keys: list[str]) -> list[str]:
+    """How to read the pack. It names the types that count as notes, so a type you add appears."""
+    notes = ", ".join(note_keys) if note_keys else "none set up"
+    return [
+        "This pack comes from a runner's own training log: numbers recorded by a Garmin watch, "
+        "plus notes the runner added in their own words (what counts as notes is explained below).",
+        'A missing value means "not recorded". It never means zero. A recorded 0 is a real answer '
+        "(for example 0 = no pain).",
+        "Pace is minutes per kilometre. Laps show each lap's pace, then in brackets its average "
+        "heart rate and the metres climbed (for example 5:41 (149, ↑12 m)). A lap that is not a "
+        "whole kilometre also gives its distance and time before its pace (for example "
+        "0.40 km in 1:30 = 3:45/km). A lap marked + is the shorter leftover at the end of the run, "
+        "after the last full lap. It can include a slow cool-down or walking, so its pace can be "
+        "much slower than the rest and is not comparable with the full laps.",
+        "Running, walking and standing are the watch's own split of a run's time. The pace beside "
+        "the running time leaves the walking out, so it is faster than the run's average pace. "
+        f"Standing is only listed when it is {MIN_STANDING_S} seconds or more.",
+        "Zones (Z1 to Z5) shows the time spent in each of the watch's five heart rate zones, with "
+        "the heart rates each zone covered in brackets (for example Z2 14:20 (123-138)). Both are "
+        "as the watch had them set on that run's day. The limits move a few beats over time, so "
+        "keep that in mind when comparing zone times between runs. A run with no brackets has no "
+        "saved ranges. The zone boundaries under Athlete are today's. Below Z1 is the rest of the "
+        "run: time below zone 1, or with no heart rate reading.",
+        "Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts "
+        "only the days in this pack.",
+        f"Notes means everything the runner adds themselves: {notes}. Feel and effort "
+        f"({', '.join(enrichment.WATCH_KEYS)}) are not notes: they are the watch's own questions "
+        "after a run, which the runner can confirm or change. The Data notes section is something "
+        "else: remarks about how to read the data.",
+        "A value marked (watch) was recorded by the watch's own questions after the run and has "
+        "not been confirmed by the runner.",
+        'A run that says "Notes ...: not recorded" has no notes although it should have. A run '
+        "from before the runner started recording notes says nothing about them (see the data "
+        "notes).",
+        "Names and places are deliberately left out of this pack.",
+    ]
 
 
 @dataclass
@@ -73,6 +89,10 @@ class ZoneTime:
     zone: int  # 1 to 5
     seconds: int
     time: str
+    # The heart rates the zone covered on the day of the run. None for totals, which add up time
+    # only, and for a run with no saved ranges (never filled in from today's zones, D22).
+    low_bpm: int | None = None
+    high_bpm: int | None = None
 
 
 @dataclass
@@ -120,8 +140,10 @@ class RunEntry:
     zones: list[ZoneTime]  # empty when the watch gave no zone times
     below_zone1_s: int | None  # the rest of the run, outside the five zones
     below_zone1: str | None
-    # "recorded": the run has notes. "not_recorded": it should have, but has none (not the same as
-    # zero). "before_notes_started": from before the runner began recording notes.
+    below_zone1_under_bpm: int | None  # the heart rate zone 1 started at that day, if known
+    # "recorded": the run has notes (anything but the watch's feel and effort, D25). "not_recorded":
+    # it should have, but has none (not the same as zero). "before_notes_started": from before the
+    # runner began recording notes.
     notes_status: str
     entries: list[Rating] = field(default_factory=list)
     # The watch's own answers for feel and effort, only where the owner hasn't saved their own.
@@ -149,6 +171,7 @@ class LegendItem:
     scale_max: int | None
     hint: str | None
     retired: bool
+    source: str  # "watch" for feel and effort, which are not notes; "runner" for the rest
 
 
 @dataclass
@@ -203,6 +226,7 @@ class Pack:
     athlete: dict[str, Any]
     reading_guide: list[str]
     data_notes: list[str]
+    notes_types: list[str]  # the keys that count as notes: everything but feel and effort (D25)
     legend: list[LegendItem]
     totals: Totals
     weeks: list[WeekEntry]
@@ -272,6 +296,8 @@ def build_pack(
         selection = Selection("since", f"since {since.isoformat()}")
 
     notes_start = profile.get_enrichment_start_date(conn)
+    types = enrichment.list_types(conn)
+    note_keys = enrichment.note_type_keys(types)
 
     if run_ids is None:
         run_filter, run_args = "local_date BETWEEN ? AND ?", (start.isoformat(), today.isoformat())
@@ -282,7 +308,8 @@ def build_pack(
         "SELECT garmin_activity_id, local_date, distance_m, duration_s, avg_hr, max_hr,"
         " avg_cadence, elev_gain_m, aerobic_training_effect, anaerobic_training_effect,"
         " training_load, watch_feel, watch_rpe, zone1_s, zone2_s, zone3_s, zone4_s, zone5_s,"
-        " run_s, walk_s, stand_s, run_distance_m, walk_distance_m"
+        " run_s, walk_s, stand_s, run_distance_m, walk_distance_m,"
+        f" {', '.join(BOUNDARY_COLUMNS)}"
         f" FROM activities WHERE is_run = 1 AND {run_filter} ORDER BY start_time_utc",
         run_args,
     ).fetchall()
@@ -295,8 +322,9 @@ def build_pack(
         activity_id = row["garmin_activity_id"]
         title, entries = saved.get(activity_id, (None, []))
         watch = _watch_suggestions(row, {entry.key for entry in entries})
-        zones = _zone_times([row[f"zone{number}_s"] for number in range(1, 6)])
-        below_zone1_s = _below_zone1(zones, row["duration_s"])
+        ranges = ranges_of(row)
+        zone_times = _zone_times([row[f"zone{number}_s"] for number in range(1, 6)], ranges)
+        below_zone1_s = _below_zone1(zone_times, row["duration_s"])
         runs.append(
             RunEntry(
                 date=row["local_date"],
@@ -314,10 +342,15 @@ def build_pack(
                 anaerobic_training_effect=_one_decimal(row["anaerobic_training_effect"]),
                 training_load=_whole(row["training_load"]),
                 run_walk=_run_walk(row),
-                zones=zones,
+                zones=zone_times,
                 below_zone1_s=below_zone1_s,
                 below_zone1=None if below_zone1_s is None else _clock(below_zone1_s),
-                notes_status=_notes_status(bool(title or entries), row["local_date"], notes_start),
+                below_zone1_under_bpm=ranges.below_zone1_under_bpm if ranges else None,
+                notes_status=_notes_status(
+                    bool(title) or any(enrichment.is_note_key(entry.key) for entry in entries),
+                    row["local_date"],
+                    notes_start,
+                ),
                 entries=entries,
                 watch_suggestions=watch,
                 laps=laps.get(activity_id, []),
@@ -373,9 +406,10 @@ def build_pack(
         window_end=today.isoformat(),
         selection=selection,
         athlete=_athlete(profile.all_values(conn)),
-        reading_guide=list(READING_GUIDE),
-        data_notes=_data_notes(profile.all_values(conn), notes_start),
-        legend=_legend(enrichment.list_types(conn), used_type_keys),
+        reading_guide=reading_guide(note_keys),
+        data_notes=_data_notes(profile.all_values(conn), notes_start, note_keys),
+        notes_types=note_keys,
+        legend=_legend(types, used_type_keys),
         totals=_totals(rollups.totals(rows, start, today), runs),
         weeks=week_entries,
     )
@@ -443,12 +477,22 @@ def _laps(conn: sqlite3.Connection, activity_ids: list[int]) -> dict[int, list[L
     return result
 
 
-def _zone_times(seconds: list[float | None]) -> list[ZoneTime]:
-    """Zones 1 to 5, or nothing at all when the watch gave no times (never five zeros)."""
+def _zone_times(seconds: list[float | None], ranges: ZoneRanges | None = None) -> list[ZoneTime]:
+    """Zones 1 to 5, or nothing at all when the watch gave no times (never five zeros).
+
+    Pass the run's zone ranges to say which heart rates each zone covered that day. Totals pass
+    none, because they add up time only.
+    """
     if any(value is None for value in seconds):
         return []
     return [
-        ZoneTime(zone=number, seconds=round(value), time=_clock(value))
+        ZoneTime(
+            zone=number,
+            seconds=round(value),
+            time=_clock(value),
+            low_bpm=ranges.of(number).low_bpm if ranges else None,
+            high_bpm=ranges.of(number).high_bpm if ranges else None,
+        )
         for number, value in enumerate(seconds, start=1)
     ]
 
@@ -569,15 +613,21 @@ def _athlete(values: dict[str, str]) -> dict[str, Any]:
     return athlete
 
 
-def _data_notes(values: dict[str, str], notes_start: date | None) -> list[str]:
-    """Notes that change how the numbers should be read: automatic ones, then the owner's."""
+def _data_notes(
+    values: dict[str, str], notes_start: date | None, note_keys: list[str]
+) -> list[str]:
+    """Notes that change how the numbers should be read: automatic ones, then the owner's.
+
+    Wherever this says "notes" it spells out what that covers (plan D25).
+    """
+    covers = f" ({', '.join(note_keys)})" if note_keys else ""
     if notes_start is None:
-        notes = ["The runner has not recorded ratings or notes for any run yet."]
+        notes = [f"The runner has not recorded any notes{covers} for any run yet."]
     else:
         started = notes_start.isoformat()
         notes = [
-            f"The runner started recording ratings and notes on {started}, so earlier runs "
-            'mostly have none. A run with none means "not recorded", not zero.'
+            f"The runner started recording notes{covers} on {started}, so earlier runs mostly "
+            'have none. A run with none means "not recorded", not zero.'
         ]
     custom = values.get(profile.DATA_NOTES, "")
     notes += [" ".join(line.split()) for line in custom.splitlines() if line.strip()]
@@ -595,6 +645,7 @@ def _legend(types: list[EnrichmentType], used_keys: set[str]) -> list[LegendItem
             scale_max=t.scale_max,
             hint=t.scale_hint,
             retired=not t.active,
+            source="runner" if enrichment.is_note_key(t.key) else "watch",
         )
         for t in types
         if t.key != "title" and (t.active or t.key in used_keys)

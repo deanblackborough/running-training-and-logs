@@ -35,5 +35,5 @@
   {# Sent only to htmx, which swaps these into the top of the page: saving may change the title. #}
   <h1 id="run-title" hx-swap-oob="true">{{ view.title }}</h1>
   <p id="run-garmin-name" class="muted" hx-swap-oob="true">{% if view.garmin_name %}Garmin calls it: {{ view.garmin_name }}{% endif %}</p>
-  <span id="needs-badge" hx-swap-oob="true">{% if view.needs_enrichment %}<span class="badge">Needs notes</span>{% endif %}</span>
+  <span id="needs-badge" hx-swap-oob="true">{% if view.needs_notes %}<span class="badge">Needs notes</span>{% endif %}</span>
 {% endif %}

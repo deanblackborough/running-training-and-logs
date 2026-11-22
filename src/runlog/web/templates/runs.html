@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_bar.html" import bar %}
 {% block title %}Runs · runlog{% endblock %}
 {% block content %}
   <h1>Runs</h1>
@@ -14,11 +15,21 @@
             {% if row.other %}<p class="muted">{{ row.other }}</p>{% endif %}
           </div>
         {% endfor %}
+        {# Zone 2 time and climb for this month and last: the second row of the eight tiles. #}
+        {% for tile in dashboard.metric_tiles %}
+          <div class="tile">
+            <h2>{{ tile.title }}{% if tile.note %} <small>({{ tile.note }})</small>{% endif %}</h2>
+            <p class="big">{{ tile.value }}</p>
+            {% if tile.detail %}<p class="muted">{{ tile.detail }}</p>{% endif %}
+          </div>
+        {% endfor %}
       </div>
 
-      {# The weeks are open and the months closed, so the run list is never far down the page. #}
-      {% for table, is_open in ((dashboard.weeks, true), (dashboard.months, false)) %}
-        <details class="totals-table"{% if is_open %} open{% endif %}>
+      {# Side by side on a laptop, both open. On a narrow screen a small script closes the months table
+         (data-closed-on-narrow), so the run list is never far down the page. #}
+      <div class="totals-tables">
+      {% for table, closed_on_narrow in ((dashboard.weeks, false), (dashboard.months, true)) %}
+        <details class="totals-table" open{% if closed_on_narrow %} data-closed-on-narrow{% endif %}>
           <summary>{{ table.title }}</summary>
           <div class="table-wrap">
             <table>
@@ -29,7 +40,7 @@
                     <td>{{ row.label }}{% if row.note %} <small>({{ row.note }})</small>{% endif %}</td>
                     <td>{{ row.runs }}</td>
                     <td>{{ row.distance }}</td>
-                    <td class="bar-column"><meter min="0" max="{{ table.longest_km }}" value="{{ row.kilometres }}">{{ row.distance }}</meter></td>
+                    <td class="bar-column">{{ bar(row.kilometres, table.longest_km, row.distance) }}</td>
                     <td>{{ row.time }}</td>
                     <td>{{ row.pace }}</td>
                     <td>{{ row.climb }}</td>
@@ -40,6 +51,36 @@
           </div>
         </details>
       {% endfor %}
+      </div>
+
+      {# Zone 2 is the training that matters most, so it gets its own pair of tables: for each week
+         and each month, the time in zone 2, the total time, and a bar for the share of the total.
+         Every bar uses the same 0 to 100 scale, so a week can be compared with any other week or
+         month. #}
+      <div class="totals-tables">
+      {% for table, closed_on_narrow in ((dashboard.zone2_weeks, false), (dashboard.zone2_months, true)) %}
+        <details class="totals-table" open{% if closed_on_narrow %} data-closed-on-narrow{% endif %}>
+          <summary>{{ table.title }}</summary>
+          <div class="table-wrap">
+            <table class="zone2">
+              <thead><tr><th>{{ table.first_column }}</th><th>Zone 2</th><th>Total time</th><th class="bar-column"><span class="visually-hidden">Zone 2 as a share of the total time, out of 100%</span></th><th>Share</th></tr></thead>
+              <tbody>
+                {% for row in table.rows %}
+                  <tr>
+                    <td>{{ row.label }}{% if row.note %} <small>({{ row.note }})</small>{% endif %}</td>
+                    <td>{{ row.zone2 }}</td>
+                    <td>{{ row.total }}</td>
+                    <td class="bar-column">{{ bar(row.percent, 100, "Zone 2: " ~ row.share ~ " of the time", "zone-2") }}</td>
+                    <td>{{ row.share }}{% if row.coverage %} <small>({{ row.coverage }})</small>{% endif %}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {% endfor %}
+      </div>
+      <script src="/static/totals-layout.js" defer></script>
     </section>
   {% endif %}
 
@@ -62,7 +103,7 @@
           <a href="/activities/{{ r.id }}">
             <span class="run-head">
               <span class="run-title">{{ r.title }}</span>
-              {% if r.needs_enrichment %}<span class="badge">Needs notes</span>{% endif %}
+              {% if r.needs_notes %}<span class="badge">Needs notes</span>{% endif %}
             </span>
             <span class="run-meta">{{ r.date_label }} · {{ r.type_label }}{% if r.garmin_name %} · {{ r.garmin_name }}{% endif %}</span>
             <span class="run-stats">{{ r.distance }} · {{ r.time }}{% if r.is_run %} · {{ r.pace }}{% endif %} · HR {{ r.avg_hr }}</span>

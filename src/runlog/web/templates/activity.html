@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_bar.html" import bar %}
 {% block title %}{{ view.title }} · runlog{% endblock %}
 {% block content %}
   <p class="back"><a href="/">← All runs</a></p>
@@ -6,9 +7,12 @@
   <header class="run-header">
     <h1 id="run-title">{{ view.title }}</h1>
     <p id="run-garmin-name" class="muted">{% if view.garmin_name %}Garmin calls it: {{ view.garmin_name }}{% endif %}</p>
-    <p class="muted">{{ view.date_label }} · {{ view.type_label }} <span id="needs-badge">{% if view.needs_enrichment %}<span class="badge">Needs notes</span>{% endif %}</span></p>
+    <p class="muted">{{ view.date_label }} · {{ view.type_label }} <span id="needs-badge">{% if view.needs_notes %}<span class="badge">Needs notes</span>{% endif %}</span></p>
   </header>
 
+  {# On a laptop the notes form sits beside the numbers; on a phone it follows them. #}
+  <div class="run-layout">
+  <div class="run-numbers">
   <dl class="stats">
     {% for label, value in view.stats %}
       <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
@@ -19,19 +23,20 @@
     <h2>Time in heart rate zones</h2>
     <div class="table-wrap">
       <table class="zones">
-        <thead><tr><th>Zone</th><th class="bar-column"><span class="visually-hidden">Share of the run</span></th><th>Time</th><th>Share</th></tr></thead>
+        <thead><tr><th>Zone</th>{% if zones_have_ranges %}<th>Heart rate</th>{% endif %}<th class="bar-column"><span class="visually-hidden">Share of the run</span></th><th>Time</th><th>Share</th></tr></thead>
         <tbody>
           {% for zone in zones %}
             <tr{% if zone.label == 'Below zone 1' %} class="partial" title="The rest of the run: below zone 1, or with no heart rate reading"{% endif %}>
               <td>{{ zone.label }}</td>
-              <td class="bar-column"><meter min="0" max="{{ zone.total }}" value="{{ zone.seconds }}">{{ zone.share }}</meter></td>
+              {% if zones_have_ranges %}<td>{{ zone.heart_rate }}</td>{% endif %}
+              <td class="bar-column">{{ bar(zone.seconds, zone.total, zone.share ~ " of the run", "zone-" ~ zone.key) }}</td>
               <td>{{ zone.time }}</td><td>{{ zone.share }}</td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-    <p class="hint">The zones are the ones your watch had set on the day of the run.</p>
+    <p class="hint">The zones are the ones your watch had set on the day of the run{% if zones_have_ranges %}, so the heart rates can differ a few beats from other runs{% else %}. This run has no saved heart rate ranges{% endif %}.</p>
   {% endif %}
 
   {% if laps %}
@@ -51,5 +56,10 @@
     </div>
   {% endif %}
 
-  {% include "_enrichment_form.html" %}
+  </div>
+
+  <aside class="run-notes">
+    {% include "_enrichment_form.html" %}
+  </aside>
+  </div>
 {% endblock %}

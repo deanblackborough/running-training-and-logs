@@ -4,6 +4,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
+from runlog import enrichment, zones
 from runlog.formatting import (
     format_date,
     format_duration,
@@ -31,14 +32,16 @@ class RunRow:
     pace: str
     avg_hr: str
     chips: list[str]  # short summaries of the saved ratings, like 'feel 3'
-    needs_enrichment: bool
+    needs_notes: bool  # no notes yet: feel and effort from the watch don't count (plan D25)
 
 
 @dataclass
 class ZoneRow:
     """One line of a run's time in heart rate zones."""
 
+    key: str  # "below", or "1" to "5": picks the bar's colour
     label: str  # "Zone 3", or "Below zone 1"
+    heart_rate: str  # "123 to 138 bpm" as set on the day of the run, or "" when not recorded
     time: str
     share: str  # "34%" of the run
     seconds: int  # for the bar
@@ -65,18 +68,20 @@ class LapRow:
     is_partial: bool
 
 
-def needs_enrichment(
-    is_run: bool, local_date: str, has_enrichment: bool, start: date | None
-) -> bool:
+# SQL for "not one of the watch's own answers": the types that count as notes (plan D25).
+_NOT_WATCH = f"t.key NOT IN ({', '.join('?' for _ in enrichment.WATCH_KEYS)})"
+
+
+def needs_notes(is_run: bool, local_date: str, has_notes: bool, start: date | None) -> bool:
     """Should this run show the "needs notes" badge?
 
-    Only runs on or after enrichment_start_date, and only while they have no saved values at
-    all. Older runs are history and are never nagged. Before the form has first been used there
-    is no start date, so nothing is flagged yet.
+    Only runs on or after enrichment_start_date, and only while they have no notes. Notes is
+    anything the runner adds: a title, the text notes, back, Achilles, or any type added later.
+    The watch's own feel and effort don't count, so a run with only those still needs notes.
+    Older runs are history and are never nagged. Before the form has first been used there is no
+    start date, so nothing is flagged yet.
     """
-    return bool(
-        is_run and start is not None and local_date >= start.isoformat() and not has_enrichment
-    )
+    return bool(is_run and start is not None and local_date >= start.isoformat() and not has_notes)
 
 
 def list_page(
@@ -95,7 +100,8 @@ def list_page(
     saved = _saved_summaries(conn, [row["garmin_activity_id"] for row in activities])
     rows = []
     for row in activities:
-        title, chips = saved.get(row["garmin_activity_id"], (None, []))
+        found = saved.get(row["garmin_activity_id"])
+        title, chips = (found.title, found.chips) if found else (None, [])
         is_run = bool(row["is_run"])
         rows.append(
             RunRow(
@@ -110,10 +116,10 @@ def list_page(
                 pace=format_pace(row["distance_m"], row["duration_s"]) if is_run else "–",
                 avg_hr="–" if row["avg_hr"] is None else str(row["avg_hr"]),
                 chips=chips,
-                needs_enrichment=needs_enrichment(
+                needs_notes=needs_notes(
                     is_run,
                     row["local_date"],
-                    row["garmin_activity_id"] in saved,
+                    bool(found and found.has_notes),
                     start,
                 ),
             )
@@ -121,10 +127,18 @@ def list_page(
     return RunPage(rows=rows, page=page, has_newer=page > 1, has_older=has_older)
 
 
-def _saved_summaries(
-    conn: sqlite3.Connection, activity_ids: list[int]
-) -> dict[int, tuple[str | None, list[str]]]:
-    """For each activity that has any saved values: its title, and short chips for the rest.
+@dataclass
+class SavedSummary:
+    """What a run's saved values look like in the list."""
+
+    title: str | None
+    chips: list[str]
+    has_notes: bool  # at least one value that counts as a note (not just the watch's feel/effort)
+
+
+def _saved_summaries(conn: sqlite3.Connection, activity_ids: list[int]) -> dict[int, SavedSummary]:
+    """For each activity that has any saved values: its title, short chips for the rest, and
+    whether any of them counts as a note.
 
     Activities with no saved values are not in the result at all.
     """
@@ -137,11 +151,13 @@ def _saved_summaries(
         f" WHERE e.activity_id IN ({marks}) ORDER BY t.sort_order, t.id",
         activity_ids,
     )
-    result: dict[int, tuple[str | None, list[str]]] = {}
+    result: dict[int, SavedSummary] = {}
     for row in rows:
-        title, chips = result.setdefault(row["activity_id"], (None, []))
+        summary = result.setdefault(row["activity_id"], SavedSummary(None, [], False))
+        chips = summary.chips
+        summary.has_notes = summary.has_notes or enrichment.is_note_key(row["key"])
         if row["key"] == "title":
-            result[row["activity_id"]] = (row["value_text"], chips)
+            summary.title = row["value_text"]
         elif row["value_kind"] == "text":
             chips.append(row["key"])  # for example 'notes': the text itself is on the run's page
         elif row["value_kind"] == "bool":
@@ -167,38 +183,71 @@ def get_title(conn: sqlite3.Connection, activity_id: int) -> str | None:
     return row["value_text"] if row else None
 
 
-def has_enrichment(conn: sqlite3.Connection, activity_id: int) -> bool:
+def has_notes(conn: sqlite3.Connection, activity_id: int) -> bool:
+    """Does the run have any saved value that counts as a note (anything but feel and effort)?"""
     return (
         conn.execute(
-            "SELECT 1 FROM enrichments WHERE activity_id = ? LIMIT 1", (activity_id,)
+            "SELECT 1 FROM enrichments e JOIN enrichment_types t ON t.id = e.type_id"
+            f" WHERE e.activity_id = ? AND {_NOT_WATCH} LIMIT 1",
+            (activity_id, *enrichment.WATCH_KEYS),
         ).fetchone()
         is not None
     )
 
 
 def zone_rows(activity: sqlite3.Row) -> list[ZoneRow]:
-    """A run's time in each zone, then the rest. Nothing at all when the watch gave no zones."""
+    """The rest of the run (below zone 1) first, then each zone from 1 to 5, lowest to highest.
+
+    Nothing at all when the watch gave no zones. Each zone also gives the heart rates it covered
+    on that day, when the run has them saved. A run without them shows no range: today's zones
+    are never substituted (plan D22).
+    """
     seconds = [activity[f"zone{number}_s"] for number in range(1, 6)]
     if any(value is None for value in seconds):
         return []
-    zones = sum(seconds)
+    in_zones = sum(seconds)
     duration = activity["duration_s"] or 0
-    total = max(duration, zones)  # never a bar longer than the whole
+    total = max(duration, in_zones)  # never a bar longer than the whole
     if total <= 0:
         return []
-    rows = [(f"Zone {number}", value) for number, value in enumerate(seconds, start=1)]
-    if duration - zones >= 1:  # the rest: below zone 1, or with no heart rate reading
-        rows.append(("Below zone 1", duration - zones))
+    ranges = zones.ranges_of(activity)
+    rows = []
+    if duration - in_zones >= 1:  # the rest: below zone 1, or with no heart rate reading
+        under = f"under {ranges.below_zone1_under_bpm} bpm" if ranges else ""
+        rows.append(("below", "Below zone 1", under, duration - in_zones))
+    rows += [
+        (
+            str(number),
+            f"Zone {number}",
+            f"{ranges.of(number).low_bpm} to {ranges.of(number).high_bpm} bpm" if ranges else "",
+            value,
+        )
+        for number, value in enumerate(seconds, start=1)
+    ]
     return [
         ZoneRow(
+            key=key,
             label=label,
+            heart_rate=heart_rate,
             time=format_duration(value),
             share=f"{value / total * 100:.0f}%",
             seconds=round(value),
             total=round(total),
         )
-        for label, value in rows
+        for key, label, heart_rate, value in rows
     ]
+
+
+def zone2_stat(activity: sqlite3.Row) -> list[tuple[str, str]]:
+    """Time in zone 2 and its share of the run, for the stats at the top of a run's page.
+
+    Nothing when the watch gave no zone times. It reads the same rows as the zones table, so the
+    two can't disagree.
+    """
+    for row in zone_rows(activity):
+        if row.key == "2":
+            return [("Time in zone 2", f"{row.time} ({row.share})")]
+    return []
 
 
 def run_walk_stats(activity: sqlite3.Row) -> list[tuple[str, str]]:
@@ -242,17 +291,21 @@ def get_laps(conn: sqlite3.Connection, activity_id: int) -> list[LapRow]:
     ]
 
 
-def next_needing_enrichment(
+def next_needing_notes(
     conn: sqlite3.Connection, *, before_start_time: str, start: date | None
 ) -> int | None:
-    """The next older run that still needs notes, for the "next run" shortcut after saving."""
+    """The next older run that still needs notes, for the "next run" shortcut after saving.
+
+    The same rule as the "Needs notes" badge: the watch's feel and effort don't count as notes.
+    """
     if start is None:
         return None
     row = conn.execute(
         "SELECT a.garmin_activity_id FROM activities a"
         " WHERE a.is_run = 1 AND a.local_date >= ? AND a.start_time_utc < ?"
-        " AND NOT EXISTS (SELECT 1 FROM enrichments e WHERE e.activity_id = a.garmin_activity_id)"
+        " AND NOT EXISTS (SELECT 1 FROM enrichments e JOIN enrichment_types t ON t.id = e.type_id"
+        f" WHERE e.activity_id = a.garmin_activity_id AND {_NOT_WATCH})"
         " ORDER BY a.start_time_utc DESC LIMIT 1",
-        (start.isoformat(), before_start_time),
+        (start.isoformat(), before_start_time, *enrichment.WATCH_KEYS),
     ).fetchone()
     return row["garmin_activity_id"] if row else None
