@@ -1,6 +1,6 @@
 """The `runlog` command. Run `runlog --help` to see what it can do.
 
-More commands arrive with later milestones (backfill and so on).
+More commands arrive with later milestones.
 """
 
 import argparse
@@ -145,6 +145,69 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
     return 0 if outcome.ok else 1
 
 
+def cmd_backfill(settings: Settings, args: argparse.Namespace) -> int:
+    """Bring all of the history from Garmin into the database. Safe to stop and run again."""
+    if args.wellness_days < 0:
+        print("--wellness-days must be 0 or more", file=sys.stderr)
+        return 2
+    # Imported here so the other commands start fast and don't need the Garmin libraries.
+    from runlog.sync.backfill import run_backfill
+    from runlog.sync.reconcile import render_report
+
+    outcome = run_backfill(
+        settings,
+        since=args.since,
+        wellness_days=args.wellness_days,
+        dry_run=args.dry_run,
+        parse=not args.no_parse,
+        say=lambda text: print(text, flush=True),
+    )
+    print(outcome.message, file=sys.stdout if outcome.ok else sys.stderr)
+    if outcome.report is not None:
+        print()
+        print(render_report(outcome.report), end="")
+    return 0 if outcome.ok else 1
+
+
+def cmd_reconcile(settings: Settings, args: argparse.Namespace) -> int:
+    """Compare what Garmin lists with what is saved and in the database, year by year."""
+    from runlog.db import pending_versions
+    from runlog.raw_store import RawStore
+    from runlog.sync.reconcile import build_report, render_report
+
+    if not settings.db_path.exists():
+        print("There is no database yet. Run `runlog init-db` first.", file=sys.stderr)
+        return 1
+    listed = None
+    if not args.offline:
+        if not settings.garmin_api_key:
+            print(
+                "No Garmin key. Put GARMIN_PERSONAL_API_KEY=<your key> in .env, or use --offline.",
+                file=sys.stderr,
+            )
+            return 2
+        from runlog.garmin import GarminError, open_source
+
+        try:
+            with open_source(
+                settings.garmin_api_key,
+                settings.bearer_token_file,
+                throttle_s=settings.garmin_throttle_seconds,
+            ) as source:
+                listed = list(source.list_activities(start_date=args.since, end_date=date.today()))
+        except GarminError as error:
+            print(f"Could not get the list from Garmin: {error}", file=sys.stderr)
+            return 1
+
+    with closing(connect(settings.db_path)) as conn:
+        if pending_versions(conn):
+            print("The database needs updating. Run `runlog init-db` first.", file=sys.stderr)
+            return 1
+        report = build_report(conn, RawStore(settings.raw_dir), listed, since=args.since)
+    print(render_report(report), end="")
+    return 0 if report.ok else 1
+
+
 def cmd_backup(settings: Settings, args: argparse.Namespace) -> int:
     """Copy the database into data/backups/ (and the second folder, if one is set)."""
     from runlog.backup import BackupError, backup_database
@@ -238,6 +301,45 @@ def build_parser() -> argparse.ArgumentParser:
         "sync", help="bring the last two weeks from Garmin into the database (fetch, then parse)"
     )
     sync.set_defaults(func=cmd_sync)
+
+    backfill = commands.add_parser(
+        "backfill",
+        help="bring all of the history from Garmin into the database (safe to stop and run again)",
+    )
+    backfill.add_argument(
+        "--since", type=iso_date, metavar="DATE", help="only activities from this date on"
+    )
+    backfill.add_argument(
+        "--wellness-days",
+        type=int,
+        default=365,
+        metavar="N",
+        help="days of sleep, HRV and other wellness data to fetch (default 365, 0 for none)",
+    )
+    backfill.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="only ask for the list: say how much there is to do and how long it would take",
+    )
+    backfill.add_argument(
+        "--no-parse",
+        action="store_true",
+        help="download only: don't read the files into the database",
+    )
+    backfill.set_defaults(func=cmd_backfill)
+
+    reconcile = commands.add_parser(
+        "reconcile", help="compare what Garmin lists with what you hold, year by year"
+    )
+    reconcile.add_argument(
+        "--since", type=iso_date, metavar="DATE", help="only activities from this date on"
+    )
+    reconcile.add_argument(
+        "--offline",
+        action="store_true",
+        help="don't ask Garmin: compare the saved files with the database only",
+    )
+    reconcile.set_defaults(func=cmd_reconcile)
 
     export = commands.add_parser(
         "export", help="print your recent training as a pack to paste into Claude"

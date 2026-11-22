@@ -17,6 +17,33 @@
     <button type="submit" class="primary">Save</button>
   </form>
 
+  <h2>About you and your training</h2>
+  <p class="lead">This goes into the export pack, under "About the runner" and "Training phase", so Claude
+    can plan around what you are actually doing. It is kept in your database, never in a file in the
+    repository. It appears in the pack exactly as you type it, so read the pack through before you share it.</p>
+  {% if about_error %}<p class="status error" role="alert">{{ about_error }}</p>{% endif %}
+
+  <form method="post" action="/settings/about" class="type-form">
+    <label>About me and my goals
+      <textarea name="about_me" rows="6" maxlength="{{ max_about_length }}">{{ about_me }}</textarea>
+      <small>Races and their dates, goals, health history, anything the pack can't know.</small>
+    </label>
+    <label>What base building looks like for me
+      <textarea name="phase_base" rows="4" maxlength="{{ max_about_length }}">{{ phase_base }}</textarea>
+      <small>For example how often you run, which kinds of run, and how hard.</small>
+    </label>
+    <label>What a training block looks like for me
+      <textarea name="phase_block" rows="4" maxlength="{{ max_about_length }}">{{ phase_block }}</textarea>
+    </label>
+    <label class="check">
+      <input type="checkbox" name="in_block" value="1"{% if in_block %} checked{% endif %}>
+      <span>I'm in a training block right now</span>
+    </label>
+    <p class="hint">Ticked means a training block, unticked means base building.
+      {% if not phase_is_set %}Until you save this, the pack doesn't say which phase you are in.{% endif %}</p>
+    <button type="submit" class="primary">Save</button>
+  </form>
+
   <h2>Athlete profile</h2>
   <p class="lead">These go into the export pack, so Claude can judge your runs against your own zones.
     Garmin fills them in whenever you fetch. Type over a value to use your own instead.</p>

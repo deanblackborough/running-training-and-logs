@@ -1490,6 +1490,178 @@ def test_the_profile_forms_are_protected_from_other_origins(client, conn):
     assert profile_values(conn) == {}
 
 
+# ---------------------------------------------------------------- about you and your training (D24, D26)
+
+
+def about_form(**overrides):
+    return {
+        "about_me": "Aiming to finish a 30 km trail event in May.\nNo health issues to report.",
+        "phase_base": "Four easy runs a week.",
+        "phase_block": "Two hill sessions and a relaxed long ride.",
+        **overrides,
+    }
+
+
+def textarea(page, name):
+    match = re.search(rf'<textarea name="{name}"[^>]*>(.*?)</textarea>', page, re.S)
+    return html.unescape(match.group(1))
+
+
+def test_settings_has_a_section_about_you_and_your_training(client, conn):
+    page = html.unescape(client.get("/settings").text)
+    assert "<h2>About you and your training</h2>" in page
+    assert 'action="/settings/about"' in page
+    assert (
+        textarea(page, "about_me"),
+        textarea(page, "phase_base"),
+        textarea(page, "phase_block"),
+    ) == ("", "", "")
+    assert re.search(
+        r"""<input type="checkbox" name="in_block" value="1">\s*<span>I'm in a training block right now</span>""",
+        page,
+    )
+    assert "Ticked means a training block, unticked means base building." in page
+    assert "Until you save this, the pack doesn't say which phase you are in." in page
+    assert "never in a file in the" in page and "repository" in page
+    assert page.index("About you and your training") < page.index("<h2>Athlete profile</h2>")
+
+
+def test_saving_about_you_stores_it_and_shows_it_again(client, conn):
+    response = client.post("/settings/about", data={**about_form(), "in_block": "1"},
+                           follow_redirects=False)  # fmt: skip
+    assert response.status_code == 303 and response.headers["location"] == "/settings?saved=about"
+    assert profile_values(conn) == {
+        "about_me": (
+            "Aiming to finish a 30 km trail event in May.\nNo health issues to report.",
+            "user",
+        ),
+        "phase_base": ("Four easy runs a week.", "user"),
+        "phase_block": ("Two hill sessions and a relaxed long ride.", "user"),
+        "current_phase": ("block", "user"),
+    }
+    page = client.get("/settings?saved=about").text
+    assert "Saved." in page
+    assert textarea(page, "about_me").splitlines() == [
+        "Aiming to finish a 30 km trail event in May.",
+        "No health issues to report.",
+    ]
+    assert textarea(page, "phase_block") == "Two hill sessions and a relaxed long ride."
+    assert re.search(r'<input type="checkbox" name="in_block" value="1" checked>', page)
+    assert "Until you save this" not in page  # a phase is now set
+
+
+def test_an_unticked_box_saves_base_building_and_shows_unticked_again(client, conn):
+    client.post("/settings/about", data=about_form())  # no in_block in the post
+    assert profile_values(conn)["current_phase"] == ("base", "user")
+    page = client.get("/settings").text
+    assert 'name="in_block" value="1">' in page and "checked" not in re.search(
+        r'<input type="checkbox"[^>]*>', page
+    ).group(0)
+    assert "Until you save this" not in page
+
+
+def test_clearing_a_box_removes_that_text(client, conn):
+    client.post("/settings/about", data=about_form())
+    client.post("/settings/about", data=about_form(about_me="", phase_base=""))
+    assert set(profile_values(conn)) == {"phase_block", "current_phase"}
+
+
+def test_a_text_that_is_too_long_is_shown_again_with_what_was_typed_and_nothing_saved(client, conn):
+    client.post("/settings/about", data=about_form(about_me="kept"))
+    response = client.post(
+        "/settings/about",
+        data={
+            **about_form(phase_base="x" * 2001, phase_block="typed but not saved"),
+            "in_block": "1",
+        },
+    )
+    assert response.status_code == 200
+    assert "Base building: keep it under 2000 characters." in response.text
+    assert textarea(response.text, "phase_block") == "typed but not saved"  # what was typed
+    assert re.search(r'name="in_block" value="1" checked', response.text)
+    assert profile_values(conn)["about_me"] == ("kept", "user")  # nothing was changed
+    assert profile_values(conn)["current_phase"] == ("base", "user")
+
+
+def test_what_you_type_is_escaped_and_cannot_break_out_of_the_page(client, conn):
+    nasty = "</textarea><script>alert(1)</script><b>bold</b>"
+    client.post("/settings/about", data=about_form(about_me=nasty))
+    page = client.get("/settings").text
+    assert "<script>alert(1)</script>" not in page and "<b>bold</b>" not in page
+    assert textarea(page, "about_me") == nasty  # it comes back as typed
+
+
+def test_the_textareas_stop_at_the_same_limit_as_the_server(client):
+    page = client.get("/settings").text
+    for name in ("about_me", "phase_base", "phase_block"):
+        assert re.search(rf'<textarea name="{name}"[^>]*maxlength="2000"', page)
+
+
+def test_about_you_is_protected_from_other_origins(client, conn):
+    response = client.post(
+        "/settings/about", data=about_form(), headers={"Origin": "http://evil.example"}
+    )
+    assert response.status_code == 403 and profile_values(conn) == {}
+
+
+def test_the_heart_rate_form_and_its_reset_leave_about_you_alone(client, conn):
+    client.post("/settings/about", data={**about_form(), "in_block": "1"})
+    before = {
+        k: v
+        for k, v in profile_values(conn).items()
+        if k in ("about_me", "phase_base", "phase_block", "current_phase")
+    }
+    client.post("/settings/profile", data={"max_hr": "185", "data_notes": "x"})
+    client.post("/settings/profile/reset")
+    after = {k: v for k, v in profile_values(conn).items() if k in before}
+    assert after == before
+
+
+def test_the_export_page_carries_what_you_wrote_and_the_phase(client, conn):
+    seeded.add_run(conn, 1, "2026-11-20")
+    client.post("/settings/about", data={**about_form(), "in_block": "1"})
+    page = html.unescape(client.get("/export?by=last&last=1&prompt=none").text)
+    assert (
+        "## About the runner\n- Aiming to finish a 30 km trail event in May.\n- No health issues to report."
+        in page
+    )
+    assert "## Training phase\nRight now the runner is in a training block." in page
+    assert "Base building, in the runner's words:\n- Four easy runs a week." in page
+
+
+def test_the_download_has_it_too_with_and_without_the_analysis_request(client, conn):
+    seeded.add_run(conn, 1, "2026-11-20")
+    client.post("/settings/about", data=about_form())
+    for query in ("prompt=none", "prompt=analysis"):
+        text = client.get(f"/export/download?by=last&last=1&{query}").text
+        assert "## About the runner\n- Aiming to finish a 30 km trail event in May." in text
+        assert "Right now the runner is in base building." in text
+    analysis_only = client.get("/export/download?by=last&last=1&prompt=analysis").text.split(
+        "\n---\n"
+    )[0]
+    assert "30 km" not in analysis_only  # the request in front never holds the runner's own details
+
+
+def test_the_json_download_has_the_background_and_the_phase(client, conn):
+    seeded.add_run(conn, 1, "2026-11-20")
+    client.post("/settings/about", data={**about_form(), "in_block": "1"})
+    data = json.loads(client.get("/export/download?by=last&last=1&format=json").text)
+    assert data["about_runner"][0] == "Aiming to finish a 30 km trail event in May."
+    assert data["training_phase"]["current"] == "block"
+
+
+def test_without_it_the_export_page_says_nothing_about_a_phase(client, conn):
+    seeded.add_run(conn, 1, "2026-11-20")
+    page = html.unescape(client.get("/export?by=last&last=1&prompt=none").text)
+    assert "## About the runner" not in page and "## Training phase" not in page
+
+
+def test_the_export_warning_covers_what_you_wrote_in_settings(client, conn):
+    page = html.unescape(client.get("/export").text)
+    assert 'what you wrote under "About you and your training" in Settings' in page
+    assert "exactly as you typed them" in page and "read the pack through" in page
+
+
 # ---------------------------------------------------------------- the export page
 
 

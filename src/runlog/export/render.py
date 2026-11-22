@@ -17,6 +17,7 @@ from runlog.export.pack import (
     RunEntry,
     RunWalk,
     Totals,
+    TrainingPhase,
     WeekEntry,
     ZoneTime,
 )
@@ -41,6 +42,15 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
     add("")
     add(f"Generated on {pack.generated_on} by runlog.")
     add("")
+    if pack.about_runner:
+        add("## About the runner")
+        # Bullets, like the data notes: a line the runner starts with "#" can't become a heading.
+        lines += [f"- {line}" for line in pack.about_runner]
+        add("")
+    if pack.training_phase:
+        add("## Training phase")
+        lines += _phase_lines(pack.training_phase)
+        add("")
     add("## How to read this pack")
     lines += [f"- {item}" for item in pack.reading_guide]
     add("")
@@ -85,6 +95,22 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
 
 
 # ---------------------------------------------------------------- the parts
+
+
+def _phase_lines(phase: TrainingPhase) -> list[str]:
+    """Which phase the runner is in, then what each phase looks like in their own words."""
+    lines = [phase.statement]
+    for name, described in (
+        ("Base building", phase.base_building),
+        ("A training block", phase.training_block),
+    ):
+        lines.append("")  # a blank line, so a description doesn't run on from the bullets above
+        if described:
+            lines.append(f"{name}, in the runner's words:")
+            lines += [f"- {line}" for line in described]
+        else:
+            lines.append(f"{name}: the runner has not described it.")
+    return lines
 
 
 def _athlete_lines(pack: Pack) -> list[str]:

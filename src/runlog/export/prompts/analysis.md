@@ -2,13 +2,7 @@ I'm sharing a data pack from my own running log, below. Please analyse my recent
 
 ## About me and my goals
 
-I have run multiple ultra-marathons and training for three in 2027, Sat 20th March (50km, 1000m of climbing), Sat 24th July (50km, 1600m of climbing), and Sat 9th October (50km, 1000m of climbing). 
-
-My goal is to finish these mostly running within the 5-7hour window dependant on weather and terrain and next year, 2028 work towards running my first 50 mile or 100km.
-
-I run 4 days a week, in training blocks one speed session, one long run and two easy runs. Outside of training blocks I run the same amount of time but have long base training periods.
-
-I have a history of back issues due to sway posture and occasional Achilles issues, I need to move according to the physio and sports therapist advice so try to do something most days.
+My background, my goals and what base building and a training block each look like for me are in the pack, under "About the runner" and "Training phase". The phase I'm in right now matters when you plan: compare what I'm actually doing with what that phase should look like for me, and plan for that phase.
 
 ## How to read the pack
 

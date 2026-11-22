@@ -6,8 +6,9 @@ ratings and notes, and the context Claude needs to read them correctly.
 Privacy rules (plan, milestone M5). The pack never contains GPS coordinates, the owner's name,
 Garmin ids or image links, or Garmin's own activity names, which usually contain a place
 ("<Town> Running"). Every query below names its columns, instead of using SELECT *, so a field
-like that can't get in by accident. The only free text is what the owner typed: titles, notes
-and the data notes. Those go in exactly as typed, so the export page tells you to check them.
+like that can't get in by accident. The only free text is what the owner typed: titles, notes,
+the data notes, and what they wrote under About you and your training. Those go in exactly as
+typed, so the export page tells you to check them.
 """
 
 import sqlite3
@@ -66,7 +67,9 @@ def reading_guide(note_keys: list[str]) -> list[str]:
         'A run that says "Notes ...: not recorded" has no notes although it should have. A run '
         "from before the runner started recording notes says nothing about them (see the data "
         "notes).",
-        "Names and places are deliberately left out of this pack.",
+        "Garmin's own names for the runs, places, coordinates and ids are left out of this pack. "
+        "The text the runner typed (About the runner, Training phase, Data notes, titles and "
+        "notes) is exactly as they typed it.",
     ]
 
 
@@ -210,6 +213,16 @@ class WeekEntry:
 
 
 @dataclass
+class TrainingPhase:
+    """Which phase the runner is in, and what each phase looks like for them (D24)."""
+
+    current: str  # "base" or "block"
+    statement: str  # "Right now the runner is in a training block."
+    base_building: list[str]  # the runner's own description, one entry per line. Empty: none
+    training_block: list[str]
+
+
+@dataclass
 class Selection:
     """What was asked for: the last N runs, the last N weeks, or everything since a date."""
 
@@ -223,6 +236,8 @@ class Pack:
     window_start: str
     window_end: str
     selection: Selection
+    about_runner: list[str]  # what the runner wrote about themselves and their goals, per line
+    training_phase: TrainingPhase | None  # None until the runner has said which phase they are in
     athlete: dict[str, Any]
     reading_guide: list[str]
     data_notes: list[str]
@@ -405,6 +420,8 @@ def build_pack(
         window_start=start.isoformat(),
         window_end=today.isoformat(),
         selection=selection,
+        about_runner=_typed_lines(profile.all_values(conn).get(profile.ABOUT_ME, "")),
+        training_phase=_training_phase(profile.all_values(conn)),
         athlete=_athlete(profile.all_values(conn)),
         reading_guide=reading_guide(note_keys),
         data_notes=_data_notes(profile.all_values(conn), notes_start, note_keys),
@@ -613,6 +630,33 @@ def _athlete(values: dict[str, str]) -> dict[str, Any]:
     return athlete
 
 
+def _typed_lines(text: str) -> list[str]:
+    """Text the runner typed, as one entry per line: line breaks and runs of spaces are squeezed."""
+    return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+
+
+def _training_phase(values: dict[str, str]) -> TrainingPhase | None:
+    """Which phase the runner is in, and what each looks like. None until they have said.
+
+    Until the Settings form has first been saved there is no phase, and the pack says nothing
+    about one rather than guess.
+    """
+    current = values.get(profile.CURRENT_PHASE)
+    if current not in (profile.BASE, profile.BLOCK):
+        return None
+    statement = (
+        "Right now the runner is in a training block."
+        if current == profile.BLOCK
+        else "Right now the runner is in base building."
+    )
+    return TrainingPhase(
+        current=current,
+        statement=statement,
+        base_building=_typed_lines(values.get(profile.PHASE_BASE, "")),
+        training_block=_typed_lines(values.get(profile.PHASE_BLOCK, "")),
+    )
+
+
 def _data_notes(
     values: dict[str, str], notes_start: date | None, note_keys: list[str]
 ) -> list[str]:
@@ -630,7 +674,7 @@ def _data_notes(
             'have none. A run with none means "not recorded", not zero.'
         ]
     custom = values.get(profile.DATA_NOTES, "")
-    notes += [" ".join(line.split()) for line in custom.splitlines() if line.strip()]
+    notes += _typed_lines(custom)
     return notes
 
 

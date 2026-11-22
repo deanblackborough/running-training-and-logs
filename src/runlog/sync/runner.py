@@ -14,7 +14,9 @@ is not changed.
 
 Only one sync runs at a time. The `sync_runs` table is the lock, so a `runlog sync` started in a
 terminal and the button in the app can't run together: a row with status "running" means busy.
-A row left "running" by a crash stops counting after ten minutes.
+A history backfill (plan M6) takes the same lock, so a sync and a backfill can't run together
+either. A running job touches its row's heartbeat every few seconds, and a row whose heartbeat is
+ten minutes old is a job that died: it stops counting, however long the job was meant to take.
 """
 
 import logging
@@ -34,14 +36,19 @@ log = logging.getLogger(__name__)
 
 SYNC_ACTIVITY_DAYS = 14  # a fixed window for now. M7 makes it follow the last successful sync
 SYNC_WELLNESS_DAYS = 7
-STALE_AFTER = timedelta(minutes=10)  # a "running" row older than this is a sync that died
+STALE_AFTER = timedelta(minutes=10)  # a "running" row with no heartbeat for this long is dead
 
 KIND = "sync"
+BACKFILL_KIND = "backfill"
+LOCK_KINDS = (KIND, BACKFILL_KIND)  # either of them running means "busy" to both
 
 NO_KEY = "No Garmin key is set. Add GARMIN_PERSONAL_API_KEY to .env, then try again."
 NO_DATABASE = "There is no database yet. Run: runlog init-db"
 NEEDS_UPDATE = "The database needs updating first. Run: runlog init-db"
 BUSY = "A sync is already running. It should finish in a minute or so."
+BACKFILL_BUSY = (
+    "A history backfill is running from the command line. Sync is off until it finishes."
+)
 KEY_REFUSED = "Garmin refused the key: it may have expired. Nothing was changed."
 
 
@@ -75,7 +82,7 @@ def run_sync(settings: Settings, *, today: date | None = None) -> SyncOutcome:
             return SyncOutcome("failed", NEEDS_UPDATE)
         run_id = begin_run(conn)
         if run_id is None:
-            return SyncOutcome("busy", BUSY)
+            return SyncOutcome("busy", busy_message(running_kind(conn)))
         try:
             outcome = _sync(conn, settings, today or date.today())
         except Exception as error:  # a sync must never leave its row saying "running"
@@ -96,7 +103,7 @@ def _sync(conn: sqlite3.Connection, settings: Settings, today: date) -> SyncOutc
 
     window_start = today - timedelta(days=SYNC_ACTIVITY_DAYS - 1)
     store = RawStore(settings.raw_dir)
-    before = _snapshot(conn, window_start)
+    before = snapshot(conn, window_start)
 
     try:
         with open_source(
@@ -127,7 +134,7 @@ def _sync(conn: sqlite3.Connection, settings: Settings, today: date) -> SyncOutc
         activity_ids=fetched.seen_ids,
         wellness_days=fetched.wellness_dates,
     )
-    after = _snapshot(conn, window_start)
+    after = snapshot(conn, window_start)
 
     new_ids = after.keys() - before.keys()
     outcome = SyncOutcome(
@@ -187,36 +194,58 @@ def _stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def begin_run(conn: sqlite3.Connection, now: datetime | None = None) -> int | None:
-    """Record that a sync has started, or return None when one is already running.
+def busy_message(kind: str | None) -> str:
+    """What to say when a sync can't start because a job of this kind is running."""
+    return BACKFILL_BUSY if kind == BACKFILL_KIND else BUSY
 
-    The check and the insert happen in one transaction that takes the database's write lock first,
-    so two syncs starting at the same moment can't both get in.
+
+def begin_run(
+    conn: sqlite3.Connection, now: datetime | None = None, kind: str = KIND
+) -> int | None:
+    """Record that a job of this kind has started, or return None when one is already running.
+
+    A sync and a backfill lock each other out. The check and the insert happen in one transaction
+    that takes the database's write lock first, so two jobs starting at the same moment can't both
+    get in. A row whose heartbeat is older than STALE_AFTER is a job that died: it is closed as
+    failed and no longer counts.
     """
     now = now or _now()
+    marks = ", ".join("?" for _ in LOCK_KINDS)
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
             "UPDATE sync_runs SET status = 'failed', finished_at = ?, error = 'interrupted',"
-            " message = 'The earlier sync did not finish.'"
-            " WHERE kind = ? AND status = 'running' AND started_at < ?",
-            (_stamp(now), KIND, _stamp(now - STALE_AFTER)),
+            " message = 'The earlier ' || kind || ' did not finish.'"
+            f" WHERE kind IN ({marks}) AND status = 'running'"
+            " AND COALESCE(heartbeat_at, started_at) < ?",
+            (_stamp(now), *LOCK_KINDS, _stamp(now - STALE_AFTER)),
         )
         busy = conn.execute(
-            "SELECT 1 FROM sync_runs WHERE kind = ? AND status = 'running' LIMIT 1", (KIND,)
+            f"SELECT 1 FROM sync_runs WHERE kind IN ({marks}) AND status = 'running' LIMIT 1",
+            LOCK_KINDS,
         ).fetchone()
         if busy:
             conn.commit()  # keeps the clean-up above
             return None
         cursor = conn.execute(
-            "INSERT INTO sync_runs (kind, started_at, status) VALUES (?, ?, 'running')",
-            (KIND, _stamp(now)),
+            "INSERT INTO sync_runs (kind, started_at, heartbeat_at, status)"
+            " VALUES (?, ?, ?, 'running')",
+            (kind, _stamp(now), _stamp(now)),
         )
         conn.commit()
         return cursor.lastrowid
     except BaseException:
         conn.rollback()
         raise
+
+
+def touch_run(conn: sqlite3.Connection, run_id: int, now: datetime | None = None) -> None:
+    """Say a running job is still alive. A job that doesn't, for ten minutes, is called dead."""
+    with conn:
+        conn.execute(
+            "UPDATE sync_runs SET heartbeat_at = ? WHERE id = ? AND status = 'running'",
+            (_stamp(now or _now()), run_id),
+        )
 
 
 def finish_run(
@@ -241,17 +270,24 @@ def finish_run(
         )
 
 
-def is_running(conn: sqlite3.Connection, now: datetime | None = None) -> bool:
-    """Is a sync running right now, in this process or any other? Stale rows don't count."""
+def running_kind(conn: sqlite3.Connection, now: datetime | None = None) -> str | None:
+    """The kind of job running right now, in this process or any other: "sync", "backfill" or None.
+
+    A row whose heartbeat is ten minutes old is a job that died, and doesn't count.
+    """
     cutoff = _stamp((now or _now()) - STALE_AFTER)
-    return (
-        conn.execute(
-            "SELECT 1 FROM sync_runs WHERE kind = ? AND status = 'running' AND started_at >= ?"
-            " LIMIT 1",
-            (KIND, cutoff),
-        ).fetchone()
-        is not None
-    )
+    marks = ", ".join("?" for _ in LOCK_KINDS)
+    row = conn.execute(
+        f"SELECT kind FROM sync_runs WHERE kind IN ({marks}) AND status = 'running'"
+        " AND COALESCE(heartbeat_at, started_at) >= ? ORDER BY id DESC LIMIT 1",
+        (*LOCK_KINDS, cutoff),
+    ).fetchone()
+    return row["kind"] if row else None
+
+
+def is_running(conn: sqlite3.Connection, now: datetime | None = None) -> bool:
+    """Is a sync or a backfill running right now, in this process or any other?"""
+    return running_kind(conn, now) is not None
 
 
 @dataclass
@@ -280,7 +316,7 @@ def latest_runs(conn: sqlite3.Connection) -> tuple[SyncRecord | None, SyncRecord
 # ---------------------------------------------------------------- what changed
 
 
-def _snapshot(conn: sqlite3.Connection, since: date) -> dict[int, tuple[bool, tuple]]:
+def snapshot(conn: sqlite3.Connection, since: date) -> dict[int, tuple[bool, tuple]]:
     """Every activity from `since` on, with the values a sync can change, by Garmin id.
 
     Comparing a snapshot from before the sync with one from after tells it which activities are

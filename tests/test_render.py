@@ -65,7 +65,11 @@ def test_a_pack_within_one_week_has_no_week_headings(conn):
 def test_the_reading_guide_explains_not_recorded_and_the_leftover_lap(markdown):
     assert 'A missing value means "not recorded". It never means zero.' in markdown
     assert "A lap marked + is the shorter leftover at the end of the run" in markdown
-    assert "Names and places are deliberately left out" in markdown
+    assert "Garmin's own names for the runs, places, coordinates and ids are left out" in markdown
+    assert (
+        "The text the runner typed (About the runner, Training phase, Data notes, titles"
+        in markdown
+    )
 
 
 def test_the_athlete_section(markdown):
@@ -539,17 +543,33 @@ def test_a_prompt_goes_in_front_with_a_separator(pack):
     assert render_markdown(pack).startswith("# Training pack:")
 
 
-def test_the_analysis_prompt_has_the_runners_goals_filled_in_and_explains_the_pack():
+def test_the_analysis_prompt_is_a_generic_template_that_points_at_the_pack():
+    """Plan D26: the runner's own background lives in the database, not in a file in git."""
     assert "analysis" in available_prompts()
     text = load_prompt("analysis")
-    # The template's placeholder has been replaced, and no other bracketed instruction is left.
-    # (The runner's own words are deliberately not checked here: the repo could one day be public.)
-    assert "[Replace this" not in text
-    assert not re.search(r"\[[^\]]{20,}\]", text)
-    goals = text.split("## About me and my goals")[1].split("## How to read the pack")[0]
-    assert len(goals.split()) >= 10  # there is something written under the goals heading
+    section = text.split("## About me and my goals")[1].split("## How to read the pack")[0]
+    assert 'under "About the runner" and "Training phase"' in section
+    assert "The phase I'm in right now matters when you plan" in section
+    assert len(section.split()) < 80  # one short paragraph, not the runner's own story
     assert '"Not recorded" means I didn\'t enter a value' in text
     assert "Data notes" in text
+    assert "[Replace this" not in text and not re.search(r"\[[^\]]{20,}\]", text)
+
+
+def test_the_analysis_prompt_holds_none_of_the_runners_own_details():
+    """A guard, not a list of the runner's words: it looks for the shape of personal details.
+
+    The repository could one day be public, so the prompt must stay a template. If this fails,
+    something personal (a race date, a distance, a health matter) has crept back into the file.
+    """
+    text = load_prompt("analysis")
+    months = "January|February|March|April|May|June|July|August|September|October|November|December"
+    assert not re.search(rf"\b({months})\b", text), "a month name: a date?"
+    assert not re.search(r"\b\d+\s?(km|k|miles?|m)\b", text, re.I), "a distance"
+    assert not re.search(r"\b(19|20)\d\d\b", text), "a year"
+    for word in ("physio", "therapist", "injur", "ultra", "marathon", "race"):
+        assert word not in text.lower(), word
+    assert not re.search(r"\bI have\b", text) and "my history" not in text.lower()
 
 
 @pytest.mark.parametrize("bad", ["nope", "", "../analysis", "analysis.md", "ANALYSIS", "a/b"])
@@ -598,3 +618,142 @@ def test_json_keeps_accented_text_readable(conn):
     add_run(conn, 1, "2026-11-20")
     save(conn, 1, "notes", text="Café stop at Saint-Étienne")
     assert "Café stop at Saint-Étienne" in render_json(build_pack(conn, weeks=4, today=TODAY))
+
+
+# ---------------------------------------------------------------- about the runner and the training phase
+
+
+def with_about(conn, **values):
+    """The pack for the made-up log, with the runner's own background saved in the profile."""
+    set_profile(conn, **values)
+    return build_pack(conn, weeks=4, today=TODAY)
+
+
+def test_without_any_background_the_pack_says_nothing_about_the_runner_or_a_phase(conn):
+    make_training_log(conn)
+    pack = build_pack(conn, weeks=4, today=TODAY)
+    assert pack.about_runner == [] and pack.training_phase is None
+    text = render_markdown(pack)
+    assert "## About the runner" not in text and "## Training phase" not in text
+    assert "Right now the runner" not in text
+
+
+def test_the_runners_background_comes_first_then_the_phase_then_how_to_read_the_pack(conn):
+    make_training_log(conn)
+    pack = with_about(conn, about_me="Aiming to finish a 30 km trail event.\nNo health issues to report.",
+                      phase_base="Four easy runs a week.", phase_block="One speed session a week.",
+                      current_phase="block")  # fmt: skip
+    text = render_markdown(pack)
+    headings = [line for line in text.splitlines() if line.startswith("## ")][:4]
+    assert headings == ["## About the runner", "## Training phase", "## How to read this pack",
+                        "## Data notes"]  # fmt: skip
+    assert text.index("## Training phase") < text.index("## Totals")  # well before the numbers
+
+
+def test_about_the_runner_is_the_text_as_typed_one_bullet_per_line(conn):
+    make_training_log(conn)
+    pack = with_about(
+        conn,
+        about_me="Aiming to finish a 30 km trail event in May.\n\n  Prefers   flat routes,\tmostly mornings.\n# not a heading",
+    )
+    text = render_markdown(pack)
+    assert pack.about_runner == ["Aiming to finish a 30 km trail event in May.",
+                                 "Prefers flat routes, mostly mornings.", "# not a heading"]  # fmt: skip
+    assert ("## About the runner\n- Aiming to finish a 30 km trail event in May.\n"
+            "- Prefers flat routes, mostly mornings.\n- # not a heading\n") in text  # fmt: skip
+    assert "\n# not a heading" not in text  # a line starting with # can't become a heading
+
+
+@pytest.mark.parametrize(("phase", "sentence"), [
+    ("block", "Right now the runner is in a training block."),
+    ("base", "Right now the runner is in base building."),
+])  # fmt: skip
+def test_the_training_phase_states_which_phase_the_runner_is_in(conn, phase, sentence):
+    make_training_log(conn)
+    pack = with_about(conn, current_phase=phase)
+    assert pack.training_phase.current == phase and pack.training_phase.statement == sentence
+    assert f"## Training phase\n{sentence}\n" in render_markdown(pack)
+
+
+def test_both_phase_descriptions_are_given_in_the_runners_words(conn):
+    make_training_log(conn)
+    pack = with_about(conn, current_phase="base", phase_base="Four easy runs.\nNo speed work.",
+                      phase_block="Speed session.\nLong run.")  # fmt: skip
+    text = render_markdown(pack)
+    assert ("Base building, in the runner's words:\n- Four easy runs.\n- No speed work.\n\n"
+            "A training block, in the runner's words:\n- Speed session.\n- Long run.\n") in text  # fmt: skip
+    assert "- No speed work.\nA training block" not in text  # a blank line keeps them apart
+    assert pack.training_phase.base_building == ["Four easy runs.", "No speed work."]
+    assert pack.training_phase.training_block == ["Speed session.", "Long run."]
+
+
+def test_a_phase_with_one_description_says_so_for_the_other(conn):
+    make_training_log(conn)
+    text = render_markdown(with_about(conn, current_phase="block", phase_block="Speed session."))
+    assert "Base building: the runner has not described it." in text
+    assert "A training block, in the runner's words:\n- Speed session." in text
+
+
+def test_a_phase_with_no_descriptions_says_so_for_both_rather_than_leaving_claude_to_guess(conn):
+    make_training_log(conn)
+    text = render_markdown(with_about(conn, current_phase="base"))
+    assert "Right now the runner is in base building." in text
+    assert "Base building: the runner has not described it." in text
+    assert "A training block: the runner has not described it." in text
+
+
+def test_descriptions_without_a_phase_say_nothing_about_a_phase(conn):
+    """Until the form has been saved there is no phase, so none is guessed."""
+    make_training_log(conn)
+    pack = with_about(conn, about_me="Some goals.", phase_base="Easy.", phase_block="Hard.")
+    assert pack.training_phase is None
+    text = render_markdown(pack)
+    assert "## About the runner" in text and "## Training phase" not in text
+    assert "Right now" not in text and "Easy." not in text
+
+
+def test_a_phase_value_that_is_not_base_or_block_is_ignored(conn):
+    make_training_log(conn)
+    assert with_about(conn, current_phase="tapering").training_phase is None
+
+
+def test_the_json_carries_the_background_and_the_phase(conn):
+    make_training_log(conn)
+    pack = with_about(conn, about_me="Goals.\nMore goals.", current_phase="block",
+                      phase_base="Easy.", phase_block="Hard.")  # fmt: skip
+    data = json.loads(render_json(pack))
+    assert data["about_runner"] == ["Goals.", "More goals."]
+    assert data["training_phase"] == {
+        "current": "block",
+        "statement": "Right now the runner is in a training block.",
+        "base_building": ["Easy."],
+        "training_block": ["Hard."],
+    }
+    assert data["schema_version"] == 2  # only fields were added
+
+
+def test_the_json_has_empty_values_not_missing_keys_when_nothing_is_set(conn):
+    make_training_log(conn)
+    data = json.loads(render_json(build_pack(conn, weeks=4, today=TODAY)))
+    assert data["about_runner"] == [] and data["training_phase"] is None
+
+
+def test_the_background_is_in_the_pack_with_or_without_the_analysis_request(conn):
+    make_training_log(conn)
+    pack = with_about(conn, about_me="Goals.", current_phase="base")
+    plain_text = render_markdown(pack)
+    with_request = render_markdown(pack, load_prompt("analysis"))
+    for text in (plain_text, with_request):
+        assert (
+            "## About the runner\n- Goals." in text
+            and "Right now the runner is in base building." in text
+        )
+    assert with_request.count("## About the runner") == 1  # once, in the pack, not in the request
+
+
+def test_the_runners_text_never_pulls_garmins_names_into_the_pack(conn):
+    from seed import GARMIN_NAME
+
+    make_training_log(conn)
+    text = render_markdown(with_about(conn, about_me="Hello.", current_phase="base"))
+    assert GARMIN_NAME not in text

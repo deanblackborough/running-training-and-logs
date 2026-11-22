@@ -83,9 +83,11 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 "status": record.status,
             }
 
+        kind = runner.running_kind(conn)
         return {
             "enabled": bool(settings.garmin_api_key),
             "running": sync_runner.is_running(conn),
+            "running_backfill": kind == runner.BACKFILL_KIND,  # a `runlog backfill` in a terminal
             "note": note,
             "last": describe(last),
             "last_ok": describe(last_ok),
@@ -135,8 +137,9 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         started = sync_runner.start()
         if not is_htmx(request):
             return RedirectResponse("/", status_code=303)  # the page then shows it running
-        note = {background.BUSY: runner.BUSY, background.NO_KEY: runner.NO_KEY}.get(started)
         with database() as conn:
+            busy = runner.busy_message(runner.running_kind(conn))
+            note = {background.BUSY: busy, background.NO_KEY: runner.NO_KEY}.get(started)
             return TEMPLATES.TemplateResponse(
                 request, "_sync.html", {"sync": sync_view(conn, note=note)}
             )
@@ -363,6 +366,14 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "zone_method": values.get(profile.HR_ZONE_METHOD, ""),
             "data_notes": values.get(profile.DATA_NOTES, ""),
             "profile_error": None,
+            # About you and your training: the texts, and which phase the runner is in.
+            "about_me": values.get(profile.ABOUT_ME, ""),
+            "phase_base": values.get(profile.PHASE_BASE, ""),
+            "phase_block": values.get(profile.PHASE_BLOCK, ""),
+            "in_block": values.get(profile.CURRENT_PHASE) == profile.BLOCK,
+            "phase_is_set": values.get(profile.CURRENT_PHASE) in (profile.BASE, profile.BLOCK),
+            "about_error": None,
+            "max_about_length": profile.MAX_DATA_NOTES_LENGTH,
             "has_user_values": any(field["source"] == "user" for field in fields),
             **extra,
         }
@@ -403,6 +414,22 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 context["data_notes"] = form.get("data_notes", context["data_notes"])
                 return TEMPLATES.TemplateResponse(request, "settings.html", context)
         return RedirectResponse("/settings?saved=profile", status_code=303)
+
+    @app.post("/settings/about", response_class=HTMLResponse)
+    async def save_about(request: Request) -> Response:
+        """Save "About you and your training": the texts, and which phase you are in."""
+        form: Mapping[str, str] = await request.form()
+        with database() as conn:
+            try:
+                profile.save_about(conn, form)
+            except profile.ProfileError as error:
+                # Show the page again with what was typed, not what was saved.
+                context = settings_context(conn, about_error=str(error))
+                for key in (profile.ABOUT_ME, profile.PHASE_BASE, profile.PHASE_BLOCK):
+                    context[key] = form.get(key, "")
+                context["in_block"] = form.get("in_block", "") in ("1", "on", "true", "yes")
+                return TEMPLATES.TemplateResponse(request, "settings.html", context)
+        return RedirectResponse("/settings?saved=about", status_code=303)
 
     @app.post("/settings/profile/reset", response_class=HTMLResponse)
     def reset_profile() -> Response:

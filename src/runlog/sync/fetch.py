@@ -53,7 +53,7 @@ def fetch_recent(
     activities = list(source.list_activities(start_date=start, end_date=today))
     log.info("Garmin lists %d activities in that window", len(activities))
     for number, summary in enumerate(activities, start=1):
-        _fetch_activity(
+        fetch_activity(
             source, store, summary, number, len(activities), refresh, refresh_details, result
         )
 
@@ -86,7 +86,7 @@ def fetch_recent(
     return result
 
 
-def _fetch_activity(
+def fetch_activity(
     source: GarminSource,
     store: RawStore,
     summary: dict,
@@ -96,6 +96,12 @@ def _fetch_activity(
     refresh_details: bool,
     result: FetchResult,
 ) -> None:
+    """Save one activity from the list: its summary, and its detail and file if we lack them.
+
+    Used by `fetch` and `sync` for the recent days and by `backfill` for the whole history. A
+    failed download is added to `result.failures` and doesn't stop anything, but an authentication
+    failure is raised, because every later request would fail the same way.
+    """
     activity_id = summary["activityId"]
     result.activities_seen += 1
     result.seen_ids.append(activity_id)

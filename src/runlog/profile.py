@@ -23,6 +23,19 @@ HR_ZONE_METHOD = "hr_zone_method"  # how Garmin works the zones out, for example
 DATA_NOTES = "data_notes"  # free text for the export pack's data notes
 MIN_BPM, MAX_BPM = 30, 250
 
+# The runner's own background (plan decisions D24 and D26). It lives here, in the database, and is
+# edited in Settings: never in a file in the repository, which could one day be public.
+ABOUT_ME = "about_me"  # races, goals, health history: anything the pack can't know
+PHASE_BASE = "phase_base"  # what base building looks like for this runner
+PHASE_BLOCK = "phase_block"  # and what a training block looks like
+CURRENT_PHASE = "current_phase"  # "base" or "block". Not set until the form is first saved
+BASE, BLOCK = "base", "block"
+ABOUT_FIELDS = (
+    (ABOUT_ME, "About me and my goals"),
+    (PHASE_BASE, "Base building"),
+    (PHASE_BLOCK, "A training block"),
+)
+
 
 def get_value(conn: sqlite3.Connection, key: str) -> str | None:
     row = conn.execute("SELECT value FROM profile WHERE key = ?", (key,)).fetchone()
@@ -97,6 +110,12 @@ def delete_user_values(conn: sqlite3.Connection, keys: list[str]) -> int:
     return cursor.rowcount
 
 
+def get_phase(conn: sqlite3.Connection) -> str | None:
+    """The phase the runner is in right now: "base" or "block", or None until they have said."""
+    value = get_value(conn, CURRENT_PHASE)
+    return value if value in (BASE, BLOCK) else None
+
+
 class ProfileError(ValueError):
     """Something typed into the athlete form isn't acceptable. The message is shown."""
 
@@ -148,3 +167,28 @@ def save_athlete(conn: sqlite3.Connection, form: Mapping[str, str]) -> None:
                 set_value(conn, DATA_NOTES, notes, "user")
             else:
                 delete_value(conn, DATA_NOTES)
+
+
+def save_about(conn: sqlite3.Connection, form: Mapping[str, str]) -> None:
+    """Check and save the "About you and your training" form (plan decisions D24 and D26).
+
+    Three texts, each as long as the data notes may be, and a tick box: ticked means the runner is
+    in a training block, unticked means base building. The first save is what makes the pack say
+    which phase the runner is in, so until then it says nothing rather than guess. A blank text
+    clears that value. Everything is checked before anything is saved.
+    """
+    texts: dict[str, str] = {}
+    for key, label in ABOUT_FIELDS:
+        text = form.get(key, "").replace("\r\n", "\n").strip()
+        if len(text) > MAX_DATA_NOTES_LENGTH:
+            raise ProfileError(f"{label}: keep it under {MAX_DATA_NOTES_LENGTH} characters.")
+        texts[key] = text
+
+    in_block = form.get("in_block", "").lower() in ("1", "on", "true", "yes")
+    with conn:
+        for key, text in texts.items():
+            if text:
+                set_value(conn, key, text, "user")
+            else:
+                delete_value(conn, key)
+        set_value(conn, CURRENT_PHASE, BLOCK if in_block else BASE, "user")

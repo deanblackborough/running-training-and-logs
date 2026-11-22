@@ -187,6 +187,10 @@ class FakeSource:
         self.details: dict[int, dict] = {}  # what activity_detail gives, instead of the default
         self.files: dict[int, bytes] = {}  # what activity_file gives, instead of the default
         self.listed_window: tuple | None = None
+        # When True the list only holds activities inside the window asked for, as Garmin's does.
+        # Off by default, so older tests that pass a window don't need their dates to match.
+        self.respect_window = False
+        self.wellness_calls: list[tuple[date, date]] = []  # every wellness window asked for
         self.detail_calls: list[int] = []
         self.file_calls: list[int] = []
 
@@ -194,7 +198,16 @@ class FakeSource:
         self.listed_window = (start_date, end_date)
         if self.list_error:
             raise self.list_error
-        yield from self.activities
+        for item in self.activities:
+            day = (
+                date.fromisoformat(item["startTimeLocal"][:10])
+                if item.get("startTimeLocal")
+                else None
+            )
+            if self.respect_window and day is not None:
+                if (start_date and day < start_date) or (end_date and day > end_date):
+                    continue
+            yield item
 
     def activity_detail(self, activity_id: int) -> dict:
         self.detail_calls.append(activity_id)
@@ -219,6 +232,7 @@ class FakeSource:
 
     def wellness_days(self, start: date, end: date) -> dict[date, dict]:
         self.wellness_window = (start, end)
+        self.wellness_calls.append((start, end))
         if self.wellness_error:
             raise self.wellness_error
         return self.wellness

@@ -7,6 +7,8 @@
   <p class="sync-status{% if not sync.running and not sync.note and sync.last and sync.last.status == 'failed' %} error{% else %} hint{% endif %}" role="status">
     {%- if sync.note -%}
       {{ sync.note }}
+    {%- elif sync.running_backfill -%}
+      A history backfill is running from the command line. Sync is off until it finishes. <a href="/">Check again</a>
     {%- elif sync.running -%}
       Asking Garmin for your last 14 days. This takes a minute or so. <a href="/">Check again</a>
     {%- elif not sync.enabled -%}
