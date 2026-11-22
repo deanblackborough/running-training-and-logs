@@ -56,4 +56,8 @@ def add_security(app: FastAPI) -> None:
         else:
             response = await call_next(request)
         response.headers.update(SECURITY_HEADERS)
+        if request.url.path.startswith("/static/"):
+            # Always check with the server (a cheap 304 if nothing changed), so that after an
+            # upgrade the browser picks up the new stylesheet and scripts straight away.
+            response.headers["Cache-Control"] = "no-cache"
         return response

@@ -137,3 +137,18 @@ button.primary:focus-visible { outline: 3px solid var(--accent); outline-offset:
 
 /* htmx adds this class to a form while its request is in flight. */
 .htmx-request button.primary { opacity: 0.6; }
+
+/* ---- settings: athlete profile ---- */
+.fields-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.75rem; }
+.fields-grid small, .type-form label small { font-weight: 400; }
+.reset { display: grid; gap: 0.35rem; margin-top: 1rem; }
+button.secondary {
+  font: inherit; padding: 0.55rem 1rem; border: 1px solid var(--border); border-radius: 8px; cursor: pointer;
+  background: var(--surface); color: var(--text); justify-self: start; min-height: 2.75rem;
+}
+button.secondary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* ---- export page ---- */
+.export-actions { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: 1rem 0 0.5rem; }
+textarea.pack { font: 0.85rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.export-options { margin-top: 0.5rem; }

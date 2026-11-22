@@ -84,6 +84,8 @@ class GarminSource(Protocol):
 
     def wellness_days(self, start: date, end: date) -> dict[date, dict[str, dict[str, Any]]]: ...
 
+    def heart_rate_zones(self) -> dict[str, Any] | None: ...
+
 
 @dataclass(frozen=True)
 class RetryPolicy:
@@ -244,6 +246,20 @@ class PersonalApiSource:
                         days.setdefault(day, {})[kind] = entry
             chunk_start = chunk_end + timedelta(days=1)
         return dict(sorted(days.items()))
+
+    def heart_rate_zones(self) -> dict[str, Any] | None:
+        """Garmin's heart rate zones and thresholds, or None if it has none.
+
+        Garmin sends a list with one entry per sport. We use the running one if there is one,
+        otherwise the "DEFAULT" one, otherwise the first.
+        """
+        data = self._call("heart rate zones", self._client.get_heart_rate_zones)
+        entries = _list_of_dicts(data, "heart rate zones")
+        for sport in ("RUNNING", "DEFAULT"):
+            for entry in entries:
+                if entry.get("sport") == sport:
+                    return entry
+        return entries[0] if entries else None
 
     # ------------------------------------------------------------ plumbing
 

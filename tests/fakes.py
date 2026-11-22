@@ -181,6 +181,8 @@ class FakeSource:
         self.no_file: set[int] = set()
         self.auth_fails = False
         self.wellness_error: GarminError | None = None
+        self.zones: dict | None = None
+        self.zones_error: GarminError | None = None
         self.listed_window: tuple | None = None
         self.detail_calls: list[int] = []
         self.file_calls: list[int] = []
@@ -202,6 +204,11 @@ class FakeSource:
         if activity_id in self.no_file:
             raise GarminNoFileError("no file")
         return make_zip(f"file for {activity_id}".encode())
+
+    def heart_rate_zones(self) -> dict | None:
+        if self.zones_error:
+            raise self.zones_error
+        return self.zones
 
     def wellness_days(self, start: date, end: date) -> dict[date, dict]:
         self.wellness_window = (start, end)

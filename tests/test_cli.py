@@ -170,3 +170,81 @@ def test_parse_exits_with_an_error_when_something_could_not_be_parsed(raw_run, d
 def test_parse_with_nothing_to_parse_is_fine(data_dir, capsys):
     assert main(["parse"]) == 0
     assert "Activities: 0 parsed" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- export
+
+
+def recent(days_ago=2):
+    from datetime import date, timedelta
+
+    return (date.today() - timedelta(days=days_ago)).isoformat()
+
+
+@pytest.fixture
+def logged(conn):
+    """A database with one recent run that has ratings."""
+    import seed
+
+    seed.add_run(conn, 1, recent())
+    seed.save(conn, 1, "feel", num=3)
+    seed.save(conn, 1, "back", num=2, note="from km 5")
+    return conn
+
+
+def test_export_prints_the_pack_as_markdown(logged, capsys):
+    assert main(["export"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("# Training pack:") and "feel 3 · back 2 (from km 5)" in out
+    assert "Sandwell" not in out
+
+
+def test_export_can_print_json(logged, capsys):
+    import json
+
+    assert main(["export", "--format", "json", "--weeks", "4"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["weeks"] == 4 and len(data["runs"]) == 1
+
+
+def test_export_can_put_a_request_in_front(logged, capsys):
+    assert main(["export", "--prompt", "analysis"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("I'm sharing a data pack") and "\n---\n\n# Training pack:" in out
+
+
+def test_export_can_write_to_a_file(logged, tmp_path, capsys):
+    target = tmp_path / "pack.md"
+    assert main(["export", "--output", str(target)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "" and f"Wrote {target}" in captured.err
+    assert target.read_text(encoding="utf-8").startswith("# Training pack:")
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--weeks", "0"], "--weeks must be from 1 to 104"),
+        (["--weeks", "105"], "--weeks must be from 1 to 104"),
+        (["--format", "json", "--prompt", "analysis"], "only works with the Markdown format"),
+        (["--prompt", "nope"], "There is no prompt called 'nope'"),
+    ],
+)
+def test_export_refuses_bad_options(logged, capsys, args, message):
+    assert main(["export", *args]) == 2
+    captured = capsys.readouterr()
+    assert message in captured.err and captured.out == ""
+
+
+def test_export_without_a_database_says_what_to_do(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "empty"))
+    assert main(["export"]) == 1
+    assert "runlog init-db" in capsys.readouterr().err
+    assert not (tmp_path / "empty").exists()  # and it didn't create one
+
+
+def test_export_on_a_database_that_needs_updating_says_so(logged, capsys):
+    logged.execute("DELETE FROM schema_migrations WHERE version = '0003_watch_self_evaluation'")
+    logged.commit()
+    assert main(["export"]) == 1
+    assert "needs updating" in capsys.readouterr().err

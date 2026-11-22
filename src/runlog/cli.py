@@ -9,6 +9,8 @@ import sqlite3
 import sys
 from collections.abc import Sequence
 from contextlib import closing
+from datetime import date
+from pathlib import Path
 
 from runlog.config import Settings, SettingsError, load_settings
 from runlog.db import MigrationError, connect, migrate
@@ -135,6 +137,49 @@ def cmd_backup(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
+    """Print the export pack: your recent training, ready to paste into Claude."""
+    # Imported here so the other commands start fast.
+    from runlog.db import pending_versions
+    from runlog.export import (
+        MAX_WEEKS,
+        PromptError,
+        build_pack,
+        load_prompt,
+        render_json,
+        render_markdown,
+    )
+
+    if not 1 <= args.weeks <= MAX_WEEKS:
+        print(f"--weeks must be from 1 to {MAX_WEEKS}", file=sys.stderr)
+        return 2
+    if args.format == "json" and args.prompt:
+        print("--prompt only works with the Markdown format", file=sys.stderr)
+        return 2
+    if not settings.db_path.exists():
+        print("There is no database yet. Run `runlog init-db` first.", file=sys.stderr)
+        return 1
+
+    try:
+        prompt = load_prompt(args.prompt) if args.prompt else None
+        with closing(connect(settings.db_path)) as conn:
+            if pending_versions(conn):
+                print("The database needs updating. Run `runlog init-db` first.", file=sys.stderr)
+                return 1
+            pack = build_pack(conn, weeks=args.weeks, today=date.today())
+    except PromptError as error:
+        print(error, file=sys.stderr)
+        return 2
+
+    text = render_json(pack) if args.format == "json" else render_markdown(pack, prompt)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(f"Wrote {args.output}", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="runlog", description="Personal running log.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -153,6 +198,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     parse = commands.add_parser("parse", help="turn the raw files in data/raw/ into database rows")
     parse.set_defaults(func=cmd_parse)
+
+    export = commands.add_parser(
+        "export", help="print your recent training as a pack to paste into Claude"
+    )
+    export.add_argument("--weeks", type=int, default=8, help="how many weeks back (default 8)")
+    export.add_argument("--format", choices=("md", "json"), default="md", help="default md")
+    export.add_argument(
+        "--prompt",
+        metavar="NAME",
+        help="put a request for Claude in front of the pack, for example: analysis",
+    )
+    export.add_argument("--output", metavar="FILE", help="write to a file instead of printing")
+    export.set_defaults(func=cmd_export)
 
     backup = commands.add_parser("backup", help="back up the database (safe while the app runs)")
     backup.add_argument(

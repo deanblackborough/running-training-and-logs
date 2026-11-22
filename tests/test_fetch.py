@@ -142,3 +142,38 @@ def test_a_wellness_authentication_failure_stops_the_fetch(store):
     source.wellness_error = GarminAuthError("refused")
     with pytest.raises(GarminAuthError):
         fetch_recent(source, store, days=56, today=TODAY)
+
+
+# ---------------------------------------------------------------- heart rate zones
+
+
+def test_the_heart_rate_zones_are_saved_with_the_rest(store):
+    source = source_with()
+    source.zones = {"maxHeartRateUsed": 190, "sport": "DEFAULT"}
+    result = fetch_recent(source, store, days=7, today=TODAY)
+    assert result.profile_saved is True
+    assert store.read_profile_data("heart_rate_zones") == {
+        "maxHeartRateUsed": 190,
+        "sport": "DEFAULT",
+    }
+
+
+def test_no_zones_from_garmin_saves_nothing(store):
+    result = fetch_recent(source_with(), store, days=7, today=TODAY)
+    assert result.profile_saved is False and result.failures == []
+    assert store.read_profile_data("heart_rate_zones") is None
+
+
+def test_a_zones_failure_is_recorded_and_does_not_stop_the_rest(store):
+    source = source_with(11)
+    source.zones_error = GarminHttpError("zones: Garmin answered HTTP 500", 500)
+    result = fetch_recent(source, store, days=7, today=TODAY)
+    assert store.has_activity_file(11)
+    assert len(result.failures) == 1 and "heart rate zones" in result.failures[0]
+
+
+def test_a_zones_authentication_failure_stops_the_fetch(store):
+    source = source_with()
+    source.zones_error = GarminAuthError("refused")
+    with pytest.raises(GarminAuthError):
+        fetch_recent(source, store, days=7, today=TODAY)

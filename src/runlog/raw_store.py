@@ -95,6 +95,20 @@ class RawStore:
     def wellness_saved_at(self, day: date) -> datetime:
         return self._modified(self.wellness_path(day))
 
+    # ------------------------------------------------------------ profile
+
+    def profile_path(self, name: str) -> Path:
+        if not name.isidentifier():
+            raise ValueError(f"not a profile file name: {name!r}")
+        return self.root / "profile" / f"{name}.json"
+
+    def save_profile_data(self, name: str, data: dict[str, Any]) -> None:
+        self._write_json(self.profile_path(name), data)
+
+    def read_profile_data(self, name: str) -> dict[str, Any] | None:
+        path = self.profile_path(name)
+        return self._read_json(path) if path.exists() else None
+
     # ------------------------------------------------------------ reading
 
     def _read_json(self, path: Path) -> dict[str, Any]:

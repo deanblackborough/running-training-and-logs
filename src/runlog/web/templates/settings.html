@@ -15,4 +15,34 @@
       {% if not start %}This is set automatically to today the first time you save notes on a run.{% endif %}</p>
     <button type="submit" class="primary">Save</button>
   </form>
+
+  <h2>Athlete profile</h2>
+  <p class="lead">These go into the export pack, so Claude can judge your runs against your own zones.
+    Garmin fills them in whenever you fetch. Type over a value to use your own instead.</p>
+  {% if profile_error %}<p class="status error" role="alert">{{ profile_error }}</p>{% endif %}
+
+  <form method="post" action="/settings/profile" class="type-form">
+    <div class="fields-grid">
+      {% for f in fields %}
+        <label>{{ f.label }}
+          <input name="{{ f.key }}" inputmode="numeric" value="{{ f.value }}">
+          <small>{% if f.source == 'garmin' %}from Garmin{% elif f.source == 'user' %}set by you{% else %}not set{% endif %}</small>
+        </label>
+      {% endfor %}
+    </div>
+    {% if zone_method %}<p class="hint">Garmin works your zones out with the {{ zone_method }} method.</p>{% endif %}
+    <label>Notes about your data, for the export
+      <textarea name="data_notes" rows="4" maxlength="2000">{{ data_notes }}</textarea>
+      <small>Shown to Claude under "Data notes". Good for anything that changes how the numbers should be
+        read, for example "From 2026-11-22 my watch records 3D distance and speed".</small>
+    </label>
+    <button type="submit" class="primary">Save profile</button>
+  </form>
+
+  {% if has_user_values %}
+    <form method="post" action="/settings/profile/reset" class="reset">
+      <button type="submit" class="secondary">Go back to Garmin's values</button>
+      <small>Forgets the numbers you typed. Your notes above are kept.</small>
+    </form>
+  {% endif %}
 {% endblock %}

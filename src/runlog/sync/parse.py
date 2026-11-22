@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
+from runlog import profile
 from runlog.garmin.fit import FitError, Lap, fit_from_zip, parse_laps
 from runlog.raw_store import RawStore
 from runlog.run_types import is_run_type
@@ -91,6 +92,7 @@ class ParseResult:
     runs_with_laps: int = 0  # runs whose laps were read from the FIT file
     runs_without_file: int = 0
     wellness_days: int = 0
+    profile_values: int = 0  # profile values written from Garmin's heart rate zones
     failures: list[str] = field(default_factory=list)
 
 
@@ -216,6 +218,50 @@ def upsert_wellness(conn: sqlite3.Connection, row: dict[str, Any], synced_at: da
     conn.execute(_UPSERT_WELLNESS, {**row, "last_synced_at": _timestamp(synced_at)})
 
 
+# ---------------------------------------------------------------- heart rate zones
+
+# Our profile key -> the name Garmin uses in its heart rate zones reply.
+ZONE_FIELDS = {
+    "max_hr": "maxHeartRateUsed",
+    "lthr": "lactateThresholdHeartRateUsed",
+    "resting_hr": "restingHeartRateUsed",
+    "hr_zone1_floor": "zone1Floor",
+    "hr_zone2_floor": "zone2Floor",
+    "hr_zone3_floor": "zone3Floor",
+    "hr_zone4_floor": "zone4Floor",
+    "hr_zone5_floor": "zone5Floor",
+}
+
+
+def profile_values(zones: dict[str, Any]) -> dict[str, str]:
+    """Map Garmin's heart rate zones to profile values. Anything missing or absurd is left out."""
+    values = {}
+    for key, garmin_key in ZONE_FIELDS.items():
+        number = _whole(zones.get(garmin_key))
+        if number is not None and profile.MIN_BPM <= number <= profile.MAX_BPM:
+            values[key] = str(number)
+    method = _text(zones.get("trainingMethod"))
+    if method:
+        values[profile.HR_ZONE_METHOD] = method
+    return values
+
+
+def apply_heart_rate_zones(conn: sqlite3.Connection, store: RawStore) -> int:
+    """Put Garmin's saved heart rate zones into the profile, except values you set yourself.
+
+    Returns how many values were written (0 when nothing has changed).
+    """
+    zones = store.read_profile_data("heart_rate_zones")
+    if zones is None:
+        return 0
+    written = 0
+    with conn:
+        for key, value in profile_values(zones).items():
+            if profile.set_from_garmin(conn, key, value):
+                written += 1
+    return written
+
+
 # ---------------------------------------------------------------- the whole raw store
 
 
@@ -239,6 +285,12 @@ def parse_all(conn: sqlite3.Connection, store: RawStore) -> ParseResult:
         except (ValueError, OSError, sqlite3.Error) as error:
             result.failures.append(f"wellness {day}: {error}")
             log.warning("Wellness day %s could not be parsed: %s", day, error)
+
+    try:
+        result.profile_values = apply_heart_rate_zones(conn, store)
+    except (ValueError, OSError, sqlite3.Error) as error:
+        result.failures.append(f"heart rate zones: {error}")
+        log.warning("The heart rate zones could not be parsed: %s", error)
 
     return result
 

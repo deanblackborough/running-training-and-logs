@@ -18,6 +18,7 @@ class FetchResult:
     files_saved: int = 0
     files_missing: int = 0  # activities Garmin has no original file for
     wellness_days: int = 0
+    profile_saved: bool = False  # Garmin's heart rate zones
     failures: list[str] = field(default_factory=list)
 
 
@@ -58,6 +59,18 @@ def fetch_recent(
             store.save_wellness_day(day, data)
         result.wellness_days = len(wellness)
         log.info("Saved wellness data for %d days", len(wellness))
+
+    try:
+        zones = source.heart_rate_zones()
+    except GarminAuthError:
+        raise
+    except GarminError as error:
+        result.failures.append(f"heart rate zones: {error}")
+        log.warning("Could not fetch the heart rate zones: %s", error)
+    else:
+        if zones is not None:
+            store.save_profile_data("heart_rate_zones", zones)
+            result.profile_saved = True
 
     return result
 

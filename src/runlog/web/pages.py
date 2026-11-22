@@ -14,6 +14,14 @@ from fastapi.templating import Jinja2Templates
 from runlog import enrichment, profile, runs
 from runlog.config import Settings
 from runlog.db import connect, read_status
+from runlog.export import (
+    MAX_WEEKS,
+    available_prompts,
+    build_pack,
+    load_prompt,
+    render_json,
+    render_markdown,
+)
 from runlog.formatting import (
     format_date,
     format_duration,
@@ -22,6 +30,8 @@ from runlog.formatting import (
     format_pace,
     format_type,
 )
+from runlog.raw_store import RawStore
+from runlog.sync.parse import apply_heart_rate_zones
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
@@ -270,10 +280,30 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
 
     def settings_context(conn: sqlite3.Connection, **extra: Any) -> dict[str, Any]:
         start = profile.get_enrichment_start_date(conn)
-        return {"start": start.isoformat() if start else "", "error": None, "saved": False, **extra}
+        values = profile.all_values(conn)
+        fields = [
+            {
+                "key": key,
+                "label": label,
+                "value": values.get(key, ""),
+                "source": profile.get_source(conn, key),
+            }
+            for key, label in profile.HEART_RATE_FIELDS
+        ]
+        return {
+            "start": start.isoformat() if start else "",
+            "error": None,
+            "saved": None,
+            "fields": fields,
+            "zone_method": values.get(profile.HR_ZONE_METHOD, ""),
+            "data_notes": values.get(profile.DATA_NOTES, ""),
+            "profile_error": None,
+            "has_user_values": any(field["source"] == "user" for field in fields),
+            **extra,
+        }
 
     @app.get("/settings", response_class=HTMLResponse)
-    def settings_page(request: Request, saved: bool = False) -> HTMLResponse:
+    def settings_page(request: Request, saved: str | None = None) -> HTMLResponse:
         with database() as conn:
             context = settings_context(conn, saved=saved)
         return TEMPLATES.TemplateResponse(request, "settings.html", context)
@@ -292,4 +322,84 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 return TEMPLATES.TemplateResponse(request, "settings.html", context)
             with conn:
                 profile.set_value(conn, profile.ENRICHMENT_START_DATE, chosen.isoformat(), "user")
-        return RedirectResponse("/settings?saved=true", status_code=303)
+        return RedirectResponse("/settings?saved=start", status_code=303)
+
+    @app.post("/settings/profile", response_class=HTMLResponse)
+    async def save_athlete(request: Request) -> Response:
+        form: Mapping[str, str] = await request.form()
+        with database() as conn:
+            try:
+                profile.save_athlete(conn, form)
+            except profile.ProfileError as error:
+                # Show the page again with what was typed, not what was saved.
+                context = settings_context(conn, profile_error=str(error))
+                for field in context["fields"]:
+                    field["value"] = form.get(field["key"], field["value"])
+                context["data_notes"] = form.get("data_notes", context["data_notes"])
+                return TEMPLATES.TemplateResponse(request, "settings.html", context)
+        return RedirectResponse("/settings?saved=profile", status_code=303)
+
+    @app.post("/settings/profile/reset", response_class=HTMLResponse)
+    def reset_profile() -> Response:
+        """Forget the heart rate numbers you typed, and take Garmin's again."""
+        with database() as conn:
+            with conn:
+                profile.delete_user_values(conn, [key for key, _ in profile.HEART_RATE_FIELDS])
+            apply_heart_rate_zones(conn, RawStore(settings.raw_dir))
+        return RedirectResponse("/settings?saved=reset", status_code=303)
+
+    # ------------------------------------------------------------ export
+
+    def export_text(conn: sqlite3.Connection, weeks: int, prompt: str, output_format: str) -> str:
+        pack = build_pack(conn, weeks=weeks, today=date.today())
+        if output_format == "json":
+            return render_json(pack)
+        return render_markdown(pack, load_prompt(prompt) if prompt != "none" else None)
+
+    def export_options(weeks: str, prompt: str, output_format: str) -> tuple[int, str, str]:
+        """Check the choices from the page. Raises ValueError with a message for the person."""
+        if not weeks.strip().isdecimal() or not 1 <= int(weeks) <= MAX_WEEKS:
+            raise ValueError(f"Choose a number of weeks from 1 to {MAX_WEEKS}.")
+        if output_format not in ("md", "json"):
+            raise ValueError("Choose Markdown or JSON.")
+        if prompt != "none" and prompt not in available_prompts():
+            raise ValueError("Choose one of the listed requests, or none.")
+        return int(weeks), prompt, output_format
+
+    @app.get("/export", response_class=HTMLResponse)
+    def export_page(
+        request: Request, weeks: str = "8", prompt: str = "analysis", format: str = "md"
+    ) -> HTMLResponse:
+        context: dict[str, Any] = {
+            "weeks": weeks,
+            "prompt": prompt,
+            "format": format,
+            "prompts": available_prompts(),
+            "text": None,
+            "error": None,
+        }
+        with database() as conn:
+            try:
+                number, chosen_prompt, chosen_format = export_options(weeks, prompt, format)
+                context["text"] = export_text(conn, number, chosen_prompt, chosen_format)
+            except ValueError as error:
+                context["error"] = str(error)
+        return TEMPLATES.TemplateResponse(request, "export.html", context)
+
+    @app.get("/export/download")
+    def export_download(weeks: str = "8", prompt: str = "analysis", format: str = "md") -> Response:
+        try:
+            number, chosen_prompt, chosen_format = export_options(weeks, prompt, format)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        with database() as conn:
+            text = export_text(conn, number, chosen_prompt, chosen_format)
+        extension, media_type = (
+            ("json", "application/json") if chosen_format == "json" else ("md", "text/markdown")
+        )
+        filename = f"training-pack-{date.today()}.{extension}"
+        return Response(
+            text,
+            media_type=f"{media_type}; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )

@@ -152,3 +152,19 @@ def test_the_saved_time_is_the_files_modification_time_in_utc(store):
         os.utime(path, (moment.timestamp(), moment.timestamp()))
     assert store.activity_saved_at(1) == moment
     assert store.wellness_saved_at(date(2026, 11, 1)) == moment
+
+
+# ---------------------------------------------------------------- profile files
+
+
+def test_profile_data_is_saved_and_read_back(store):
+    assert store.read_profile_data("heart_rate_zones") is None
+    store.save_profile_data("heart_rate_zones", {"maxHeartRateUsed": 190})
+    assert store.read_profile_data("heart_rate_zones") == {"maxHeartRateUsed": 190}
+    assert store.profile_path("heart_rate_zones").parent.name == "profile"
+
+
+@pytest.mark.parametrize("bad", ["../escape", "a/b", "with space", "", "a.b"])
+def test_profile_file_names_cannot_escape_the_folder(store, bad):
+    with pytest.raises(ValueError, match="not a profile file name"):
+        store.save_profile_data(bad, {})

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Export · runlog{% endblock %}
+{% block content %}
+  <h1>Export</h1>
+  <p class="lead">Your recent training as a pack to paste into Claude: the watch's numbers, your own ratings
+    and notes, and what Claude needs to read them correctly.</p>
+
+  <p class="note">Your titles and notes appear exactly as you typed them, so read the pack through before you
+    share it, in case you typed a name or a place. Garmin's own names for your runs, GPS data and ids are never
+    included.</p>
+
+  <form method="get" action="/export" class="type-form export-options">
+    <div class="fields-grid">
+      <label>Weeks
+        <input name="weeks" inputmode="numeric" value="{{ weeks }}">
+      </label>
+      <label>Start with a request for Claude
+        <select name="prompt">
+          <option value="none"{% if prompt == 'none' %} selected{% endif %}>No, just the data</option>
+          {% for name in prompts %}
+            <option value="{{ name }}"{% if prompt == name %} selected{% endif %}>Yes: {{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Format
+        <select name="format">
+          <option value="md"{% if format == 'md' %} selected{% endif %}>Markdown</option>
+          <option value="json"{% if format == 'json' %} selected{% endif %}>JSON</option>
+        </select>
+      </label>
+    </div>
+    <button type="submit" class="secondary">Update</button>
+  </form>
+
+  {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+
+  {% if text %}
+    <div class="export-actions">
+      <button type="button" id="copy-pack" class="primary">Copy to clipboard</button>
+      <a href="/export/download?weeks={{ weeks }}&amp;prompt={{ prompt }}&amp;format={{ format }}">Download as a file</a>
+      <span id="copy-status" role="status"></span>
+    </div>
+    <textarea id="pack-text" class="pack" readonly rows="28" aria-label="The export pack">{{ text }}</textarea>
+    <script src="/static/copy.js" defer></script>
+  {% endif %}
+{% endblock %}

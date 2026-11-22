@@ -1,11 +1,14 @@
 """The pages, end to end: requests go in through the web app and the database is checked after."""
 
+import html
+import json
 import re
 from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
+import seed as seeded
 from runlog import profile
 from runlog.web.app import create_app
 
@@ -589,7 +592,7 @@ def test_the_settings_page_shows_and_saves_the_start_date(client, conn):
     response = client.post(
         "/settings", data={"enrichment_start_date": "2026-11-22"}, follow_redirects=False
     )
-    assert response.status_code == 303 and response.headers["location"] == "/settings?saved=true"
+    assert response.status_code == 303 and response.headers["location"] == "/settings?saved=start"
     assert profile.get_enrichment_start_date(conn) == date(2026, 11, 22)
     page = client.get("/settings?saved=true").text
     assert 'value="2026-11-22"' in page and "Saved." in page
@@ -731,3 +734,218 @@ def test_the_front_end_files_are_served_by_the_app_itself(client):
     assert client.get("/static/../pyproject.toml").status_code == 404  # no way out of the folder
     page = client.get("/").text
     assert '<script src="/static/htmx.min.js" defer></script>' in page
+
+
+# ---------------------------------------------------------------- settings: athlete profile
+
+GARMIN_ZONES = {
+    "trainingMethod": "HR_RESERVE", "restingHeartRateUsed": 50, "lactateThresholdHeartRateUsed": 170,
+    "zone1Floor": 110, "zone2Floor": 130, "zone3Floor": 145, "zone4Floor": 160, "zone5Floor": 175,
+    "maxHeartRateUsed": 190, "sport": "DEFAULT",
+}  # fmt: skip
+
+
+def profile_values(conn):
+    return {
+        r["key"]: (r["value"], r["source"])
+        for r in conn.execute("SELECT key, value, source FROM profile")
+    }
+
+
+def test_the_profile_form_shows_where_each_value_came_from(client, conn):
+    profile.set_from_garmin(conn, "max_hr", "190")
+    profile.set_value(conn, "lthr", "160", "user")
+    conn.commit()
+    page = client.get("/settings").text
+    assert re.search(
+        r'Max heart rate\s*<input name="max_hr"[^>]*value="190">\s*<small>from Garmin</small>', page
+    )
+    assert re.search(
+        r'Lactate threshold heart rate\s*<input name="lthr"[^>]*value="160">\s*<small>set by you</small>',
+        page,
+    )
+    assert re.search(
+        r'Resting heart rate\s*<input name="resting_hr"[^>]*value="">\s*<small>not set</small>',
+        page,
+    )
+
+
+def test_saving_the_profile_makes_changed_numbers_yours(client, conn):
+    response = client.post(
+        "/settings/profile",
+        data={
+            "max_hr": "185",
+            "lthr": "160",
+            "data_notes": "From 2026-11-22 my watch records 3D distance.",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303 and response.headers["location"] == "/settings?saved=profile"
+    assert profile_values(conn) == {
+        "max_hr": ("185", "user"),
+        "lthr": ("160", "user"),
+        "data_notes": ("From 2026-11-22 my watch records 3D distance.", "user"),
+    }
+    page = client.get("/settings?saved=profile").text
+    assert "Saved." in page and "my watch records 3D distance." in page
+
+
+def test_a_bad_profile_is_shown_again_with_what_was_typed_and_nothing_saved(client, conn):
+    response = client.post(
+        "/settings/profile", data={"max_hr": "999", "lthr": "160", "data_notes": "keep this"}
+    )
+    assert response.status_code == 200
+    assert "Max heart rate: should be between 30 and 250." in response.text
+    assert 'value="999"' in response.text and "keep this" in response.text
+    assert profile_values(conn) == {}
+
+
+def test_the_reset_button_only_shows_when_you_have_your_own_values(client, conn):
+    assert "Go back to Garmin" not in client.get("/settings").text
+    profile.set_from_garmin(conn, "max_hr", "190")
+    conn.commit()
+    assert "Go back to Garmin" not in client.get("/settings").text  # Garmin's own don't count
+    profile.set_value(conn, "lthr", "160", "user")
+    conn.commit()
+    assert "Go back to Garmin" in client.get("/settings").text
+
+
+def test_resetting_takes_garmins_values_again_and_keeps_the_data_notes(client, conn, settings):
+    from runlog.raw_store import RawStore
+
+    RawStore(settings.raw_dir).save_profile_data("heart_rate_zones", GARMIN_ZONES)
+    client.post("/settings/profile", data={"max_hr": "185", "data_notes": "my note"})
+    assert profile_values(conn)["max_hr"] == ("185", "user")
+    response = client.post("/settings/profile/reset", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/settings?saved=reset"
+    values = profile_values(conn)
+    assert values["max_hr"] == ("190", "garmin") and values["resting_hr"] == ("50", "garmin")
+    assert values["data_notes"] == ("my note", "user")
+
+
+def test_the_profile_forms_are_protected_from_other_origins(client, conn):
+    evil = {"Origin": "http://evil.example"}
+    assert client.post("/settings/profile", data={"max_hr": "185"}, headers=evil).status_code == 403
+    assert client.post("/settings/profile/reset", headers=evil).status_code == 403
+    assert profile_values(conn) == {}
+
+
+# ---------------------------------------------------------------- the export page
+
+
+def seeded_run(conn, activity_id, day):
+    seeded.add_run(conn, activity_id, day)
+    for key, number in (("feel", 3), ("back", 2)):
+        seeded.save(conn, activity_id, key, num=number)
+
+
+def textarea_text(html_text):
+    match = re.search(r'<textarea id="pack-text"[^>]*>(.*?)</textarea>', html_text, re.S)
+    return html.unescape(match.group(1)) if match else None
+
+
+def recent_day(days_ago=2):
+    return (date.today() - timedelta(days=days_ago)).isoformat()
+
+
+def test_the_export_page_shows_the_pack_ready_to_copy(client, conn):
+    seeded_run(conn, 1, recent_day())
+    page = client.get("/export").text
+    text = textarea_text(page)
+    assert "# Training pack:" in text and "feel 3 · back 2" in text
+    assert text.startswith("I'm sharing a data pack")  # the analysis request is on by default
+    assert 'id="pack-text" class="pack" readonly' in page
+    assert '<button type="button" id="copy-pack"' in page
+    assert '<script src="/static/copy.js" defer></script>' in page
+    assert "/export/download?weeks=8&amp;prompt=analysis&amp;format=md" in page
+    assert "read the pack through before you" in page  # the warning about your own words
+
+
+def test_the_request_for_claude_can_be_left_out(client, conn):
+    seeded_run(conn, 1, recent_day())
+    text = textarea_text(client.get("/export?prompt=none").text)
+    assert text.startswith("# Training pack:") and "I'm sharing a data pack" not in text
+
+
+def test_the_export_page_can_show_json(client, conn):
+    seeded_run(conn, 1, recent_day())
+    data = json.loads(textarea_text(client.get("/export?format=json").text))
+    assert data["schema_version"] == 1 and len(data["runs"]) == 1
+
+
+def test_the_weeks_choice_changes_the_window(client, conn):
+    seeded_run(conn, 1, recent_day(2))
+    seeded_run(conn, 2, recent_day(20))
+    assert recent_day(20) not in textarea_text(client.get("/export?weeks=1&prompt=none").text)
+    assert recent_day(20) in textarea_text(client.get("/export?weeks=4&prompt=none").text)
+
+
+@pytest.mark.parametrize(
+    "query", ["weeks=0", "weeks=abc", "weeks=999", "weeks=-2", "format=xml", "prompt=nope"]
+)
+def test_bad_export_choices_show_a_message_not_a_pack(client, conn, query):
+    page = client.get(f"/export?{query}")
+    assert page.status_code == 200
+    assert 'role="alert"' in page.text and textarea_text(page.text) is None
+
+
+def test_the_pack_never_contains_garmins_own_name_for_a_run(client, conn):
+    seeded_run(conn, 1, recent_day())
+    for path in ("/export", "/export?format=json", "/export/download?format=md"):
+        assert seeded.GARMIN_NAME not in client.get(path).text
+
+
+def test_what_you_typed_cannot_break_out_of_the_box_on_the_page(client, conn):
+    seeded.add_run(conn, 1, recent_day())
+    seeded.save(conn, 1, "title", text="</textarea><script>alert(1)</script>")
+    page = client.get("/export?prompt=none").text
+    assert page.count("</textarea>") == 1  # only the real one
+    assert "<script>alert(1)" not in page and "&lt;/textarea&gt;&lt;script&gt;" in page
+    assert "</textarea><script>alert(1)</script>" in textarea_text(
+        page
+    )  # but the pack text is exact
+
+
+def test_the_pack_can_be_downloaded_as_a_file(client, conn):
+    seeded_run(conn, 1, recent_day())
+    md = client.get("/export/download?weeks=8&prompt=none&format=md")
+    assert md.status_code == 200 and md.headers["content-type"].startswith("text/markdown")
+    assert (
+        md.headers["content-disposition"]
+        == f'attachment; filename="training-pack-{date.today()}.md"'
+    )
+    assert md.text.startswith("# Training pack:")
+    js = client.get("/export/download?format=json")
+    assert js.headers["content-type"].startswith("application/json") and js.headers[
+        "content-disposition"
+    ].endswith('.json"')
+    assert json.loads(js.text)["schema_version"] == 1
+
+
+def test_a_bad_download_request_is_a_readable_400(client, conn):
+    response = client.get("/export/download?weeks=0")
+    assert response.status_code == 400 and "Choose a number of weeks" in response.text
+
+
+def test_the_export_link_is_in_the_menu_and_the_copy_script_is_served(client, conn):
+    assert '<a href="/export">Export</a>' in client.get("/").text
+    script = client.get("/static/copy.js")
+    assert script.status_code == 200 and "navigator.clipboard.writeText" in script.text
+
+
+def test_the_export_page_needs_no_inline_scripts(client, conn):
+    seeded_run(conn, 1, recent_day())
+    html_text = client.get("/export").text
+    assert not re.search(r"<script(?![^>]*\bsrc=)", html_text)
+    assert not re.search(r'\sstyle="|\son[a-z]+=', html_text)
+
+
+def test_static_files_are_always_revalidated_so_upgrades_show_up(client, conn):
+    for path in ("/static/app.css", "/static/htmx.min.js", "/static/copy.js"):
+        response = client.get(path)
+        assert response.headers["cache-control"] == "no-cache", path
+        assert response.headers["etag"]  # so the revalidation is a cheap 304
+        assert (
+            client.get(path, headers={"If-None-Match": response.headers["etag"]}).status_code == 304
+        )
+    assert "cache-control" not in client.get("/").headers  # pages are not affected

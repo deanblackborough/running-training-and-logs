@@ -523,3 +523,44 @@ def test_being_unable_to_reach_garmin_is_a_plain_error(monkeypatch, tmp_path):
     with pytest.raises(GarminError, match="could not reach Garmin"):
         with open_source("made-up-key", tmp_path / "token.json"):
             pass
+
+
+# ---------------------------------------------------------------- heart rate zones
+
+
+def zones_entry(sport, **extra):
+    return {"sport": sport, "maxHeartRateUsed": 190, **extra}
+
+
+def test_the_running_zones_are_preferred_then_the_default_then_the_first():
+    both = [zones_entry("DEFAULT", marker="default"), zones_entry("RUNNING", marker="running")]
+    source, _ = make_source(FakeWrapperClient(get_heart_rate_zones=[both]))
+    assert source.heart_rate_zones()["marker"] == "running"
+
+    default_only = [
+        zones_entry("CYCLING", marker="cycling"),
+        zones_entry("DEFAULT", marker="default"),
+    ]
+    source, _ = make_source(FakeWrapperClient(get_heart_rate_zones=[default_only]))
+    assert source.heart_rate_zones()["marker"] == "default"
+
+    first = [zones_entry("CYCLING", marker="cycling"), zones_entry("SWIMMING", marker="swimming")]
+    source, _ = make_source(FakeWrapperClient(get_heart_rate_zones=[first]))
+    assert source.heart_rate_zones()["marker"] == "cycling"
+
+
+def test_no_zones_means_none():
+    for nothing in ([], None):
+        source, _ = make_source(FakeWrapperClient(get_heart_rate_zones=[nothing]))
+        assert source.heart_rate_zones() is None
+
+
+def test_zones_in_an_unexpected_shape_are_a_data_error():
+    source, _ = make_source(FakeWrapperClient(get_heart_rate_zones=[{"not": "a list"}]))
+    with pytest.raises(GarminDataError, match="expected a list"):
+        source.heart_rate_zones()
+
+
+def test_the_wrapper_still_has_the_zones_method():
+    assert hasattr(GarminPersonalApiClient, "get_heart_rate_zones")
+    inspect.signature(GarminPersonalApiClient.get_heart_rate_zones).bind(None)
