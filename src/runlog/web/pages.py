@@ -32,8 +32,10 @@ from runlog.formatting import (
     format_number,
     format_pace,
     format_type,
+    format_when,
 )
 from runlog.raw_store import RawStore
+from runlog.sync import background, runner
 from runlog.sync.parse import apply_heart_rate_zones
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
@@ -64,6 +66,31 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         finally:
             conn.close()
 
+    # Sync now: one background runner for the whole app. It lives on the app so tests can reach it.
+    sync_runner = background.BackgroundSync(settings)
+    app.state.background_sync = sync_runner
+
+    def sync_view(conn: sqlite3.Connection, note: str | None = None) -> dict[str, Any]:
+        """What the Sync now box shows: the button, and how the last sync went, in words."""
+        last, last_ok = runner.latest_runs(conn)
+
+        def describe(record: runner.SyncRecord | None) -> dict[str, str] | None:
+            if record is None:
+                return None
+            return {
+                "when": format_when(record.started_at),
+                "message": record.message,
+                "status": record.status,
+            }
+
+        return {
+            "enabled": bool(settings.garmin_api_key),
+            "running": sync_runner.is_running(conn),
+            "note": note,
+            "last": describe(last),
+            "last_ok": describe(last_ok),
+        }
+
     def activity_or_404(conn: sqlite3.Connection, activity_id: int) -> sqlite3.Row:
         activity = runs.get_activity(conn, activity_id)
         if activity is None:
@@ -85,6 +112,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             result = runs.list_page(conn, page=page, runs_only=show == "runs", start=start)
             # The totals go above the first page only, not above every page of older runs.
             totals = dashboard.build(conn, date.today()) if result.page == 1 else None
+            sync = sync_view(conn)
         return TEMPLATES.TemplateResponse(
             request,
             "runs.html",
@@ -95,8 +123,33 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 "show": show,
                 "start": start,
                 "dashboard": totals if totals and totals.has_runs else None,
+                "sync": sync,
             },
         )
+
+    # ------------------------------------------------------------ sync now
+
+    @app.post("/sync", response_class=HTMLResponse)
+    def start_sync(request: Request) -> Response:
+        """Start a sync in the background. The origin check covers this like every other POST."""
+        started = sync_runner.start()
+        if not is_htmx(request):
+            return RedirectResponse("/", status_code=303)  # the page then shows it running
+        note = {background.BUSY: runner.BUSY, background.NO_KEY: runner.NO_KEY}.get(started)
+        with database() as conn:
+            return TEMPLATES.TemplateResponse(
+                request, "_sync.html", {"sync": sync_view(conn, note=note)}
+            )
+
+    @app.get("/sync/status", response_class=HTMLResponse)
+    def sync_status(request: Request) -> Response:
+        """The Sync now box, asked for every couple of seconds while a sync is running."""
+        with database() as conn:
+            view = sync_view(conn)
+        response = TEMPLATES.TemplateResponse(request, "_sync.html", {"sync": view})
+        if not view["running"]:
+            response.headers["HX-Refresh"] = "true"  # finished: reload, so the list shows the runs
+        return response
 
     # ------------------------------------------------------------ one run
 

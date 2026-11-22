@@ -69,3 +69,30 @@ def add_activity(conn, activity_id=1, is_run=1) -> int:
 
 def type_id(conn, key) -> int:
     return conn.execute("SELECT id FROM enrichment_types WHERE key = ?", (key,)).fetchone()["id"]
+
+
+@pytest.fixture
+def keyed(settings, monkeypatch) -> Settings:
+    """Settings with a made-up Garmin key, pointing at the temporary data folder."""
+    monkeypatch.setenv("GARMIN_PERSONAL_API_KEY", "made-up-key")
+    return load_settings(
+        {"RUNLOG_DATA_DIR": str(settings.data_dir), "GARMIN_PERSONAL_API_KEY": "made-up-key"}
+    )
+
+
+@pytest.fixture
+def garmin(monkeypatch):
+    """Make a sync talk to a fake Garmin. Give it a source with garmin(source)."""
+    from fakes import fake_open_source
+
+    def use(source):
+        opened = []
+
+        def open_fake(api_key, token_file, *, throttle_s=1.0, **kwargs):
+            opened.append((api_key, token_file, throttle_s))
+            return fake_open_source(source)
+
+        monkeypatch.setattr("runlog.garmin.open_source", open_fake)
+        return opened
+
+    return use

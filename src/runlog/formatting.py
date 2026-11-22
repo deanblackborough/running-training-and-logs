@@ -1,6 +1,6 @@
 """Turning numbers into the text shown on the pages. No dependencies, easy to test."""
 
-from datetime import date
+from datetime import UTC, date, datetime, tzinfo
 
 # Below this a "pace" means nothing (for example a 9 m final lap).
 MIN_DISTANCE_FOR_PACE_M = 100
@@ -37,6 +37,12 @@ def format_date(iso_date: str) -> str:
     """'2026-11-21' -> 'Sat 21 Nov 2026'."""
     day = date.fromisoformat(iso_date)
     return f"{day:%a} {day.day} {day:%b} {day.year}"
+
+
+def format_when(utc_stamp: str, tz: tzinfo | None = None) -> str:
+    """'2026-11-22T14:05:00Z' -> 'Sun 22 Nov, 14:05', in this computer's time (or `tz`)."""
+    moment = datetime.strptime(utc_stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).astimezone(tz)
+    return f"{moment:%a} {moment.day} {moment:%b}, {moment:%H:%M}"
 
 
 def format_type(type_key: str) -> str:

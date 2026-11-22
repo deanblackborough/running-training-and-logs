@@ -1,6 +1,6 @@
 """The `runlog` command. Run `runlog --help` to see what it can do.
 
-More commands arrive with later milestones (fetch, sync, export and so on).
+More commands arrive with later milestones (backfill and so on).
 """
 
 import argparse
@@ -132,6 +132,19 @@ def cmd_parse(settings: Settings, args: argparse.Namespace) -> int:
     return 1 if result.failures else 0
 
 
+def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
+    """Bring the last two weeks from Garmin into the database: a fetch, then a parse.
+
+    The same code as the Sync now button. It never deletes anything and never touches your notes.
+    """
+    # Imported here so the other commands start fast and don't need the Garmin libraries.
+    from runlog.sync.runner import run_sync
+
+    outcome = run_sync(settings)
+    print(outcome.message, file=sys.stdout if outcome.ok else sys.stderr)
+    return 0 if outcome.ok else 1
+
+
 def cmd_backup(settings: Settings, args: argparse.Namespace) -> int:
     """Copy the database into data/backups/ (and the second folder, if one is set)."""
     from runlog.backup import BackupError, backup_database
@@ -220,6 +233,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     parse = commands.add_parser("parse", help="turn the raw files in data/raw/ into database rows")
     parse.set_defaults(func=cmd_parse)
+
+    sync = commands.add_parser(
+        "sync", help="bring the last two weeks from Garmin into the database (fetch, then parse)"
+    )
+    sync.set_defaults(func=cmd_sync)
 
     export = commands.add_parser(
         "export", help="print your recent training as a pack to paste into Claude"

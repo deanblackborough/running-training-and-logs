@@ -177,3 +177,63 @@ def test_a_zones_authentication_failure_stops_the_fetch(store):
     source.zones_error = GarminAuthError("refused")
     with pytest.raises(GarminAuthError):
         fetch_recent(source, store, days=7, today=TODAY)
+
+
+# ---------------------------------------------------------------- what a sync needs from fetch
+
+
+def test_wellness_can_have_a_shorter_window_than_the_activities(store):
+    source = source_with()
+    fetch_recent(source, store, days=14, wellness_days=7, today=TODAY)
+    assert source.listed_window == (date(2026, 11, 8), TODAY)  # 14 days
+    assert source.wellness_window == (date(2026, 11, 15), TODAY)  # 7 days
+
+
+def test_without_a_wellness_window_it_follows_the_activity_window(store):
+    source = source_with()
+    fetch_recent(source, store, days=14, today=TODAY)
+    assert source.wellness_window == (date(2026, 11, 8), TODAY)
+
+
+def test_refreshing_only_the_details_downloads_details_again_and_not_files(store):
+    source = source_with(11)
+    fetch_recent(source, store, days=14, today=TODAY)
+    fetch_recent(source, store, days=14, today=TODAY, refresh_details=True)
+    assert source.detail_calls == [11, 11]
+    assert source.file_calls == [11]  # the file is not downloaded again
+
+
+def test_a_plain_second_fetch_downloads_nothing_again(store):
+    source = source_with(11)
+    fetch_recent(source, store, days=14, today=TODAY)
+    fetch_recent(source, store, days=14, today=TODAY)
+    assert (source.detail_calls, source.file_calls) == ([11], [11])
+
+
+def test_a_full_refresh_still_downloads_both_again(store):
+    source = source_with(11)
+    fetch_recent(source, store, days=14, today=TODAY)
+    fetch_recent(source, store, days=14, today=TODAY, refresh=True)
+    assert (source.detail_calls, source.file_calls) == ([11, 11], [11, 11])
+
+
+def test_refreshing_details_still_fetches_a_file_that_was_never_saved(store):
+    source = source_with(11)
+    source.no_file = {11}
+    fetch_recent(source, store, days=14, today=TODAY, refresh_details=True)
+    source.no_file = set()
+    fetch_recent(source, store, days=14, today=TODAY, refresh_details=True)
+    assert source.file_calls == [11, 11]  # it keeps asking until it has one
+
+
+def test_the_result_lists_the_activities_and_wellness_days_it_saved(store):
+    from fakes import make_full_wellness_day
+
+    source = source_with(11, 22)
+    source.wellness = {
+        date(2026, 11, 20): make_full_wellness_day("2026-11-20"),
+        date(2026, 11, 19): make_full_wellness_day("2026-11-19"),
+    }
+    result = fetch_recent(source, store, days=14, today=TODAY)
+    assert result.seen_ids == [11, 22]
+    assert result.wellness_dates == [date(2026, 11, 19), date(2026, 11, 20)]  # in order

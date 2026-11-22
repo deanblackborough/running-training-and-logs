@@ -183,12 +183,17 @@ class FakeSource:
         self.wellness_error: GarminError | None = None
         self.zones: dict | None = None
         self.zones_error: GarminError | None = None
+        self.list_error: GarminError | None = None  # raised when the activity list is asked for
+        self.details: dict[int, dict] = {}  # what activity_detail gives, instead of the default
+        self.files: dict[int, bytes] = {}  # what activity_file gives, instead of the default
         self.listed_window: tuple | None = None
         self.detail_calls: list[int] = []
         self.file_calls: list[int] = []
 
     def list_activities(self, *, start_date=None, end_date=None):
         self.listed_window = (start_date, end_date)
+        if self.list_error:
+            raise self.list_error
         yield from self.activities
 
     def activity_detail(self, activity_id: int) -> dict:
@@ -197,12 +202,14 @@ class FakeSource:
             raise GarminAuthError("refused")
         if activity_id in self.detail_fails:
             raise GarminHttpError("detail broke", 500)
-        return make_detail(activity_id)
+        return self.details.get(activity_id) or make_detail(activity_id)
 
     def activity_file(self, activity_id: int) -> bytes:
         self.file_calls.append(activity_id)
         if activity_id in self.no_file:
             raise GarminNoFileError("no file")
+        if activity_id in self.files:
+            return self.files[activity_id]
         return make_zip(f"file for {activity_id}".encode())
 
     def heart_rate_zones(self) -> dict | None:

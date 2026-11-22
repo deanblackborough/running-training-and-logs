@@ -1,6 +1,16 @@
+from datetime import date
+
 import pytest
 
-from runlog.zones import BOUNDARY_COLUMNS, ranges_from_boundaries, ranges_of
+from runlog.zones import (
+    BOUNDARY_COLUMNS,
+    SERIES_BREAK_BPM,
+    SeriesBreak,
+    boundary_shift,
+    find_series_breaks,
+    ranges_from_boundaries,
+    ranges_of,
+)
 
 
 def test_a_zone_ends_one_beat_before_the_next_starts():
@@ -49,3 +59,66 @@ def test_ranges_are_read_from_an_activity_row(conn):
 
     assert ranges_of(row(1)).of(2).high_bpm == 138
     assert ranges_of(row(2)) is None  # never filled in from anywhere else
+
+
+# ---------------------------------------------------------------- when the zones move
+
+
+def zones(*boundaries):
+    return ranges_from_boundaries(boundaries)
+
+
+BASE = zones(98, 123, 139, 151, 165, 177)
+
+
+def test_the_break_is_four_beats():
+    assert SERIES_BREAK_BPM == 4
+
+
+def test_the_shift_is_the_biggest_move_of_any_boundary():
+    assert boundary_shift(BASE, BASE) == 0
+    assert boundary_shift(BASE, zones(97, 123, 137, 148, 162, 174)) == 3  # the real drift
+    assert boundary_shift(BASE, zones(104, 130, 146, 158, 172, 184)) == 7
+    assert boundary_shift(zones(104, 130, 146, 158, 172, 184), BASE) == 7  # either way round
+    assert boundary_shift(BASE, zones(98, 123, 139, 151, 165, 181)) == 4  # only the top moved
+
+
+def test_no_runs_or_one_run_cannot_be_a_break():
+    assert find_series_breaks([]) == []
+    assert find_series_breaks([(date(2026, 1, 1), BASE)]) == []
+
+
+def test_a_retest_is_a_break_at_the_first_run_on_the_new_zones():
+    new = zones(104, 130, 146, 158, 172, 184)
+    runs = [(date(2026, 12, 20), BASE), (date(2026, 12, 28), BASE), (date(2027, 1, 12), new),
+            (date(2027, 1, 19), new)]  # fmt: skip
+    (found,) = find_series_breaks(runs)
+    assert found.day == date(2027, 1, 12)
+    assert (found.zone2_before.low_bpm, found.zone2_before.high_bpm) == (123, 138)
+    assert (found.zone2_after.low_bpm, found.zone2_after.high_bpm) == (130, 145)
+
+
+def test_the_drift_the_real_runs_show_is_not_a_break():
+    drift = [BASE, zones(98, 123, 138, 149, 163, 175), zones(97, 123, 137, 148, 162, 174),
+             zones(97, 122, 137, 148, 162, 174)]  # fmt: skip
+    runs = [(date(2026, 10, 1 + i), ranges) for i, ranges in enumerate(drift)]
+    assert find_series_breaks(runs) == []
+
+
+def test_a_slow_drift_is_caught_once_it_adds_up():
+    """Two steps of two beats: neither is a break on its own, but together they are four."""
+    runs = [
+        (date(2026, 10, 1), BASE),
+        (date(2026, 10, 8), zones(98, 123, 141, 153, 167, 179)),  # +2 from the start
+        (date(2026, 10, 15), zones(98, 123, 143, 155, 169, 181)),
+    ]  # +4 from the start
+    assert [found.day for found in find_series_breaks(runs)] == [date(2026, 10, 15)]
+
+
+def test_after_a_break_the_new_zones_are_the_reference_for_the_next_one():
+    new = zones(104, 130, 146, 158, 172, 184)
+    newer = zones(110, 137, 153, 165, 179, 191)
+    runs = [(date(2026, 1, 1), BASE), (date(2026, 2, 1), new), (date(2026, 3, 1), new),
+            (date(2026, 4, 1), newer)]  # fmt: skip
+    assert [found.day for found in find_series_breaks(runs)] == [date(2026, 2, 1), date(2026, 4, 1)]
+    assert isinstance(find_series_breaks(runs)[0], SeriesBreak)

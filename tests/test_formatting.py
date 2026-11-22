@@ -7,6 +7,7 @@ from runlog.formatting import (
     format_number,
     format_pace,
     format_type,
+    format_when,
 )
 
 
@@ -66,3 +67,26 @@ def test_number():
     assert format_number(None) == "–"
     assert format_number(151.4) == "151"
     assert format_number(3.14159, 1) == "3.1"
+
+
+# ---------------------------------------------------------------- when something happened
+
+
+def test_a_utc_stamp_is_shown_in_the_given_time_zone():
+    from zoneinfo import ZoneInfo
+
+    assert format_when("2026-11-22T14:05:00Z", ZoneInfo("UTC")) == "Sun 22 Nov, 14:05"
+    assert (
+        format_when("2026-07-04T23:30:00Z", ZoneInfo("Europe/London")) == "Sun 5 Jul, 00:30"
+    )  # BST
+    assert format_when("2026-01-09T08:00:00Z", ZoneInfo("America/New_York")) == "Fri 9 Jan, 03:00"
+
+
+def test_with_no_zone_given_it_uses_this_computers_time():
+    from datetime import UTC, datetime
+
+    moment = datetime(2026, 11, 22, 14, 5, tzinfo=UTC).astimezone()
+    assert (
+        format_when("2026-11-22T14:05:00Z")
+        == f"{moment:%a} {moment.day} {moment:%b}, {moment:%H:%M}"
+    )

@@ -1,8 +1,11 @@
 {% extends "base.html" %}
-{% from "_bar.html" import bar %}
+{% from "_bar.html" import bar, stacked_bar %}
 {% block title %}Runs · runlog{% endblock %}
 {% block content %}
-  <h1>Runs</h1>
+  <div class="page-head">
+    <h1>Runs</h1>
+    {% include "_sync.html" %}
+  </div>
 
   {% if dashboard %}
     <section class="totals" aria-label="Totals">
@@ -11,8 +14,12 @@
           <div class="tile">
             <h2>{{ name }}{% if row.note %} <small>({{ row.note }})</small>{% endif %}</h2>
             <p class="big">{{ row.distance }}</p>
-            <p class="muted">{{ row.runs }} {% if row.runs == '1' %}run{% else %}runs{% endif %} · {{ row.time }}{% if row.climb != '–' %} · {{ row.climb }} climb{% endif %}</p>
-            {% if row.other %}<p class="muted">{{ row.other }}</p>{% endif %}
+            {% if row.no_data %}
+              <p class="muted">no data</p>
+            {% else %}
+              <p class="muted">{{ row.runs }} {% if row.runs == '1' %}run{% else %}runs{% endif %} · {{ row.time }}{% if row.climb != '–' %} · {{ row.climb }} climb{% endif %}</p>
+              {% if row.other %}<p class="muted">{{ row.other }}</p>{% endif %}
+            {% endif %}
           </div>
         {% endfor %}
         {# Zone 2 time and climb for this month and last: the second row of the eight tiles. #}
@@ -36,8 +43,8 @@
               <thead><tr><th>{{ table.first_column }}</th><th>Runs</th><th>Distance</th><th class="bar-column"><span class="visually-hidden">Compared with the longest</span></th><th>Time</th><th>Pace</th><th>Climb</th></tr></thead>
               <tbody>
                 {% for row in table.rows %}
-                  <tr>
-                    <td>{{ row.label }}{% if row.note %} <small>({{ row.note }})</small>{% endif %}</td>
+                  <tr{% if row.no_data %} class="no-data"{% endif %}>
+                    <td class="label"><span class="name">{{ row.label }}</span>{% if row.note %} <small>({{ row.note }})</small>{% endif %}</td>
                     <td>{{ row.runs }}</td>
                     <td>{{ row.distance }}</td>
                     <td class="bar-column">{{ bar(row.kilometres, table.longest_km, row.distance) }}</td>
@@ -54,25 +61,34 @@
       </div>
 
       {# Zone 2 is the training that matters most, so it gets its own pair of tables: for each week
-         and each month, the time in zone 2, the total time, and a bar for the share of the total.
-         Every bar uses the same 0 to 100 scale, so a week can be compared with any other week or
-         month. #}
-      <div class="totals-tables">
+         and each month, how many runs and how far, the time of the runs, the time in zone 2 and how
+         the time was split between the zones. Zone 3 is useful base work too, so the split is
+         shown in full: easy (zones 1 and 2), zone 3 and zones 4 and up. Every bar uses the same
+         0 to 100 scale, so any week can be compared with any other week or month. Nine columns
+         don't fit in half the page, so these two tables sit one above the other. #}
+      <div class="totals-tables stacked">
       {% for table, closed_on_narrow in ((dashboard.zone2_weeks, false), (dashboard.zone2_months, true)) %}
         <details class="totals-table" open{% if closed_on_narrow %} data-closed-on-narrow{% endif %}>
           <summary>{{ table.title }}</summary>
           <div class="table-wrap">
             <table class="zone2">
-              <thead><tr><th>{{ table.first_column }}</th><th>Zone 2</th><th>Total time</th><th class="bar-column"><span class="visually-hidden">Zone 2 as a share of the total time, out of 100%</span></th><th>Share</th></tr></thead>
+              <thead><tr><th>{{ table.first_column }}</th><th>Runs</th><th>Distance</th><th>Run time</th><th>Zone 2</th><th class="bar-column"><span class="visually-hidden">Share of run time in zone 1 (grey), zone 2 (blue), zone 3 (green) and zones 4 and up (orange)</span></th><th title="Zones 1 and 2 together">Easy</th><th title="Zone 3">Z3</th><th title="Zones 4 and 5 together">Z4+</th></tr></thead>
               <tbody>
                 {% for row in table.rows %}
-                  <tr>
-                    <td>{{ row.label }}{% if row.note %} <small>({{ row.note }})</small>{% endif %}</td>
-                    <td>{{ row.zone2 }}</td>
-                    <td>{{ row.total }}</td>
-                    <td class="bar-column">{{ bar(row.percent, 100, "Zone 2: " ~ row.share ~ " of the time", "zone-2") }}</td>
-                    <td>{{ row.share }}{% if row.coverage %} <small>({{ row.coverage }})</small>{% endif %}</td>
+                  <tr{% if row.no_data %} class="no-data"{% endif %}>
+                    <td class="label"><span class="name">{{ row.label }}</span>{% if row.note %} <small>({{ row.note }})</small>{% endif %}{% if row.coverage %} <small>({{ row.coverage }})</small>{% endif %}</td>
+                    <td>{{ row.runs }}</td>
+                    <td>{{ row.distance }}</td>
+                    <td>{{ row.run_time }}</td>
+                    <td>{{ row.zone2 }}{% if row.zone2_share != '–' %} <small>({{ row.zone2_share }})</small>{% endif %}</td>
+                    <td class="bar-column">{{ stacked_bar(row.segments, row.bar_label) }}</td>
+                    <td>{{ row.easy }}</td>
+                    <td>{{ row.zone3 }}</td>
+                    <td>{{ row.zone4_up }}</td>
                   </tr>
+                  {% if row.series_break %}
+                    <tr class="series-break"><td colspan="9">{{ row.series_break }}</td></tr>
+                  {% endif %}
                 {% endfor %}
               </tbody>
             </table>
@@ -80,6 +96,7 @@
         </details>
       {% endfor %}
       </div>
+      <p class="hint zone-hint">Shares are of run time, with cycling and other activities left out. Easy is zones 1 and 2 together. Zone 3 is useful base work too, so zone 2 on its own is not a target.</p>
       <script src="/static/totals-layout.js" defer></script>
     </section>
   {% endif %}

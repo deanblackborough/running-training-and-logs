@@ -251,51 +251,166 @@ def test_the_zone_2_tables_come_below_the_weeks_and_months_tables_and_line_up_wi
     assert len(zone2) == 2
     for table in (*plain, *zone2):
         assert table.count("<tr") - 1 == 12, table[:60]  # twelve rows under the header, each
-    # Two pairs, each side by side on a laptop; on a phone the months of each pair start closed.
-    assert text.count('<div class="totals-tables">') == 2
+    # Two pairs. The first sits side by side on a laptop. The zone 2 pair has nine columns, which
+    # don't fit in half the page, so it is stacked. On a phone the months of each pair start closed.
+    assert text.count('<div class="totals-tables">') == 1
+    assert text.count('<div class="totals-tables stacked">') == 1
     assert text.count("data-closed-on-narrow") == 2
     assert text.index("Zone 2, last 12 weeks") > text.index("<summary>Months</summary>")
 
 
-def zone2_rows(text):
-    """The rows of the first zone 2 table (the weeks) as lists of cells, header left out."""
-    table = re.search(r'<table class="zone2">.*?</table>', text, re.S).group(0)
+def zone2_rows(text, table_number=0, with_breaks=False):
+    """The rows of a zone 2 table (0 is the weeks, 1 the months) as lists of cells, header left out.
+
+    The marker rows that say the zones changed are left out unless `with_breaks` is true.
+    """
+    table = re.findall(r'<table class="zone2">.*?</table>', text, re.S)[table_number]
     body = re.search(r"<tbody>(.*?)</tbody>", table, re.S).group(1)
-    return [
-        re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
-        for row in re.findall(r"<tr>.*?</tr>", body, re.S)
-    ]
+    rows = re.findall(r"<tr(?: [^>]*)?>.*?</tr>", body, re.S)
+    if not with_breaks:
+        rows = [row for row in rows if "series-break" not in row]
+    return [re.findall(r"<td[^>]*>(.*?)</td>", row, re.S) for row in rows]
 
 
 def plain(cell):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", cell)).strip()
 
 
-def test_each_zone_2_row_shows_the_time_the_total_and_a_bar_for_the_share(client, conn):
+def segments(cell):
+    """The parts of a stacked bar as (colour class, start, width), each out of 100."""
+    return [
+        (match.group(1), float(match.group(2)), float(match.group(3)))
+        for match in re.finditer(
+            r'<rect class="bar-fill (zone-\d)" x="([0-9.]+)" width="([0-9.]+)"', cell
+        )
+    ]
+
+
+def test_each_zone_2_row_shows_runs_distance_run_time_zone_2_and_the_mix(client, conn):
+    add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)  # the data starts long ago
     add_run(conn, 1, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
     text = client.get("/").text
-    assert "<th>Week</th><th>Zone 2</th><th>Total time</th>" in text
+    assert re.search(
+        r"<th>Week</th><th>Runs</th><th>Distance</th><th>Run time</th><th>Zone 2</th>"
+        r'<th class="bar-column">.*?</th><th title="Zones 1 and 2 together">Easy</th>'
+        r'<th title="Zone 3">Z3</th><th title="Zones 4 and 5 together">Z4\+</th>',
+        text,
+        re.S,
+    )
+    assert "Total time" not in text  # it is the run time: cycling is never in it
     rows = zone2_rows(text)
     assert len(rows) == 12
-    this_week, last_week = rows[0], rows[1]
-    assert [plain(c) for c in (this_week[1], this_week[2], this_week[4])] == [
-        "14:20",
-        "47:10",
-        "30%",
-    ]
-    # The bar is out of 100, in the zone 2 colour, and says what it shows for a screen reader.
-    assert 'class="bar zone-2"' in this_week[3]
-    assert 'aria-label="Zone 2: 30% of the time"' in this_week[3]
-    assert fill_width(this_week[3]) == pytest.approx(860 / 2830 * 100, abs=0.01)
-    # Last week had no runs: dashes, and an empty bar.
-    assert [plain(c) for c in (last_week[1], last_week[2], last_week[4])] == ["–", "–", "–"]
-    assert fill_width(last_week[3]) == 0
+    this_week = rows[0]
+    assert [plain(c) for c in this_week[1:5]] == ["1", "8.0 km", "47:10", "14:20 (30%)"]
+    assert [plain(c) for c in this_week[6:9]] == [
+        "35%",
+        "43%",
+        "20%",
+    ]  # easy, zone 3, zones 4 and up
+    # One bar split into grey, blue, green and orange, each part starting where the last one ended.
+    parts = segments(this_week[5])
+    assert [tone for tone, _, _ in parts] == ["zone-1", "zone-2", "zone-3", "zone-4"]
+    assert parts[0][1] == 0 and all(
+        parts[i][1] == pytest.approx(parts[i - 1][1] + parts[i - 1][2], abs=0.02) for i in (1, 2, 3)
+    )
+    assert parts[1][2] == pytest.approx(
+        860 / 2830 * 100, abs=0.02
+    )  # zone 2: 860 of the run's 2830 s
+    assert parts[-1][1] + parts[-1][2] <= 100.01
+    assert 'aria-label="Easy 35% (zone 2 30%), zone 3 43%, zones 4 and 5 20%"' in this_week[5]
 
 
-def test_a_week_where_only_some_runs_have_zone_times_says_so_beside_the_share(client, conn):
+def test_a_week_where_only_some_runs_have_zone_times_says_so_beside_its_name(client, conn):
+    add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)
     add_run(conn, 1, date.today().isoformat(), duration=2830.0, **ZONES)
     add_run(conn, 2, date.today().isoformat(), duration=3000.0)
-    assert "30% (1 of 2 runs)" in plain(zone2_rows(client.get("/").text)[0][4])
+    row = zone2_rows(client.get("/").text)[0]
+    assert "(1 of 2 runs)" in plain(row[0])
+    assert plain(row[4]) == "14:20 (30%)"  # the share is of the run that has zone times
+
+
+def test_a_week_with_no_data_looks_different_from_a_week_with_no_runs(client, conn):
+    first = date.today() - timedelta(days=30)
+    add_run(conn, 1, first.isoformat())
+    text = client.get("/").text
+    rows = zone2_rows(text)
+    weeks = [(plain(r[0]), plain(r[1]), plain(r[2])) for r in rows]
+    no_data = [w for w in weeks if "no data" in w[0]]
+    quiet = [w for w in weeks if w[1] == "0"]
+    assert no_data and quiet
+    assert all(w[1] == "–" and w[2] == "–" for w in no_data)  # unknown
+    assert all(w[2] == "0.0 km" for w in quiet)  # a real gap: nothing was run
+    # The no-data rows are muted, and say so in words beside the name.
+    assert "tr.no-data td { color: var(--muted); }" in client.get("/static/app.css").text
+    assert '<tr class="no-data">' in text and "(no data)" in text
+
+
+def test_the_weeks_and_months_tables_mark_no_data_in_their_own_rows(client, conn):
+    first = date.today() - timedelta(days=30)
+    add_run(conn, 1, first.isoformat())
+    text = client.get("/").text
+    plain_rows = re.findall(
+        r'<tr class="no-data">\s*<td class="label">(.*?)</td>\s*<td>(.*?)</td>\s*<td>(.*?)</td>',
+        text,
+        re.S,
+    )
+    assert plain_rows
+    assert all(
+        "no data" in plain(label) and runs == "–" and km == "–" for label, runs, km in plain_rows
+    )
+
+
+def test_every_no_data_row_is_muted_in_all_four_tables_and_no_other_row_is(client, conn):
+    add_run(conn, 1, (date.today() - timedelta(days=30)).isoformat())
+    text = client.get("/").text
+    tables = re.findall(r"<table(?: [^>]*)?>.*?</table>", text, re.S)
+    assert len(tables) == 4
+    for table in tables:
+        body = re.search(r"<tbody>(.*?)</tbody>", table, re.S).group(1)
+        rows = re.findall(r"<tr( [^>]*)?>(.*?)</tr>", body, re.S)
+        assert len(rows) == 12
+        flagged = [("no-data" in (attrs or "")) for attrs, _ in rows]
+        said_so = ["(no data)" in plain(cells) for _, cells in rows]
+        assert flagged == said_so and any(flagged), table[:60]
+
+
+def test_a_retest_shows_a_marker_row_under_the_period_it_happened_in(client, conn):
+    add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)
+    old = dict(zone1_low_bpm=98, zone2_low_bpm=123, zone3_low_bpm=139, zone4_low_bpm=151,
+               zone5_low_bpm=165, zone5_high_bpm=177)  # fmt: skip
+    new = dict(zone1_low_bpm=104, zone2_low_bpm=130, zone3_low_bpm=146, zone4_low_bpm=158,
+               zone5_low_bpm=172, zone5_high_bpm=184)  # fmt: skip
+    add_run(
+        conn, 1, (date.today() - timedelta(days=20)).isoformat(), duration=2830.0, **ZONES, **old
+    )
+    add_run(
+        conn, 2, (date.today() - timedelta(days=2)).isoformat(), duration=2830.0, **ZONES, **new
+    )
+    text = client.get("/").text
+    markers = re.findall(r'<tr class="series-break"><td colspan="9">(.*?)</td></tr>', text, re.S)
+    assert markers, "no marker row"
+    assert all("zone 2 was 123–138 bpm, now 130–145 bpm" in plain(m) for m in markers)
+    assert all("Shares either side of this line use different zones." in plain(m) for m in markers)
+    assert len(markers) == 2  # one under a week, one under a month
+    # The marker row is an extra row, not a week or month: each table still has twelve of those.
+    for table in (0, 1):
+        assert len(zone2_rows(text, table)) == 12
+        assert len(zone2_rows(text, table, with_breaks=True)) == 13
+    assert "border-top: 2px dashed var(--zone-4)" in client.get("/static/app.css").text
+
+
+def test_no_marker_when_the_zones_have_not_moved(client, conn):
+    add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)
+    add_run(conn, 1, date.today().isoformat(), duration=2830.0, **ZONES)
+    assert 'class="series-break"' not in client.get("/").text
+
+
+def test_the_page_says_zone_2_is_not_a_target(client, conn):
+    add_run(conn, 1, date.today().isoformat(), **ZONES)
+    text = client.get("/").text
+    assert "Zone 3 is useful base work too, so zone 2 on its own is not a target." in text
+    assert "Easy is zones 1 and 2 together." in text
+    assert "cycling and other activities left out" in text
 
 
 def test_the_main_page_has_eight_tiles_with_zone_2_and_climb_in_the_second_row(client, conn):
@@ -583,6 +698,46 @@ def test_the_bar_template_clamps_and_copes_with_a_zero_maximum():
     assert fill_width(bar_markup(7, 0)) == 0  # nothing to scale by: empty, no crash
     assert 'aria-label="a &amp; b"' in bar_markup(1, 2, "a & b")  # the label is escaped
     assert 'class="bar zone-3"' in bar_markup(1, 2, tone="zone-3")
+
+
+def stacked_markup(segments, label="x"):
+    from runlog.web.pages import TEMPLATES
+
+    return str(TEMPLATES.env.get_template("_bar.html").module.stacked_bar(segments, label))
+
+
+def test_the_stacked_bar_lays_its_parts_end_to_end_and_never_past_the_track():
+    parts = segments(
+        stacked_markup([(10, "zone-1"), (30, "zone-2"), (35, "zone-3"), (15, "zone-4")])
+    )
+    assert parts == [("zone-1", 0, 10), ("zone-2", 10, 30), ("zone-3", 40, 35), ("zone-4", 75, 15)]
+    # Parts that add up to more than 100 are cut off at the end of the track.
+    over = segments(stacked_markup([(60, "zone-1"), (60, "zone-2"), (60, "zone-3")]))
+    assert over == [("zone-1", 0, 60), ("zone-2", 60, 40), ("zone-3", 100, 0)]
+    assert segments(stacked_markup([])) == []  # no parts: just the empty track
+    assert 'class="bar-track"' in stacked_markup([])
+    assert 'aria-label="a &amp; b"' in stacked_markup([], "a & b")  # the label is escaped
+
+
+def test_shares_never_add_up_to_more_than_a_whole_even_if_a_runs_zone_times_exceed_its_time(
+    client, conn
+):
+    add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)
+    add_run(
+        conn,
+        1,
+        date.today().isoformat(),
+        duration=1000.0,
+        zone1_s=500.0,
+        zone2_s=500.0,
+        zone3_s=500.0,
+        zone4_s=500.0,
+        zone5_s=500.0,
+    )  # 2500 s of zones in a 1000 s run
+    row = zone2_rows(client.get("/").text)[0]
+    assert [plain(c) for c in (row[6], row[7], row[8])] == ["40%", "20%", "40%"]  # of the 2500 s
+    parts = segments(row[5])
+    assert sum(width for _, _, width in parts) <= 100.01 and parts[-1][1] + parts[-1][2] <= 100.01
 
 
 def test_the_zone_colours_are_grey_then_blue_green_orange_and_red_in_both_themes(client):

@@ -8,8 +8,9 @@ The app and the export both turn the stored numbers into ranges here, so they ca
 """
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import date
 
 # The columns that hold a run's boundaries, in order: zone 1 low ... zone 5 low, zone 5 high.
 BOUNDARY_COLUMNS = (
@@ -64,3 +65,48 @@ def ranges_from_boundaries(boundaries: Sequence[int | None]) -> ZoneRanges | Non
 def ranges_of(activity: sqlite3.Row) -> ZoneRanges | None:
     """The zone ranges saved for one activity row, or None when it has none."""
     return ranges_from_boundaries([activity[column] for column in BOUNDARY_COLUMNS])
+
+
+# ---------------------------------------------------------------- when the zones move
+
+# Garmin moves the zones a little as the maximum heart rate it uses changes: across the real runs
+# the boundaries drift by up to 3 beats. A retest moves them by more. When any boundary has moved
+# this far from where the current series began, the shares before and after are not comparable,
+# so the dashboard marks a series break.
+SERIES_BREAK_BPM = 4
+
+
+@dataclass(frozen=True)
+class SeriesBreak:
+    """The first run of a new series of zones."""
+
+    day: date  # the date of that run
+    zone2_before: ZoneRange  # zone 2 in the series that ended
+    zone2_after: ZoneRange  # and in the one that began
+
+
+def boundary_shift(first: ZoneRanges, second: ZoneRanges) -> int:
+    """The biggest move, in beats per minute, of any of the six boundaries between two sets."""
+
+    def edges(ranges: ZoneRanges) -> list[int]:
+        return [*(zone.low_bpm for zone in ranges.zones), ranges.zones[-1].high_bpm]
+
+    return max(abs(a - b) for a, b in zip(edges(first), edges(second), strict=True))
+
+
+def find_series_breaks(runs: Iterable[tuple[date, ZoneRanges]]) -> list[SeriesBreak]:
+    """Where the zones moved by SERIES_BREAK_BPM or more, from runs given oldest first.
+
+    Each run is compared with the first run of the current series, not just with the run before
+    it, so a slow drift of a beat or two at a time is caught once it adds up. Runs without
+    boundaries are not passed in: they say nothing about the zones.
+    """
+    breaks: list[SeriesBreak] = []
+    reference: ZoneRanges | None = None
+    for day, ranges in runs:
+        if reference is None:
+            reference = ranges
+        elif boundary_shift(reference, ranges) >= SERIES_BREAK_BPM:
+            breaks.append(SeriesBreak(day, reference.of(2), ranges.of(2)))
+            reference = ranges
+    return breaks

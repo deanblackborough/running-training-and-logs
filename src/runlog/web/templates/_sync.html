@@ -1,0 +1,23 @@
+{# The Sync now box. While a sync is running it asks for itself again every two seconds, and when
+   the sync has finished the server tells the page to reload so the list shows the new runs. #}
+<div id="sync" class="sync"{% if sync.running %} hx-get="/sync/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <form method="post" action="/sync" hx-post="/sync" hx-target="#sync" hx-swap="outerHTML">
+    <button type="submit" class="secondary"{% if sync.running or not sync.enabled %} disabled{% endif %}>{% if sync.running %}Syncing…{% else %}Sync now{% endif %}</button>
+  </form>
+  <p class="sync-status{% if not sync.running and not sync.note and sync.last and sync.last.status == 'failed' %} error{% else %} hint{% endif %}" role="status">
+    {%- if sync.note -%}
+      {{ sync.note }}
+    {%- elif sync.running -%}
+      Asking Garmin for your last 14 days. This takes a minute or so. <a href="/">Check again</a>
+    {%- elif not sync.enabled -%}
+      No Garmin key is set. Add GARMIN_PERSONAL_API_KEY to .env and restart the app.
+    {%- elif sync.last and sync.last.status == 'failed' -%}
+      Sync failed ({{ sync.last.when }}): {{ sync.last.message }}
+      {%- if sync.last_ok %} Last successful sync: {{ sync.last_ok.when }}.{% endif %}
+    {%- elif sync.last -%}
+      Last synced {{ sync.last.when }}: {{ sync.last.message }}
+    {%- else -%}
+      Not synced from here yet.
+    {%- endif -%}
+  </p>
+</div>

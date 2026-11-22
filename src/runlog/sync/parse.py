@@ -12,6 +12,7 @@ doesn't stop the rest.
 import logging
 import re
 import sqlite3
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -348,18 +349,35 @@ def apply_heart_rate_zones(conn: sqlite3.Connection, store: RawStore) -> int:
 # ---------------------------------------------------------------- the whole raw store
 
 
-def parse_all(conn: sqlite3.Connection, store: RawStore) -> ParseResult:
-    """Parse every activity and wellness day in the raw store into the database."""
+def parse_all(
+    conn: sqlite3.Connection,
+    store: RawStore,
+    *,
+    activity_ids: Collection[int] | None = None,
+    wellness_days: Collection[date] | None = None,
+) -> ParseResult:
+    """Parse every activity and wellness day in the raw store into the database.
+
+    A sync passes the activities and days it has just fetched, so that it doesn't read every FIT
+    file in the store again. Left out, everything is parsed, which is what `runlog parse` does.
+    Garmin's heart rate zones are always applied: that is one small file.
+    """
     result = ParseResult()
 
+    wanted_activities = None if activity_ids is None else set(activity_ids)
     for activity_id in store.activity_ids():
+        if wanted_activities is not None and activity_id not in wanted_activities:
+            continue
         try:
             _parse_activity(conn, store, activity_id, result)
         except (ValueError, OSError, sqlite3.Error) as error:
             result.failures.append(f"activity {activity_id}: {error}")
             log.warning("Activity %s could not be parsed: %s", activity_id, error)
 
+    wanted_days = None if wellness_days is None else set(wellness_days)
     for day in store.wellness_days():
+        if wanted_days is not None and day not in wanted_days:
+            continue
         try:
             row = wellness_row(day, store.read_wellness_day(day))
             with conn:

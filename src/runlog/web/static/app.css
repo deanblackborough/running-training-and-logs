@@ -70,6 +70,16 @@ small, .muted, .hint { color: var(--muted); }
 .site-header a { text-decoration: none; }
 .site-header .brand { font-weight: 700; margin-right: auto; color: var(--text); }
 
+/* ---- the Sync now box, beside the page title ---- */
+.page-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: flex-start; justify-content: space-between; }
+.sync { display: grid; gap: 0.3rem; justify-items: end; text-align: right; max-width: 34rem; margin: 0.25rem 0; }
+.sync form { margin: 0; }
+.sync .sync-status { margin: 0; font-size: 0.875rem; }
+@media (max-width: 40rem) {
+  .sync { justify-items: start; text-align: left; }
+}
+button.secondary:disabled { opacity: 0.6; cursor: default; }
+
 /* ---- run list ---- */
 .filters { display: flex; gap: 0.5rem; margin: 0.5rem 0 1rem; }
 .filters a { padding: 0.35rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; }
@@ -206,12 +216,19 @@ textarea.pack { font: 0.85rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospac
 @media (min-width: 60rem) {
   .totals-tables { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 }
+/* The zone 2 pair has nine columns, so it is one table above the other, each the full width. */
+.totals-tables.stacked { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 60rem) {
+  .totals-tables.stacked { grid-template-columns: minmax(0, 1fr); }
+}
 .totals-table { margin: 0.5rem 0; }
+/* A little less side padding than other tables, so seven columns fit in half the page. */
+.totals-table th, .totals-table td { padding-left: 0.45rem; padding-right: 0.45rem; }
 .totals-table summary { cursor: pointer; font-weight: 600; padding: 0.3rem 0; }
 .totals-table td small { color: var(--muted); }
 
 /* A small bar in a table, drawn as SVG (see _bar.html) so every browser shows the same colours. */
-td.bar-column, th.bar-column { width: 30%; min-width: 3rem; padding-left: 0; padding-right: 0.4rem; }
+td.bar-column, th.bar-column { width: 16%; min-width: 3rem; padding-left: 0; padding-right: 0.4rem; }
 svg.bar { display: block; width: 100%; height: 0.7rem; border-radius: 4px; overflow: hidden; }
 svg.bar .bar-track { fill: var(--border); }
 svg.bar .bar-fill { fill: var(--bar, var(--accent)); }
@@ -220,4 +237,20 @@ svg.bar.zone-2 { --bar: var(--zone-2); }
 svg.bar.zone-3 { --bar: var(--zone-3); }
 svg.bar.zone-4 { --bar: var(--zone-4); }
 svg.bar.zone-5 { --bar: var(--zone-5); }
+/* A bar split into parts (the zone 2 tables): each part is coloured on its own. */
+svg.bar .bar-fill.zone-1 { fill: var(--zone-grey); }
+svg.bar .bar-fill.zone-2 { fill: var(--zone-2); }
+svg.bar .bar-fill.zone-3 { fill: var(--zone-3); }
+svg.bar .bar-fill.zone-4 { fill: var(--zone-4); }
+
+/* The zone 2 tables have nine columns, so they are a little tighter than the others. */
+table.zone2 { font-size: 0.85rem; }
+table.zone2 th, table.zone2 td { padding: 0.35rem 0.45rem; }
+table.zone2 td.bar-column, table.zone2 th.bar-column { width: 24%; min-width: 6rem; padding-left: 0.2rem; }
+table.zone2 td small { font-size: 0.75rem; }
+/* Weeks before the first activity we hold are unknown, not empty. */
+tr.no-data td { color: var(--muted); }
+/* Where the heart rate zones moved: the shares either side are not directly comparable. */
+tr.series-break td { white-space: normal; font-size: 0.8rem; font-style: italic; color: var(--muted); padding: 0.3rem 0.45rem; border-top: 2px dashed var(--zone-4); }
+.zone-hint { margin: 0.25rem 0 1rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

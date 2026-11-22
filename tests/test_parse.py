@@ -659,3 +659,50 @@ def test_parsing_boundaries_never_touches_enrichment_or_the_zone_times(conn, sto
         times_before
     )
     assert conn.execute("SELECT COUNT(*) FROM enrichments").fetchone()[0] == 1
+
+
+# ---------------------------------------------------------------- parsing only part of the store
+
+
+def test_parsing_can_be_limited_to_some_activities(conn, store):
+    for activity_id in (11, 22, 33):
+        save_run(store, activity_id)
+    result = parse_all(conn, store, activity_ids=[11, 33])
+    assert [r[0] for r in conn.execute("SELECT garmin_activity_id FROM activities ORDER BY 1")] == [
+        11,
+        33,
+    ]
+    assert result.activities == 2
+
+
+def test_an_empty_list_of_activities_parses_none(conn, store):
+    save_run(store, 11)
+    assert parse_all(conn, store, activity_ids=[]).activities == 0
+    assert conn.execute("SELECT COUNT(*) FROM activities").fetchone()[0] == 0
+
+
+def test_parsing_can_be_limited_to_some_wellness_days(conn, store):
+    for day in (date(2026, 11, 1), date(2026, 11, 2), date(2026, 11, 3)):
+        store.save_wellness_day(day, make_full_wellness_day(day.isoformat()))
+    result = parse_all(conn, store, wellness_days=[date(2026, 11, 2)])
+    assert [r[0] for r in conn.execute("SELECT date FROM wellness_daily")] == ["2026-11-02"]
+    assert result.wellness_days == 1
+
+
+def test_a_limited_parse_leaves_other_rows_exactly_as_they_were(conn, store):
+    for activity_id in (11, 22):
+        save_run(store, activity_id)
+    parse_all(conn, store)
+    before = table(conn, "activities", "garmin_activity_id")
+    laps_before = table(conn, "laps", "id")
+    save_run(store, 11, activityName="Renamed")
+    parse_all(conn, store, activity_ids=[11])
+    after = table(conn, "activities", "garmin_activity_id")
+    assert after[1] == before[1]  # activity 22 was not touched
+    assert after[0] != before[0] and table(conn, "laps", "id") == laps_before
+
+
+def test_without_a_limit_everything_is_still_parsed(conn, store):
+    for activity_id in (11, 22):
+        save_run(store, activity_id)
+    assert parse_all(conn, store).activities == 2
