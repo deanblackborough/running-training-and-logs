@@ -2,7 +2,7 @@
 {% from "_bar.html" import bar %}
 {% block title %}{{ view.title }} · runlog{% endblock %}
 {% block content %}
-  <p class="back"><a href="/">← All runs</a></p>
+  <p class="back"><a href="{{ back.url }}">{{ back.label }}</a></p>
 
   <header class="run-header">
     <h1 id="run-title">{{ view.title }}</h1>
@@ -23,20 +23,20 @@
     <h2>Time in heart rate zones</h2>
     <div class="table-wrap">
       <table class="zones">
-        <thead><tr><th>Zone</th>{% if zones_have_ranges %}<th>Heart rate</th>{% endif %}<th class="bar-column"><span class="visually-hidden">Share of the run</span></th><th>Time</th><th>Share</th></tr></thead>
+        <thead><tr><th>Zone</th>{% if zones_have_ranges %}<th>Heart rate</th>{% endif %}<th class="bar-column"><span class="visually-hidden">Share of the time with a heart rate reading</span></th><th>Time</th><th>Share</th></tr></thead>
         <tbody>
           {% for zone in zones %}
-            <tr{% if zone.label == 'Below zone 1' %} class="partial" title="The rest of the run: below zone 1, or with no heart rate reading"{% endif %}>
+            <tr{% if zone.key in ('below', 'none') %} class="partial"{% endif %}{% if zone.note %} title="{{ zone.note }}"{% endif %}>
               <td>{{ zone.label }}</td>
               {% if zones_have_ranges %}<td>{{ zone.heart_rate }}</td>{% endif %}
-              <td class="bar-column">{{ bar(zone.seconds, zone.total, zone.share ~ " of the run", "zone-" ~ zone.key) }}</td>
+              <td class="bar-column">{{ bar(zone.seconds, zone.total, zone.share ~ " of the time with a heart rate reading" if zone.key != 'none' else "No heart rate reading", "zone-" ~ zone.key) }}</td>
               <td>{{ zone.time }}</td><td>{{ zone.share }}</td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-    <p class="hint">The zones are the ones your watch had set on the day of the run{% if zones_have_ranges %}, so the heart rates can differ a few beats from other runs{% else %}. This run has no saved heart rate ranges{% endif %}.</p>
+    <p class="hint">Easy is everything below the top of zone 2: below zone 1, zone 1 and zone 2. The zones are the ones your watch had set on the day of the run{% if zones_have_ranges %}, so the heart rates can differ a few beats from other runs{% else %}. This run has no saved heart rate ranges{% endif %}.</p>
   {% endif %}
 
   {% if laps %}

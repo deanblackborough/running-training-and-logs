@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
@@ -21,6 +21,8 @@ from runlog.export import (
     available_prompts,
     build_pack,
     check_choice,
+    dashboard_data,
+    dashboard_render,
     load_prompt,
     render_json,
     render_markdown,
@@ -42,6 +44,29 @@ TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 
 NEEDS_UPDATE = "The database needs updating after an upgrade. Run: runlog init-db"
+
+# The list of runs behind a week, month or year takes two dates. Anything outside these years is
+# a typo, and keeps date arithmetic well away from the ends of the calendar.
+RANGE_YEARS = (1970, 2100)
+
+
+def checked_range(first_text: str, last_text: str) -> tuple[date, date]:
+    """The two dates of a list of runs, or a 400 error that says what is wrong."""
+    try:
+        first, last = date.fromisoformat(first_text), date.fromisoformat(last_text)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="A list of runs needs two dates like 2026-10-01 and 2026-10-31, "
+            "for example /runs?from=2026-10-01&to=2026-10-31.",
+        ) from None
+    if first > last:
+        raise HTTPException(status_code=400, detail="The start date is after the end date.")
+    if not all(RANGE_YEARS[0] <= day.year <= RANGE_YEARS[1] for day in (first, last)):
+        raise HTTPException(
+            status_code=400, detail=f"Choose dates between {RANGE_YEARS[0]} and {RANGE_YEARS[1]}."
+        )
+    return first, last
 
 
 def is_htmx(request: Request) -> bool:
@@ -129,6 +154,44 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             },
         )
 
+    # ------------------------------------------------------------ the runs behind a figure
+
+    @app.get("/runs", response_class=HTMLResponse)
+    def runs_in_range(
+        request: Request,
+        page: int = 1,
+        show: str = "runs",
+        first_text: str = Query("", alias="from"),
+        last_text: str = Query("", alias="to"),
+    ) -> HTMLResponse:
+        """The runs from one date to another, both included: what a row of the tables adds up."""
+        first, last = checked_range(first_text, last_text)
+        show = "all" if show == "all" else "runs"
+        today = date.today()
+        with database() as conn:
+            start = profile.get_enrichment_start_date(conn)
+            result = runs.list_page(
+                conn, page=page, runs_only=show == "runs", start=start, first=first, last=last
+            )
+            summary = dashboard.range_row(conn, first, last, today)
+        base = dashboard.runs_link(first, last)
+        return TEMPLATES.TemplateResponse(
+            request,
+            "runs_range.html",
+            {
+                "rows": result.rows,
+                "page": result.page,
+                "result": result,
+                "show": show,
+                "heading": dashboard.range_heading(first, last, today),
+                "summary": summary,
+                "runs_url": base,
+                "all_url": f"{base}&show=all",
+                "pager_base": f"{base}&",
+                "activity_query": f"?from={first.isoformat()}&to={last.isoformat()}",
+            },
+        )
+
     # ------------------------------------------------------------ sync now
 
     @app.post("/sync", response_class=HTMLResponse)
@@ -163,6 +226,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         submission: enrichment.Submission | None = None,
         message: str | None = None,
         oob: bool = False,
+        back: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Everything the run page and its form need, already turned into display text."""
         activity_id = activity["garmin_activity_id"]
@@ -184,6 +248,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         zone_rows = runs.zone_rows(activity) if is_run else []
         return {
             "view": view,
+            "back": back or {"url": "/", "label": "← All runs"},
             "laps": runs.get_laps(conn, activity_id) if is_run else [],
             "zones": zone_rows,
             "zones_have_ranges": any(zone.heart_rate for zone in zone_rows),
@@ -208,7 +273,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         if is_run:
             stats.append(("Pace", format_pace(activity["distance_m"], activity["duration_s"])))
             stats += runs.run_walk_stats(activity)
-            stats += runs.zone2_stat(activity)
+            stats += runs.easy_stat(activity)
         stats += [
             ("Average heart rate", format_number(activity["avg_hr"])),
             ("Max heart rate", format_number(activity["max_hr"])),
@@ -235,11 +300,26 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         return TEMPLATES.TemplateResponse(request, name, context)
 
     @app.get("/activities/{activity_id}", response_class=HTMLResponse)
-    def run_detail(request: Request, activity_id: int) -> HTMLResponse:
+    def run_detail(
+        request: Request,
+        activity_id: int,
+        first_text: str = Query("", alias="from"),
+        last_text: str = Query("", alias="to"),
+    ) -> HTMLResponse:
+        """One run. Opened from a list of runs, its back link returns to that list."""
+        back = None
+        if first_text and last_text:
+            try:
+                first, last = checked_range(first_text, last_text)
+            except HTTPException:
+                pass  # a bad range only loses the way back, never the run
+            else:
+                heading = dashboard.range_heading(first, last, date.today())
+                back = {"url": dashboard.runs_link(first, last), "label": f"← {heading}"}
         with database() as conn:
             activity = activity_or_404(conn, activity_id)
             return TEMPLATES.TemplateResponse(
-                request, "activity.html", activity_context(conn, activity)
+                request, "activity.html", activity_context(conn, activity, back=back)
             )
 
     @app.post("/activities/{activity_id}/enrichments", response_class=HTMLResponse)
@@ -557,5 +637,88 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         return Response(
             text,
             media_type=f"{media_type}; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # ------------------------------------------------------------ export: dashboard data
+
+    def data_request(params: Mapping[str, str], names: list[str]) -> tuple[Any, ...]:
+        """Check what the Dashboard data form asked for. Raises ValueError with a message."""
+        tables = dashboard_data.check_tables(names)
+        output_format = params.get("format", "md")
+        if output_format not in dashboard_render.FORMATS:
+            raise ValueError("Choose CSV, JSON or Markdown.")
+        kind = params.get("scope", "all")
+        since: date | None = None
+        last: int | None = None
+        if kind == "since":
+            try:
+                since = date.fromisoformat(params.get("since", "").strip())
+            except ValueError:
+                raise ValueError("Enter a date, for example 2026-01-01.") from None
+        elif kind == "last":
+            text = params.get("last", "").strip()
+            last = int(text) if text.isdecimal() else None
+        scope = dashboard_data.Scope(kind, since, last)
+        dashboard_data.check_scope(scope, date.today())
+        return tables, scope, output_format
+
+    def data_download_query(tables: list[str], params: Mapping[str, str]) -> str:
+        """The choice made, as a link's query: only what the chosen scope needs."""
+        pairs = [("table", name) for name in tables] + [("format", params.get("format", "md"))]
+        kind = params.get("scope", "all")
+        pairs.append(("scope", kind))
+        if kind in ("since", "last"):
+            pairs.append((kind, params.get(kind, "")))
+        return urlencode(pairs)
+
+    @app.get("/export/data", response_class=HTMLResponse)
+    def export_data_page(request: Request) -> HTMLResponse:
+        params = request.query_params
+        first_visit = "format" not in params  # nothing chosen yet: offer every table
+        names = list(dashboard_data.TABLES) if first_visit else params.getlist("table")
+        context: dict[str, Any] = {
+            "tables": dashboard_data.TABLES,
+            "selected": names,
+            "format": params.get("format", "md"),
+            "scope": params.get("scope", "all"),
+            "since": params.get("since", ""),
+            "last": params.get("last", "20"),
+            "text": None,
+            "error": None,
+            "download": None,
+            "is_csv": False,
+        }
+        if not first_visit:
+            try:
+                tables, scope, output_format = data_request(params, names)
+                with database() as conn:
+                    data = dashboard_data.build(conn, tables, date.today(), scope)
+                context["download"] = data_download_query(tables, params)
+                context["is_csv"] = output_format == "csv"
+                context["csv_files"] = len(tables)
+                if output_format == "json":
+                    context["text"] = dashboard_render.render_json(data)
+                elif output_format == "md":
+                    context["text"] = dashboard_render.render_markdown(data)
+            except ValueError as error:
+                context["error"] = str(error)
+        return TEMPLATES.TemplateResponse(request, "export_data.html", context)
+
+    @app.get("/export/data/download")
+    def export_data_download(request: Request) -> Response:
+        params = request.query_params
+        try:
+            tables, scope, output_format = data_request(params, params.getlist("table"))
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        with database() as conn:
+            data = dashboard_data.build(conn, tables, date.today(), scope)
+        content, media_type, filename = dashboard_render.render(data, output_format)
+        if media_type != "application/zip":
+            media_type += "; charset=utf-8"
+        return Response(
+            content,
+            media_type=media_type,
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )

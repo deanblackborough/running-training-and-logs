@@ -67,6 +67,62 @@ def ranges_of(activity: sqlite3.Row) -> ZoneRanges | None:
     return ranges_from_boundaries([activity[column] for column in BOUNDARY_COLUMNS])
 
 
+# ---------------------------------------------------------------- time in the zones
+
+
+@dataclass(frozen=True)
+class RunZoneTimes:
+    """How one run's time split between the zones, with "easy" defined once (plan D31).
+
+    Easy is everything below the top of zone 2: the time below zone 1, in zone 1 and in zone 2.
+    A share is a share of the time that had a heart rate reading (`measured_s`), so Easy, zone 3
+    and zones 4 and 5 add up to exactly 100%. Time with no reading at all (a strap that lost
+    contact) is in no zone and in no share: it is never counted as easy.
+    """
+
+    below_s: float  # under the lowest heart rate of zone 1
+    zone_s: tuple[float, ...]  # zones 1 to 5
+    no_reading_s: float  # no heart rate reading. 0 when the exact time below zone 1 is unknown
+    exact: bool  # False: below_s is the leftover of the run, which can also hold a dropout
+
+    @property
+    def measured_s(self) -> float:
+        return self.below_s + sum(self.zone_s)
+
+    @property
+    def easy_s(self) -> float:
+        return self.below_s + self.zone_s[0] + self.zone_s[1]
+
+
+def run_zone_times(
+    duration_s: float | None,
+    zone_seconds: Sequence[float | None],
+    below_zone1_s: float | None,
+) -> RunZoneTimes | None:
+    """A run's time in the zones, or None when the watch gave no zone times.
+
+    With the exact time below zone 1 (from the FIT file) the rest of the run is the time with no
+    reading. Without it, the whole rest of the run counts as below zone 1, as it always did: that
+    is the best that can be said, and the run says so (`exact` is False).
+    """
+    if len(zone_seconds) != 5 or any(value is None for value in zone_seconds):
+        return None
+    in_zones = tuple(float(value) for value in zone_seconds if value is not None)
+    rest = max((duration_s or 0) - sum(in_zones), 0.0)
+    if below_zone1_s is None:
+        return RunZoneTimes(rest, in_zones, 0.0, exact=False)
+    return RunZoneTimes(below_zone1_s, in_zones, max(rest - below_zone1_s, 0.0), exact=True)
+
+
+def run_zone_times_of(activity: sqlite3.Row) -> RunZoneTimes | None:
+    """The zone times of one activity row (needs duration_s, zone1_s to zone5_s, below_zone1_s)."""
+    return run_zone_times(
+        activity["duration_s"],
+        [activity[f"zone{number}_s"] for number in range(1, 6)],
+        activity["below_zone1_s"],
+    )
+
+
 # ---------------------------------------------------------------- when the zones move
 
 # Garmin moves the zones a little as the maximum heart rate it uses changes: across the real runs

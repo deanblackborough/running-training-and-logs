@@ -19,7 +19,7 @@ from typing import Any
 from runlog import enrichment, profile, rollups
 from runlog.enrichment import EnrichmentType
 from runlog.rollups import MIN_STANDING_S, PeriodTotals
-from runlog.zones import BOUNDARY_COLUMNS, ZoneRanges, ranges_of
+from runlog.zones import BOUNDARY_COLUMNS, ZoneRanges, ranges_of, run_zone_times_of
 
 SCHEMA_VERSION = 2  # 2: runs are nested under their week (M5b)
 MAX_WEEKS = 104
@@ -54,8 +54,9 @@ def reading_guide(note_keys: list[str]) -> list[str]:
         "the heart rates each zone covered in brackets (for example Z2 14:20 (123-138)). Both are "
         "as the watch had them set on that run's day. The limits move a few beats over time, so "
         "keep that in mind when comparing zone times between runs. A run with no brackets has no "
-        "saved ranges. The zone boundaries under Athlete are today's. Below Z1 is the rest of the "
-        "run: time below zone 1, or with no heart rate reading.",
+        "saved ranges. The zone boundaries under Athlete are today's. Below Z1 is the time under "
+        "the lowest heart rate of zone 1. Time with no heart rate reading at all (a strap that "
+        "lost contact) is in no zone, and is listed apart where a run has any.",
         "Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts "
         "only the days in this pack.",
         f"Notes means everything the runner adds themselves: {notes}. Feel and effort "
@@ -141,8 +142,10 @@ class RunEntry:
     training_load: float | None
     run_walk: RunWalk | None  # None when the watch gave no split for this run
     zones: list[ZoneTime]  # empty when the watch gave no zone times
-    below_zone1_s: int | None  # the rest of the run, outside the five zones
+    below_zone1_s: int | None  # the time under the lowest heart rate of zone 1
     below_zone1: str | None
+    no_reading_s: int | None  # time with no heart rate reading at all, in no zone
+    no_reading: str | None
     below_zone1_under_bpm: int | None  # the heart rate zone 1 started at that day, if known
     # "recorded": the run has notes (anything but the watch's feel and effort, D25). "not_recorded":
     # it should have, but has none (not the same as zero). "before_notes_started": from before the
@@ -323,6 +326,7 @@ def build_pack(
         "SELECT garmin_activity_id, local_date, distance_m, duration_s, avg_hr, max_hr,"
         " avg_cadence, elev_gain_m, aerobic_training_effect, anaerobic_training_effect,"
         " training_load, watch_feel, watch_rpe, zone1_s, zone2_s, zone3_s, zone4_s, zone5_s,"
+        " below_zone1_s,"
         " run_s, walk_s, stand_s, run_distance_m, walk_distance_m,"
         f" {', '.join(BOUNDARY_COLUMNS)}"
         f" FROM activities WHERE is_run = 1 AND {run_filter} ORDER BY start_time_utc",
@@ -339,7 +343,9 @@ def build_pack(
         watch = _watch_suggestions(row, {entry.key for entry in entries})
         ranges = ranges_of(row)
         zone_times = _zone_times([row[f"zone{number}_s"] for number in range(1, 6)], ranges)
-        below_zone1_s = _below_zone1(zone_times, row["duration_s"])
+        times = run_zone_times_of(row)
+        below_zone1_s = _at_least_a_second(times.below_s if times else None)
+        no_reading_s = _at_least_a_second(times.no_reading_s if times else None)
         runs.append(
             RunEntry(
                 date=row["local_date"],
@@ -360,6 +366,8 @@ def build_pack(
                 zones=zone_times,
                 below_zone1_s=below_zone1_s,
                 below_zone1=None if below_zone1_s is None else _clock(below_zone1_s),
+                no_reading_s=no_reading_s,
+                no_reading=None if no_reading_s is None else _clock(no_reading_s),
                 below_zone1_under_bpm=ranges.below_zone1_under_bpm if ranges else None,
                 notes_status=_notes_status(
                     bool(title) or any(enrichment.is_note_key(entry.key) for entry in entries),
@@ -514,12 +522,12 @@ def _zone_times(seconds: list[float | None], ranges: ZoneRanges | None = None) -
     ]
 
 
-def _below_zone1(zones: list[ZoneTime], duration_s: float | None) -> int | None:
-    """The rest of the run, outside the five zones. None when it is under a second or unknown."""
-    if not zones or duration_s is None:
+def _at_least_a_second(seconds: float | None) -> int | None:
+    """Whole seconds, or None when there is nothing to say: unknown, or under a second."""
+    if seconds is None:
         return None
-    rest = round(duration_s - sum(zone.seconds for zone in zones))
-    return rest if rest >= 1 else None
+    whole = round(seconds)
+    return whole if whole >= 1 else None
 
 
 def _run_walk(row: sqlite3.Row | PeriodTotals) -> RunWalk | None:

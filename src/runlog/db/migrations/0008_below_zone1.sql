@@ -1,0 +1,12 @@
+-- The exact time below zone 1 for each run (plan M6b, "Time easy").
+--
+-- Until now "below zone 1" was worked out as what was left of the run's time after the five zones.
+-- That leftover also holds any time with no heart rate reading at all (a strap that lost contact),
+-- so a dropout would have counted as easy running. The FIT file's time-in-zone record, already
+-- downloaded, has the exact figure: seven numbers, the time below zone 1, then zones 1 to 5, then
+-- the time above zone 5. `parse` keeps the first one here, but only when that record's zones
+-- agree with Garmin's own list entry (zone1_s to zone5_s), where zone 5 includes the time above it.
+--
+-- NULL means "no exact figure": readers then fall back to the leftover, as before. It is never
+-- filled in with a guess.
+ALTER TABLE activities ADD COLUMN below_zone1_s REAL;

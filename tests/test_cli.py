@@ -19,7 +19,7 @@ def test_init_db_creates_the_database(data_dir, capsys):
     assert main(["init-db"]) == 0
     assert (data_dir / "runlog.db").exists()
     output = capsys.readouterr().out
-    assert "Applied 7 migration(s)" in output
+    assert "Applied 8 migration(s)" in output
     assert str(data_dir / "runlog.db") in output
 
 
@@ -205,7 +205,15 @@ def test_export_can_print_json(logged, capsys):
     assert main(["export", "--format", "json", "--weeks", "4"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["selection"] == {"kind": "weeks", "label": "last 4 weeks"}
-    assert len(data["weeks"]) == 4
+    # --weeks is a rolling window of 28 days ending today, so it touches four Monday-to-Sunday
+    # weeks only on a Sunday and five on every other day (the first one is partial).
+    from datetime import date, timedelta
+
+    from runlog.rollups import monday_of
+
+    today = date.today()
+    touched = (monday_of(today) - monday_of(today - timedelta(days=27))).days // 7 + 1
+    assert len(data["weeks"]) == touched
     assert sum(len(week["runs"]) for week in data["weeks"]) == 1
 
 

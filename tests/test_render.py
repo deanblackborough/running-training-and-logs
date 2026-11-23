@@ -397,7 +397,8 @@ def test_the_reading_guide_explains_zones_walking_weeks_and_climb(busy_week):
     assert "as the watch had them set on that run's day" in busy_week
     assert "The zone boundaries under Athlete are today's" in busy_week
     assert "leaves the walking out" in busy_week
-    assert "Below Z1 is the rest of the run" in busy_week
+    assert "Below Z1 is the time under the lowest heart rate of zone 1" in busy_week
+    assert "Time with no heart rate reading at all" in busy_week
     assert "Weeks run Monday to Sunday" in busy_week
 
 
@@ -757,3 +758,16 @@ def test_the_runners_text_never_pulls_garmins_names_into_the_pack(conn):
     make_training_log(conn)
     text = render_markdown(with_about(conn, about_me="Hello.", current_phase="base"))
     assert GARMIN_NAME not in text
+
+
+def test_a_dropout_is_listed_apart_from_the_time_below_zone_1(conn):
+    from seed import add_run as seeded_run
+
+    seeded_run(conn, 1, "2026-11-19", duration=2830.0, below_zone1_s=20.0, zone1_s=130.0,
+               zone2_s=860.0, zone3_s=1205.0, zone4_s=510.0, zone5_s=45.0)  # fmt: skip
+    pack = build_pack(conn, weeks=2, today=THURSDAY)
+    text = render_markdown(pack)
+    assert "(0:20 below Z1)" in text and "(1:00 with no heart rate reading)" in text
+    data = json.loads(render_json(pack))
+    run = data["weeks"][-1]["runs"][0]
+    assert (run["below_zone1_s"], run["no_reading_s"], run["no_reading"]) == (20, 60, "1:00")

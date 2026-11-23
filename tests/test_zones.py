@@ -10,6 +10,7 @@ from runlog.zones import (
     find_series_breaks,
     ranges_from_boundaries,
     ranges_of,
+    run_zone_times,
 )
 
 
@@ -122,3 +123,58 @@ def test_after_a_break_the_new_zones_are_the_reference_for_the_next_one():
             (date(2026, 4, 1), newer)]  # fmt: skip
     assert [found.day for found in find_series_breaks(runs)] == [date(2026, 2, 1), date(2026, 4, 1)]
     assert isinstance(find_series_breaks(runs)[0], SeriesBreak)
+
+
+# ---------------------------------------------------------------- time in the zones, and "easy" (D31)
+
+FIVE = (224.0, 900.0, 1545.0, 46.0, 0.0)
+
+
+def test_easy_is_everything_below_the_top_of_zone_2():
+    times = run_zone_times(2750.0, FIVE, 9.0)
+    assert times is not None
+    assert times.easy_s == 9.0 + 224.0 + 900.0  # below zone 1, zone 1 and zone 2, not zone 3
+
+
+def test_with_the_exact_figure_the_rest_of_the_run_is_time_with_no_reading():
+    times = run_zone_times(2900.0, FIVE, 9.0)  # 2715 s in the zones and 9 below: 176 s missing
+    assert times is not None and times.exact
+    assert (times.below_s, times.no_reading_s) == (9.0, 176.0)
+    assert times.measured_s == 2724.0  # the dropout is in no share
+
+
+def test_a_dropout_is_never_counted_as_easy():
+    with_dropout = run_zone_times(2900.0, FIVE, 9.0)
+    without = run_zone_times(2724.0, FIVE, 9.0)
+    assert with_dropout is not None and without is not None
+    assert with_dropout.easy_s == without.easy_s  # 176 more seconds of run, not one more of easy
+    assert with_dropout.measured_s == without.measured_s
+
+
+def test_without_the_exact_figure_the_whole_rest_counts_as_below_zone_1():
+    times = run_zone_times(2900.0, FIVE, None)
+    assert times is not None and not times.exact
+    assert times.below_s == 185.0
+    assert times.no_reading_s == 0.0  # it can't tell a dropout from slow running
+    assert times.measured_s == 2900.0  # so the shares are of the whole run, as they always were
+
+
+def test_easy_zone_3_and_zones_4_and_up_always_add_up_to_the_whole():
+    for exact in (None, 9.0):
+        times = run_zone_times(3000.0, FIVE, exact)
+        assert times is not None
+        rest = times.measured_s - times.easy_s - times.zone_s[2] - times.zone_s[3] - times.zone_s[4]
+        assert rest == 0.0
+
+
+def test_no_zone_times_means_no_result():
+    assert run_zone_times(2700.0, (None, None, None, None, None), 9.0) is None
+    assert run_zone_times(2700.0, (1.0, 2.0, None, 4.0, 5.0), 9.0) is None
+    assert run_zone_times(2700.0, (1.0, 2.0), 9.0) is None
+
+
+def test_zones_that_add_up_to_more_than_the_run_leave_no_negative_rest():
+    times = run_zone_times(1000.0, FIVE, None)  # the zones add up to 2715 s
+    assert times is not None
+    assert (times.below_s, times.no_reading_s) == (0.0, 0.0)
+    assert times.measured_s == sum(FIVE)

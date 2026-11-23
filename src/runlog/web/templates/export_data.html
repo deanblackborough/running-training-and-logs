@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Dashboard data · runlog{% endblock %}
+{% block content %}
+  <h1>Export</h1>
+  <nav class="filters" aria-label="What to export">
+    <a href="/export">Training pack for Claude</a>
+    <a href="/export/data" aria-current="true">Dashboard data</a>
+  </nav>
+  <p class="lead">The tables from the main page as numbers, for a spreadsheet or to paste into Claude. They cover
+    your whole history, not just the twelve rows the page shows.</p>
+  <p class="note">Only totals leave the database: no names, places, ids, GPS data or notes.</p>
+
+  <form method="get" action="/export/data" class="type-form export-options">
+    <fieldset class="field">
+      <legend>Tables</legend>
+      <div class="choices-list">
+        {% for name, title in tables.items() %}
+          <label class="check"><input type="checkbox" name="table" value="{{ name }}"{% if name in selected %} checked{% endif %}> {{ title }}</label>
+        {% endfor %}
+      </div>
+      <p class="hint">Zone changes lists each time your heart rate zones moved, so the zone shares either side of a change can be told apart.</p>
+    </fieldset>
+
+    <fieldset class="field export-choice">
+      <legend>How much history</legend>
+      <div class="pick">
+        <input type="radio" id="scope-all" name="scope" value="all"{% if scope == 'all' %} checked{% endif %}>
+        <label for="scope-all">The whole history</label>
+      </div>
+      <div class="pick">
+        <input type="radio" id="scope-since" name="scope" value="since"{% if scope == 'since' %} checked{% endif %}>
+        <label for="scope-since">Everything since</label>
+        <input type="date" name="since" value="{{ since }}" aria-label="Start date">
+      </div>
+      <div class="pick">
+        <input type="radio" id="scope-last" name="scope" value="last"{% if scope == 'last' %} checked{% endif %}>
+        <label for="scope-last">Only the last</label>
+        <input class="short" name="last" inputmode="numeric" value="{{ last }}" aria-label="How many periods">
+        <span>weeks, months or years in each table</span>
+      </div>
+    </fieldset>
+
+    <div class="fields-grid">
+      <label>Format
+        <select name="format">
+          <option value="md"{% if format == 'md' %} selected{% endif %}>Markdown (for Claude)</option>
+          <option value="json"{% if format == 'json' %} selected{% endif %}>JSON</option>
+          <option value="csv"{% if format == 'csv' %} selected{% endif %}>CSV (spreadsheet)</option>
+        </select>
+      </label>
+    </div>
+    <button type="submit" class="secondary">Show</button>
+  </form>
+  <script src="/static/export-choice.js" defer></script>
+
+  {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+
+  {% if download %}
+    <div class="export-actions">
+      {% if text %}<button type="button" id="copy-pack" class="primary">Copy to clipboard</button>{% endif %}
+      <a href="/export/data/download?{{ download | e }}">Download as a file{% if is_csv and csv_files > 1 %} (a zip with a CSV file for each table){% endif %}</a>
+      <span id="copy-status" role="status"></span>
+    </div>
+    {% if text %}
+      <textarea id="pack-text" class="pack" readonly rows="28" aria-label="The dashboard data">{{ text }}</textarea>
+      <script src="/static/copy.js" defer></script>
+    {% else %}
+      <p class="muted">CSV is for a spreadsheet, so there is no preview: download the file.</p>
+    {% endif %}
+  {% endif %}
+{% endblock %}

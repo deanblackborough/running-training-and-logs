@@ -277,6 +277,20 @@ def test_a_run_whose_zones_fill_it_exactly_has_nothing_below_zone_1(conn):
     assert (run.below_zone1_s, run.below_zone1) == (None, None)
 
 
+def test_with_the_exact_time_below_zone_1_the_pack_says_so_and_lists_the_dropout_apart(conn):
+    # 2750 s in the five zones and 20 s exactly below zone 1: the other 60 s had no reading.
+    add_run(conn, 1, "2026-11-20", duration=2830.0, below_zone1_s=20.0, **ZONES)
+    run = build_pack(conn, weeks=4, today=TODAY).runs[0]
+    assert (run.below_zone1_s, run.below_zone1) == (20, "0:20")
+    assert (run.no_reading_s, run.no_reading) == (60, "1:00")
+
+
+def test_without_the_exact_figure_nothing_is_said_about_a_dropout(conn):
+    add_run(conn, 1, "2026-11-20", duration=2830.0, **ZONES)
+    run = build_pack(conn, weeks=4, today=TODAY).runs[0]
+    assert (run.below_zone1_s, run.no_reading_s, run.no_reading) == (80, None, None)
+
+
 def test_a_run_with_no_zone_times_has_none_not_five_zeros(conn):
     add_run(conn, 1, "2026-11-20")
     run = build_pack(conn, weeks=4, today=TODAY).runs[0]

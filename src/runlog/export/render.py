@@ -274,6 +274,8 @@ def _run_lines(run: RunEntry, notes_label: str) -> list[str]:
                 else ""
             )
             text += f" ({run.below_zone1} below Z1{under})"
+        if run.no_reading:
+            text += f" ({run.no_reading} with no heart rate reading)"
         lines.append(f"Zones: {text}")
 
     parts = [_rating_text(entry) for entry in run.entries]

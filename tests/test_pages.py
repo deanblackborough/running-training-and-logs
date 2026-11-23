@@ -224,10 +224,11 @@ def test_the_main_page_shows_this_and_last_week_and_month(client, conn):
     add_run(conn, 1, today.isoformat(), distance=8000.0, duration=2700.0)
     add_run(conn, 2, (week_of(today) - timedelta(days=3)).isoformat(), distance=5000.0)
     text = client.get("/").text
-    for heading in ("This week", "Last week", "This month", "Last month"):
+    for heading in ("This week", "Last week", "This month", "Last month", "This year", "Last year"):
         assert heading in text, heading
     assert "8.0 km" in text  # today's run, this week
     assert "<summary>Weeks</summary>" in text and "<summary>Months</summary>" in text
+    assert "<summary>Years</summary>" not in text  # the years are an Easy table now
     # Both tables start open (side by side on a laptop). Only a narrow screen closes the months.
     assert '<details class="totals-table" open>\n          <summary>Weeks' in text
     assert (
@@ -238,33 +239,40 @@ def test_the_main_page_shows_this_and_last_week_and_month(client, conn):
     assert "<meter" not in text
 
 
-def test_the_zone_2_tables_come_below_the_weeks_and_months_tables_and_line_up_with_them(
-    client, conn
-):
+def test_the_easy_tables_come_below_the_weeks_and_months_tables_and_line_up_with_them(client, conn):
     add_run(conn, 1, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
     text = client.get("/").text
     summaries = re.findall(r"<summary>([^<]+)</summary>", text)
-    assert summaries == ["Weeks", "Months", "Zone 2, last 12 weeks", "Zone 2, last 12 months"]
+    assert summaries == [
+        "Weeks",
+        "Months",
+        "Easy, last 12 weeks",
+        "Easy, last 12 months",
+        "Easy, by year",
+    ]
+    assert "Zone 2" not in " ".join(summaries)  # the tables say what they are: easy
     tables = re.findall(r"<table[^>]*>.*?</table>", text, re.S)
-    plain = [t for t in tables if 'class="zone2"' not in t and 'class="zones"' not in t]
-    zone2 = [t for t in tables if 'class="zone2"' in t]
-    assert len(zone2) == 2
-    for table in (*plain, *zone2):
+    plain_tables = [t for t in tables if 'class="easy"' not in t and 'class="zones"' not in t]
+    easy = [t for t in tables if 'class="easy"' in t]
+    assert len(plain_tables) == 2 and len(easy) == 3
+    for table in (*plain_tables, *easy[:2]):
         assert table.count("<tr") - 1 == 12, table[:60]  # twelve rows under the header, each
-    # Two pairs. The first sits side by side on a laptop. The zone 2 pair has nine columns, which
-    # don't fit in half the page, so it is stacked. On a phone the months of each pair start closed.
+    assert easy[2].count("<tr") - 1 == 1  # by year: one year, the one the run is in
+    # The weeks and months sit side by side on a laptop. The three Easy tables have eight columns,
+    # which don't fit in half the page, so they are stacked. On a phone the months and the years
+    # start closed.
     assert text.count('<div class="totals-tables">') == 1
     assert text.count('<div class="totals-tables stacked">') == 1
-    assert text.count("data-closed-on-narrow") == 2
-    assert text.index("Zone 2, last 12 weeks") > text.index("<summary>Months</summary>")
+    assert text.count("data-closed-on-narrow") == 3
+    assert text.index("Easy, last 12 weeks") > text.index("<summary>Months</summary>")
 
 
-def zone2_rows(text, table_number=0, with_breaks=False):
-    """The rows of a zone 2 table (0 is the weeks, 1 the months) as lists of cells, header left out.
+def easy_rows(text, table_number=0, with_breaks=False):
+    """The rows of an Easy table (0 the weeks, 1 the months, 2 the years) as lists of cells.
 
     The marker rows that say the zones changed are left out unless `with_breaks` is true.
     """
-    table = re.findall(r'<table class="zone2">.*?</table>', text, re.S)[table_number]
+    table = re.findall(r'<table class="easy">.*?</table>', text, re.S)[table_number]
     body = re.search(r"<tbody>(.*?)</tbody>", table, re.S).group(1)
     rows = re.findall(r"<tr(?: [^>]*)?>.*?</tr>", body, re.S)
     if not with_breaks:
@@ -286,27 +294,27 @@ def segments(cell):
     ]
 
 
-def test_each_zone_2_row_shows_runs_distance_run_time_zone_2_and_the_mix(client, conn):
+def test_each_easy_row_shows_runs_distance_run_time_time_easy_and_the_mix(client, conn):
     add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)  # the data starts long ago
     add_run(conn, 1, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
     text = client.get("/").text
     assert re.search(
-        r"<th>Week</th><th>Runs</th><th>Distance</th><th>Run time</th><th>Zone 2</th>"
-        r'<th class="bar-column">.*?</th><th title="Zones 1 and 2 together">Easy</th>'
-        r'<th title="Zone 3">Z3</th><th title="Zones 4 and 5 together">Z4\+</th>',
+        r"<th>Week</th><th>Runs</th><th>Distance</th><th>Run time</th>"
+        r'<th title="Everything below the top of zone 2[^"]*">Easy</th>'
+        r'<th class="bar-column">.*?</th><th title="Zone 3">Z3</th>'
+        r'<th title="Zones 4 and 5 together">Z4\+</th>',
         text,
         re.S,
     )
     assert "Total time" not in text  # it is the run time: cycling is never in it
-    rows = zone2_rows(text)
+    easy_table = re.findall(r'<table class="easy">.*?</table>', text, re.S)[0]
+    assert ">Zone 2<" not in easy_table  # the column says Easy, which is what it is
+    rows = easy_rows(text)
     assert len(rows) == 12
     this_week = rows[0]
-    assert [plain(c) for c in this_week[1:5]] == ["1", "8.0 km", "47:10", "14:20 (30%)"]
-    assert [plain(c) for c in this_week[6:9]] == [
-        "35%",
-        "43%",
-        "20%",
-    ]  # easy, zone 3, zones 4 and up
+    # 80 s below zone 1, 130 s in zone 1 and 860 s in zone 2 make 17:50, 38% of the run.
+    assert [plain(c) for c in this_week[1:5]] == ["1", "8.0 km", "47:10", "17:50 (38%)"]
+    assert [plain(c) for c in this_week[6:8]] == ["43%", "20%"]  # zone 3, zones 4 and up
     # One bar split into grey, blue, green and orange, each part starting where the last one ended.
     parts = segments(this_week[5])
     assert [tone for tone, _, _ in parts] == ["zone-1", "zone-2", "zone-3", "zone-4"]
@@ -315,25 +323,25 @@ def test_each_zone_2_row_shows_runs_distance_run_time_zone_2_and_the_mix(client,
     )
     assert parts[1][2] == pytest.approx(
         860 / 2830 * 100, abs=0.02
-    )  # zone 2: 860 of the run's 2830 s
+    )  # the blue part is zone 2: 860 of the run's 2830 s
     assert parts[-1][1] + parts[-1][2] <= 100.01
-    assert 'aria-label="Easy 35% (zone 2 30%), zone 3 43%, zones 4 and 5 20%"' in this_week[5]
+    assert 'aria-label="Easy 38%, zone 3 43%, zones 4 and 5 20%"' in this_week[5]
 
 
 def test_a_week_where_only_some_runs_have_zone_times_says_so_beside_its_name(client, conn):
     add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)
     add_run(conn, 1, date.today().isoformat(), duration=2830.0, **ZONES)
     add_run(conn, 2, date.today().isoformat(), duration=3000.0)
-    row = zone2_rows(client.get("/").text)[0]
+    row = easy_rows(client.get("/").text)[0]
     assert "(1 of 2 runs)" in plain(row[0])
-    assert plain(row[4]) == "14:20 (30%)"  # the share is of the run that has zone times
+    assert plain(row[4]) == "17:50 (38%)"  # the share is of the run that has zone times
 
 
 def test_a_week_with_no_data_looks_different_from_a_week_with_no_runs(client, conn):
     first = date.today() - timedelta(days=30)
     add_run(conn, 1, first.isoformat())
     text = client.get("/").text
-    rows = zone2_rows(text)
+    rows = easy_rows(text)
     weeks = [(plain(r[0]), plain(r[1]), plain(r[2])) for r in rows]
     no_data = [w for w in weeks if "no data" in w[0]]
     quiet = [w for w in weeks if w[1] == "0"]
@@ -360,18 +368,24 @@ def test_the_weeks_and_months_tables_mark_no_data_in_their_own_rows(client, conn
     )
 
 
-def test_every_no_data_row_is_muted_in_all_four_tables_and_no_other_row_is(client, conn):
-    add_run(conn, 1, (date.today() - timedelta(days=30)).isoformat())
+def test_every_no_data_row_is_muted_in_every_table_and_no_other_row_is(client, conn):
+    first = date.today() - timedelta(days=30)
+    add_run(conn, 1, first.isoformat())
     text = client.get("/").text
     tables = re.findall(r"<table(?: [^>]*)?>.*?</table>", text, re.S)
-    assert len(tables) == 4
+    assert len(tables) == 5
     for table in tables:
         body = re.search(r"<tbody>(.*?)</tbody>", table, re.S).group(1)
         rows = re.findall(r"<tr( [^>]*)?>(.*?)</tr>", body, re.S)
-        assert len(rows) == 12
         flagged = [("no-data" in (attrs or "")) for attrs, _ in rows]
         said_so = ["(no data)" in plain(cells) for _, cells in rows]
-        assert flagged == said_so and any(flagged), table[:60]
+        if "<th>Year</th>" in table:
+            # The years start with the first run's year, so none of them comes before our data.
+            assert len(rows) == date.today().year - first.year + 1
+            assert not any(flagged) and not any(said_so)
+        else:
+            assert len(rows) == 12
+            assert flagged == said_so and any(flagged), table[:60]
 
 
 def test_a_retest_shows_a_marker_row_under_the_period_it_happened_in(client, conn):
@@ -387,15 +401,19 @@ def test_a_retest_shows_a_marker_row_under_the_period_it_happened_in(client, con
         conn, 2, (date.today() - timedelta(days=2)).isoformat(), duration=2830.0, **ZONES, **new
     )
     text = client.get("/").text
-    markers = re.findall(r'<tr class="series-break"><td colspan="9">(.*?)</td></tr>', text, re.S)
+    markers = re.findall(r'<tr class="series-break"><td colspan="8">(.*?)</td></tr>', text, re.S)
     assert markers, "no marker row"
-    assert all("zone 2 was 123–138 bpm, now 130–145 bpm" in plain(m) for m in markers)
+    assert all("easy ran up to 138 bpm, now up to 145 bpm" in plain(m) for m in markers)
     assert all("Shares either side of this line use different zones." in plain(m) for m in markers)
-    assert len(markers) == 2  # one under a week, one under a month
+    assert len(markers) == 3  # one under a week, one under a month and one under the year
     # The marker row is an extra row, not a week or month: each table still has twelve of those.
     for table in (0, 1):
-        assert len(zone2_rows(text, table)) == 12
-        assert len(zone2_rows(text, table, with_breaks=True)) == 13
+        assert len(easy_rows(text, table)) == 12
+        assert len(easy_rows(text, table, with_breaks=True)) == 13
+    # From the year of the first run, 20 days ago (not from the walk in 2020: no running then).
+    years = date.today().year - (date.today() - timedelta(days=20)).year + 1
+    assert len(easy_rows(text, 2)) == years
+    assert len(easy_rows(text, 2, with_breaks=True)) == years + 1
     assert "border-top: 2px dashed var(--zone-4)" in client.get("/static/app.css").text
 
 
@@ -408,28 +426,35 @@ def test_no_marker_when_the_zones_have_not_moved(client, conn):
 def test_the_page_says_zone_2_is_not_a_target(client, conn):
     add_run(conn, 1, date.today().isoformat(), **ZONES)
     text = client.get("/").text
-    assert "Zone 3 is useful base work too, so zone 2 on its own is not a target." in text
-    assert "Easy is zones 1 and 2 together." in text
+    assert "Zone 3 is useful base work too, so a high share of easy is not a target." in text
+    assert "Easy is everything below the top of zone 2: below zone 1, zone 1 and zone 2." in text
     assert "cycling and other activities left out" in text
 
 
-def test_the_main_page_has_eight_tiles_with_zone_2_and_climb_in_the_second_row(client, conn):
+def test_the_main_page_has_six_distance_tiles_then_easy_and_climb(client, conn):
     today = date.today()
     add_run(conn, 1, today.isoformat(), distance=8000.0, duration=2830.0, elev_gain_m=52.0, **ZONES)
     text = client.get("/").text
     tiles = re.findall(
         r'<div class="tile">\s*<h2>(.*?)</h2>\s*<p class="big">(.*?)</p>', text, re.S
     )
-    titles = [re.sub(r"\s*<small>.*?</small>", "", title).strip() for title, _ in tiles]
+    titles = [
+        re.sub(r"<[^>]+>", "", re.sub(r"\s*<small>.*?</small>", "", title)).strip()
+        for title, _ in tiles
+    ]
     assert titles == [
-        "This week", "Last week", "This month", "Last month",
-        "Zone 2, this month", "Zone 2, last month", "Climb, this month", "Climb, last month",
+        "This week", "Last week", "This month", "Last month", "This year", "Last year",
+        "Easy, this month", "Easy, last month", "Climb, this month", "Climb, last month",
     ]  # fmt: skip
+    assert text.count('<div class="tiles tiles-distance">') == 1  # six boxes in the first row
+    assert text.count('<div class="tiles tiles-metrics">') == 1  # four in the second
     values = dict(zip(titles, [value for _, value in tiles], strict=True))
-    assert values["Zone 2, this month"] == "14:20"  # a time
+    assert values["Easy, this month"] == "17:50"  # a time
     assert values["Climb, this month"] == "52 m"
-    assert values["Zone 2, last month"] == values["Climb, last month"] == "–"
-    assert "grid-template-columns: repeat(4, minmax(0, 1fr))" in client.get("/static/app.css").text
+    assert values["Easy, last month"] == values["Climb, last month"] == "–"
+    css = client.get("/static/app.css").text
+    assert "grid-template-columns: repeat(4, minmax(0, 1fr))" in css  # the easy and climb row
+    assert "grid-template-columns: repeat(6, minmax(0, 1fr))" in css  # the six distance boxes
 
 
 def test_the_tables_share_a_row_and_a_small_script_closes_the_months_on_a_phone(client, conn):
@@ -471,7 +496,9 @@ def test_the_totals_count_runs_and_not_other_activities(client, conn):
     add_run(conn, 1, today, distance=8000.0)
     add_run(conn, 2, today, type_key="indoor_cycling", is_run=0, distance=40000.0, duration=1800.0)
     text = client.get("/").text
-    tile = re.search(r'<div class="tile">\s*<h2>This week.*?</div>', text, re.S).group(0)
+    tile = re.search(
+        r'<div class="tile">\s*<h2>(?:<a [^>]*>)?This week.*?</div>', text, re.S
+    ).group(0)
     assert "8.0 km" in tile and "40.0 km" not in tile
     assert "1 other · 30:00" in tile  # cross-training time is shown, separately
 
@@ -489,7 +516,9 @@ def test_the_totals_follow_the_runs_even_when_all_activities_are_listed(client, 
     add_run(conn, 2, date.today().isoformat(), type_key="walking", is_run=0, distance=3000.0)
     text = client.get("/?show=all").text
     assert 'class="totals"' in text
-    tile = re.search(r'<div class="tile">\s*<h2>This week.*?</div>', text, re.S).group(0)
+    tile = re.search(
+        r'<div class="tile">\s*<h2>(?:<a [^>]*>)?This week.*?</div>', text, re.S
+    ).group(0)
     assert "8.0 km" in tile and "11.0 km" not in tile
 
 
@@ -671,7 +700,8 @@ def test_the_zone_bars_are_scaled_to_the_whole_run_and_each_zone_has_its_own_col
         ("zone-4", 18.02),
         ("zone-5", 1.59),
     ]
-    assert 'aria-label="43% of the run"' in text  # what a screen reader says for a bar
+    # What a screen reader says for a bar: of the time with a heart rate reading.
+    assert 'aria-label="43% of the time with a heart rate reading"' in text
     assert "<meter" not in text  # drawn as SVG: a meter's colours are ignored by some browsers
 
 
@@ -734,8 +764,10 @@ def test_shares_never_add_up_to_more_than_a_whole_even_if_a_runs_zone_times_exce
         zone4_s=500.0,
         zone5_s=500.0,
     )  # 2500 s of zones in a 1000 s run
-    row = zone2_rows(client.get("/").text)[0]
-    assert [plain(c) for c in (row[6], row[7], row[8])] == ["40%", "20%", "40%"]  # of the 2500 s
+    row = easy_rows(client.get("/").text)[0]
+    # Of the 2500 s: easy is zones 1 and 2, 1000 s or 16:40, 40%; zone 3 20%; zones 4 and up 40%.
+    assert plain(row[4]) == "16:40 (40%)"
+    assert [plain(row[6]), plain(row[7])] == ["20%", "40%"]
     parts = segments(row[5])
     assert sum(width for _, _, width in parts) <= 100.01 and parts[-1][1] + parts[-1][2] <= 100.01
 
@@ -782,26 +814,58 @@ def stat_labels(text):
     return re.findall(r"<dt>([^<]+)</dt>", text)
 
 
-def test_a_run_has_a_time_in_zone_2_stat_among_the_numbers_at_the_top(client, conn):
+def test_a_run_has_a_time_easy_stat_among_the_numbers_at_the_top(client, conn):
     add_run(conn, 1, duration=2830.0, run_s=2480.0, walk_s=350.0, stand_s=0.0,
             run_distance_m=7800.0, **ZONES)  # fmt: skip
     text = client.get("/activities/1").text
-    assert "<div><dt>Time in zone 2</dt><dd>14:20 (30%)</dd></div>" in text
+    # Everything below the top of zone 2: 1:20 below zone 1, 2:10 in zone 1 and 14:20 in zone 2.
+    assert "<div><dt>Time easy</dt><dd>17:50 (38%)</dd></div>" in text
+    assert "Time in zone 2" not in text  # the zones table still has zone 2 on its own
     labels = stat_labels(text)
     assert (
         labels.index("Walking time")
-        < labels.index("Time in zone 2")
+        < labels.index("Time easy")
         < labels.index("Average heart rate")
     )
-    # It is the same figure as the zones table.
+    # It is the three rows of the zones table added up.
+    assert ("Below zone 1", "1:20", "3%") in zone_table(text)
+    assert ("Zone 1", "2:10", "5%") in zone_table(text)
     assert ("Zone 2", "14:20", "30%") in zone_table(text)
 
 
-def test_there_is_no_zone_2_stat_without_zone_times_or_for_a_walk(client, conn):
+def test_there_is_no_time_easy_stat_without_zone_times_or_for_a_walk(client, conn):
     add_run(conn, 1)  # no zone times
     add_run(conn, 2, type_key="walking", is_run=0, **ZONES)
-    assert "Time in zone 2" not in client.get("/activities/1").text
-    assert "Time in zone 2" not in client.get("/activities/2").text
+    assert "Time easy" not in client.get("/activities/1").text
+    assert "Time easy" not in client.get("/activities/2").text
+
+
+def test_with_the_exact_time_below_zone_1_a_dropout_has_its_own_row_and_is_not_easy(client, conn):
+    # 2750 s in the zones, 20 s exactly below zone 1 and 60 s with no heart rate reading.
+    add_run(conn, 1, duration=2830.0, below_zone1_s=20.0, **ZONES)
+    text = client.get("/activities/1").text
+    assert zone_table(text) == [
+        ("Below zone 1", "0:20", "1%"),
+        ("Zone 1", "2:10", "5%"),
+        ("Zone 2", "14:20", "31%"),
+        ("Zone 3", "20:05", "44%"),
+        ("Zone 4", "8:30", "18%"),
+        ("Zone 5", "0:45", "2%"),
+        ("No heart rate reading", "1:00", "–"),
+    ]
+    # Easy is 20 + 130 + 860 s of the 2770 s with a reading: the dropout is neither.
+    assert "<div><dt>Time easy</dt><dd>16:50 (36%)</dd></div>" in text
+    assert 'title="Time under the lowest heart rate of zone 1"' in text
+    assert "It is in no zone and in no share." in text
+    rows = re.findall(r'<tr class="partial"[^>]*>', text)
+    assert len(rows) == 2  # both the below zone 1 row and the dropout row are set apart
+
+
+def test_without_the_exact_figure_the_whole_rest_is_below_zone_1_as_before(client, conn):
+    add_run(conn, 1, duration=2830.0, **ZONES)
+    text = client.get("/activities/1").text
+    assert "The rest of the run: below zone 1, or with no heart rate reading" in text
+    assert "No heart rate reading" not in text.replace("with no heart rate reading", "")
 
 
 def test_a_run_whose_zones_fill_it_has_no_below_zone_1_row(client, conn):
@@ -1868,3 +1932,65 @@ def test_static_files_are_always_revalidated_so_upgrades_show_up(client, conn):
             client.get(path, headers={"If-None-Match": response.headers["etag"]}).status_code == 304
         )
     assert "cache-control" not in client.get("/").headers  # pages are not affected
+
+
+# ---------------------------------------------------------------- the tables say Easy, not Zone 2
+
+
+def test_nothing_on_the_main_page_is_called_zone_2_and_the_plain_years_table_is_gone(client, conn):
+    add_run(conn, 0, "2024-01-01", type_key="walking", is_run=0)
+    add_run(conn, 1, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
+    text = client.get("/").text
+    assert "Zone 2" not in text  # no heading, column, box or hint: easy is what it is
+    assert "Easy, last 12 weeks" in text and "Easy, by year" in text
+    assert "<summary>Years</summary>" not in text
+    for title in ("Easy, this month", "Easy, last month"):
+        assert title in text, title
+
+
+def test_the_easy_by_year_table_has_a_row_per_year_with_links_and_the_same_columns(client, conn):
+    add_run(conn, 0, "2022-01-01", type_key="walking", is_run=0)
+    add_run(conn, 1, "2023-05-01", distance=10000.0, duration=3000.0, **ZONES)
+    add_run(conn, 2, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
+    text = client.get("/").text
+    table = re.findall(r'<table class="easy">.*?</table>', text, re.S)[2]
+    assert "<th>Year</th>" in table
+    rows = easy_rows(text, 2)
+    labels = [plain(row[0]) for row in rows]
+    # The table starts with the year of the first run, 2023, not the walk of 2022 before it.
+    years = range(date.today().year, 2022, -1)
+    assert [label.split(" ")[0] for label in labels] == [str(year) for year in years]
+    assert "2022" not in " ".join(labels)
+    # A year with runs links to them, a year with none does not.
+    by_year = {plain(row[0]).split(" ")[0]: row for row in rows}
+    assert (
+        f'href="/runs?from={date.today().year}-01-01&amp;to={date.today().isoformat()}"'
+        in by_year[str(date.today().year)][0]
+    )
+    if date.today().year > 2024:
+        assert "<a " not in by_year["2024"][0] and plain(by_year["2024"][1]) == "0"
+    # 2023's one run: 250 s below zone 1, 130 s in zone 1 and 860 s in zone 2 is 20:40, 41% of 3000 s.
+    assert plain(by_year["2023"][4]) == "20:40 (41%)"
+
+
+def test_an_easy_row_is_a_link_to_its_runs_but_a_row_with_none_is_plain_text(client, conn):
+    add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)
+    add_run(conn, 1, date.today().isoformat(), **ZONES)
+    for number in (0, 1, 2):
+        rows = easy_rows(client.get("/").text, number)
+        linked = [row for row in rows if "<a " in row[0]]
+        unlinked = [row for row in rows if "<a " not in row[0]]
+        assert linked and all(plain(row[1]) != "0" for row in linked), number
+        assert all(plain(row[1]) in ("0", "–") for row in unlinked), number
+
+
+def test_the_by_year_table_does_not_list_the_years_before_the_first_run(client, conn):
+    """Only cycling before 2022, as in the real data: no row of zeros for those years."""
+    add_run(conn, 1, "2018-03-25", type_key="cycling", is_run=0)
+    add_run(conn, 2, "2019-04-17", type_key="cycling", is_run=0)
+    add_run(conn, 3, "2022-02-02", type_key="trail_running")
+    text = client.get("/").text
+    labels = [plain(row[0]).split(" ")[0] for row in easy_rows(text, 2)]
+    assert labels == [str(year) for year in range(date.today().year, 2021, -1)]
+    for year in ("2018", "2019", "2020", "2021"):
+        assert year not in labels

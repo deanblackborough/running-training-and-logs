@@ -278,6 +278,58 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export_data(settings: Settings, args: argparse.Namespace) -> int:
+    """Write the dashboard's tables as numbers: CSV, JSON or Markdown, the whole history."""
+    from runlog.db import pending_versions
+    from runlog.export import dashboard_data, dashboard_render
+
+    names = list(dashboard_data.TABLES) if args.tables == "all" else args.tables.split(",")
+    scope = dashboard_data.Scope("all")
+    if args.since is not None:
+        scope = dashboard_data.Scope("since", since=args.since)
+    elif args.last is not None:
+        scope = dashboard_data.Scope("last", last=args.last)
+    try:
+        names = dashboard_data.check_tables([name.strip() for name in names])
+        dashboard_data.check_scope(scope, date.today())
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
+    if args.format == "csv" and len(names) > 1 and not args.output:
+        print("CSV is one file per table: give --output FOLDER.", file=sys.stderr)
+        return 2
+    if not settings.db_path.exists():
+        print("There is no database yet. Run `runlog init-db` first.", file=sys.stderr)
+        return 1
+
+    with closing(connect(settings.db_path)) as conn:
+        if pending_versions(conn):
+            print("The database needs updating. Run `runlog init-db` first.", file=sys.stderr)
+            return 1
+        data = dashboard_data.build(conn, names, date.today(), scope)
+
+    if not args.output:  # one document, or one CSV table, to the screen
+        text = {
+            "json": dashboard_render.render_json,
+            "md": dashboard_render.render_markdown,
+            "csv": lambda document: dashboard_render.render_csv(document.tables[0]),
+        }[args.format](data)
+        sys.stdout.write(text)
+        return 0
+
+    folder = Path(args.output)
+    folder.mkdir(parents=True, exist_ok=True)
+    if args.format == "csv":
+        files = dashboard_render.csv_files(data)
+    else:
+        content, _, name = dashboard_render.render(data, args.format)
+        files = {name: content.decode("utf-8")}
+    for name, text in files.items():
+        (folder / name).write_text(text, encoding="utf-8")
+        print(f"Wrote {folder / name}", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="runlog", description="Personal running log.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -364,6 +416,34 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("--output", metavar="FILE", help="write to a file instead of printing")
     export.set_defaults(func=cmd_export)
+
+    export_data = commands.add_parser(
+        "export-data",
+        help="write the dashboard's tables as numbers (CSV, JSON or Markdown), whole history",
+    )
+    export_data.add_argument(
+        "--tables",
+        default="all",
+        metavar="LIST",
+        help="comma separated: weeks, months, years, easy_weeks, easy_months, easy_years, "
+        "zone_changes (default: all of them)",
+    )
+    how_much = export_data.add_mutually_exclusive_group()
+    how_much.add_argument(
+        "--since", type=iso_date, metavar="DATE", help="only from a date, like 2026-01-01"
+    )
+    how_much.add_argument(
+        "--last", type=int, metavar="N", help="only the last N weeks, months or years of each table"
+    )
+    export_data.add_argument(
+        "--format", choices=("csv", "json", "md"), default="csv", help="default csv"
+    )
+    export_data.add_argument(
+        "--output",
+        metavar="FOLDER",
+        help="write the files into this folder (made if needed) instead of printing",
+    )
+    export_data.set_defaults(func=cmd_export_data)
 
     backup = commands.add_parser("backup", help="back up the database (safe while the app runs)")
     backup.add_argument(

@@ -238,6 +238,41 @@ def set_zone_boundaries(
     )
 
 
+# The FIT file's per-zone times and Garmin's list entry come from the same recording, so they
+# agree to the second. Allow a little for rounding before trusting the file's figure for the time
+# below zone 1.
+ZONE_AGREEMENT_S = 2.0
+
+
+def exact_below_zone1(row: dict[str, Any], time_in_zones: tuple[float, ...] | None) -> float | None:
+    """The time below zone 1 from the FIT file, or None when it can't be trusted.
+
+    The file's record lists the time below zone 1, then zones 1 to 5, then the time above zone 5.
+    Garmin's list entry counts that last time as part of zone 5, so zone 5 there is the file's
+    zone 5 plus its time above (found on four real runs). The five zones must agree with the zone
+    times Garmin's list entry gave (`zone1_s` to `zone5_s`), otherwise the record is for something
+    else and its first number is not used. A run with no zone times from Garmin has no use for
+    the figure either, so it gets none.
+    """
+    if time_in_zones is None or len(time_in_zones) != 7:
+        return None
+    garmin = [row.get(f"zone{number}_s") for number in range(1, 6)]
+    if any(value is None for value in garmin):
+        return None
+    file_zones = [*time_in_zones[1:5], time_in_zones[5] + time_in_zones[6]]
+    if any(abs(a - b) > ZONE_AGREEMENT_S for a, b in zip(file_zones, garmin, strict=True)):
+        return None
+    return time_in_zones[0]
+
+
+def set_below_zone1(conn: sqlite3.Connection, activity_id: int, seconds: float | None) -> None:
+    """Save the exact time below zone 1, or NULL when there is no trustworthy figure."""
+    conn.execute(
+        "UPDATE activities SET below_zone1_s = ? WHERE garmin_activity_id = ?",
+        (seconds, activity_id),
+    )
+
+
 def replace_laps(conn: sqlite3.Connection, activity_id: int, laps: list[Lap]) -> None:
     """Make an activity's saved laps match this list. Laps are derived data, so this is safe.
 
@@ -425,6 +460,7 @@ def _parse_activity(
         if fit is not None:
             replace_laps(conn, activity_id, fit.laps)
             set_zone_boundaries(conn, activity_id, fit.zone_boundaries)
+            set_below_zone1(conn, activity_id, exact_below_zone1(row, fit.time_in_zones))
 
     result.activities += 1
     result.runs += row["is_run"]

@@ -50,12 +50,19 @@ class FitSummary:
     # The lowest heart rate of zones 1 to 5, then the top of zone 5: six numbers, rising. None
     # when the file has no usable time-in-zone record for the whole run.
     zone_boundaries: tuple[int, ...] | None
+    # Seconds below zone 1, in zones 1 to 5, and above zone 5: seven numbers. None when the file
+    # has no usable time-in-zone record for the whole run.
+    time_in_zones: tuple[float, ...] | None = None
 
 
 def read_fit(fit_bytes: bytes) -> FitSummary:
     """Decode a FIT file once and read the laps and the zone boundaries from it."""
     messages = _decode(fit_bytes)
-    return FitSummary(laps=_laps(messages), zone_boundaries=_zone_boundaries(messages))
+    return FitSummary(
+        laps=_laps(messages),
+        zone_boundaries=_zone_boundaries(messages),
+        time_in_zones=_time_in_zones(messages),
+    )
 
 
 def parse_laps(fit_bytes: bytes) -> list[Lap]:
@@ -99,6 +106,29 @@ def _zone_boundaries(messages: dict) -> tuple[int, ...] | None:
             numbers.append(round(value))
         rising = all(later > earlier for earlier, later in zip(numbers, numbers[1:], strict=False))
         return tuple(numbers) if rising else None
+    return None
+
+
+def _time_in_zones(messages: dict) -> tuple[float, ...] | None:
+    """Seconds below zone 1, in zones 1 to 5 and above zone 5, from the session's record.
+
+    Seven numbers, in that order (checked against Garmin's own per-zone times for every run in the
+    real history: its zone 5 is the file's zone 5 plus the time above it). Anything else is
+    treated as not recorded: a list of another length could mean something else, and guessing
+    which entry is which would be worse than having none.
+    """
+    for record in messages.get("time_in_zone_mesgs") or []:
+        if record.get("reference_mesg") != "session":
+            continue
+        seconds = record.get("time_in_hr_zone")
+        if not isinstance(seconds, list) or len(seconds) != 7:
+            return None
+        numbers = []
+        for value in seconds:
+            if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+                return None
+            numbers.append(float(value))
+        return tuple(numbers)
     return None
 
 

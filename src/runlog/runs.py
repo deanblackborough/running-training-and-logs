@@ -39,13 +39,14 @@ class RunRow:
 class ZoneRow:
     """One line of a run's time in heart rate zones."""
 
-    key: str  # "below", or "1" to "5": picks the bar's colour
+    key: str  # "below", "1" to "5" or "none": picks the bar's colour
     label: str  # "Zone 3", or "Below zone 1"
     heart_rate: str  # "123 to 138 bpm" as set on the day of the run, or "" when not recorded
     time: str
-    share: str  # "34%" of the run
+    share: str  # "34%" of the time with a heart rate reading, or a dash for the time with none
     seconds: int  # for the bar
-    total: int  # what a full bar means: the whole run
+    total: int  # what a full bar means: the time with a heart rate reading
+    note: str = ""  # a sentence for a hover, when the row needs explaining
 
 
 @dataclass
@@ -85,14 +86,34 @@ def needs_notes(is_run: bool, local_date: str, has_notes: bool, start: date | No
 
 
 def list_page(
-    conn: sqlite3.Connection, *, page: int, runs_only: bool, start: date | None
+    conn: sqlite3.Connection,
+    *,
+    page: int,
+    runs_only: bool,
+    start: date | None,
+    first: date | None = None,
+    last: date | None = None,
 ) -> RunPage:
-    """One page of activities, newest first."""
+    """One page of activities, newest first.
+
+    With `first` and `last` only the activities on those local dates are listed, both days
+    included: the list behind a week, month or year on the main page.
+    """
     page = max(1, page)
-    where = "WHERE a.is_run = 1" if runs_only else ""
+    conditions, arguments = [], []
+    if runs_only:
+        conditions.append("a.is_run = 1")
+    if first is not None:
+        conditions.append("a.local_date >= ?")
+        arguments.append(first.isoformat())
+    if last is not None:
+        conditions.append("a.local_date <= ?")
+        arguments.append(last.isoformat())
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     activities = conn.execute(
         f"SELECT a.* FROM activities a {where} ORDER BY a.start_time_utc DESC LIMIT ? OFFSET ?",
-        (PAGE_SIZE + 1, (page - 1) * PAGE_SIZE),  # one extra row tells us whether there is more
+        # one extra row tells us whether there is more
+        (*arguments, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE),
     ).fetchall()
     has_older = len(activities) > PAGE_SIZE
     activities = activities[:PAGE_SIZE]
@@ -196,35 +217,38 @@ def has_notes(conn: sqlite3.Connection, activity_id: int) -> bool:
 
 
 def zone_rows(activity: sqlite3.Row) -> list[ZoneRow]:
-    """The rest of the run (below zone 1) first, then each zone from 1 to 5, lowest to highest.
+    """Below zone 1 first, then each zone from 1 to 5, lowest to highest.
 
     Nothing at all when the watch gave no zones. Each zone also gives the heart rates it covered
     on that day, when the run has them saved. A run without them shows no range: today's zones
-    are never substituted (plan D22).
+    are never substituted (plan D22). Shares are of the time with a heart rate reading, and time
+    with no reading is listed last, in no share (D31).
     """
-    seconds = [activity[f"zone{number}_s"] for number in range(1, 6)]
-    if any(value is None for value in seconds):
-        return []
-    in_zones = sum(seconds)
-    duration = activity["duration_s"] or 0
-    total = max(duration, in_zones)  # never a bar longer than the whole
-    if total <= 0:
+    times = zones.run_zone_times_of(activity)
+    if times is None or times.measured_s <= 0:
         return []
     ranges = zones.ranges_of(activity)
+    total = times.measured_s
+    below_note = (
+        "Time under the lowest heart rate of zone 1"
+        if times.exact
+        else "The rest of the run: below zone 1, or with no heart rate reading"
+    )
     rows = []
-    if duration - in_zones >= 1:  # the rest: below zone 1, or with no heart rate reading
+    if times.below_s >= 1:
         under = f"under {ranges.below_zone1_under_bpm} bpm" if ranges else ""
-        rows.append(("below", "Below zone 1", under, duration - in_zones))
+        rows.append(("below", "Below zone 1", under, times.below_s, below_note))
     rows += [
         (
             str(number),
             f"Zone {number}",
             f"{ranges.of(number).low_bpm} to {ranges.of(number).high_bpm} bpm" if ranges else "",
             value,
+            "",
         )
-        for number, value in enumerate(seconds, start=1)
+        for number, value in enumerate(times.zone_s, start=1)
     ]
-    return [
+    result = [
         ZoneRow(
             key=key,
             label=label,
@@ -233,21 +257,38 @@ def zone_rows(activity: sqlite3.Row) -> list[ZoneRow]:
             share=f"{value / total * 100:.0f}%",
             seconds=round(value),
             total=round(total),
+            note=note,
         )
-        for key, label, heart_rate, value in rows
+        for key, label, heart_rate, value, note in rows
     ]
+    if times.no_reading_s >= 1:
+        result.append(
+            ZoneRow(
+                key="none",
+                label="No heart rate reading",
+                heart_rate="",
+                time=format_duration(times.no_reading_s),
+                share="–",
+                seconds=0,
+                total=round(total),
+                note="No heart rate was recorded for this time. It is in no zone and in no share.",
+            )
+        )
+    return result
 
 
-def zone2_stat(activity: sqlite3.Row) -> list[tuple[str, str]]:
-    """Time in zone 2 and its share of the run, for the stats at the top of a run's page.
+def easy_stat(activity: sqlite3.Row) -> list[tuple[str, str]]:
+    """Time easy and its share, for the stats at the top of a run's page.
 
-    Nothing when the watch gave no zone times. It reads the same rows as the zones table, so the
-    two can't disagree.
+    Easy is everything below the top of zone 2: below zone 1, zone 1 and zone 2 (D31). It is
+    worked out by the same code as the dashboard's Easy column, so the two can't disagree. Nothing
+    when the watch gave no zone times.
     """
-    for row in zone_rows(activity):
-        if row.key == "2":
-            return [("Time in zone 2", f"{row.time} ({row.share})")]
-    return []
+    times = zones.run_zone_times_of(activity)
+    if times is None or times.measured_s <= 0:
+        return []
+    share = times.easy_s / times.measured_s * 100
+    return [("Time easy", f"{format_duration(times.easy_s)} ({share:.0f}%)")]
 
 
 def run_walk_stats(activity: sqlite3.Row) -> list[tuple[str, str]]:

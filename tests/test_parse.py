@@ -706,3 +706,115 @@ def test_without_a_limit_everything_is_still_parsed(conn, store):
     for activity_id in (11, 22):
         save_run(store, activity_id)
     assert parse_all(conn, store).activities == 2
+
+
+# ---------------------------------------------------------------- the exact time below zone 1 (M6b)
+
+GARMIN_ZONES = dict(
+    hrTimeInZone_1=224.4, hrTimeInZone_2=900.0, hrTimeInZone_3=1545.0,
+    hrTimeInZone_4=46.0, hrTimeInZone_5=0.0,
+)  # fmt: skip
+FILE_TIMES = [9.2, 224.4, 900.0, 1545.0, 46.0, 0.0, 0.0]  # below zone 1, zones 1 to 5, above
+
+
+def below_zone1(conn, activity_id=11):
+    return conn.execute(
+        "SELECT below_zone1_s FROM activities WHERE garmin_activity_id = ?", (activity_id,)
+    ).fetchone()[0]
+
+
+def save_times_file(store, times, activity_id=11):
+    record = time_in_zone(BOUNDS, time_in_hr_zone=times)
+    store.save_activity_file(activity_id, make_fit_zip([lap(), lap()], zone_records=[record]))
+
+
+def test_the_exact_time_below_zone_1_comes_from_the_fit_file(conn, store):
+    save_run(store, 11, **GARMIN_ZONES)
+    save_times_file(store, FILE_TIMES)
+    assert parse_all(conn, store).failures == []
+    assert below_zone1(conn) == pytest.approx(9.2)
+
+
+def test_a_file_that_disagrees_with_garmins_zone_times_is_not_trusted(conn, store):
+    """If the file's zones aren't the ones Garmin listed, its first number may mean something else."""
+    save_run(store, 11, **GARMIN_ZONES)
+    save_times_file(store, [9.2, 224.4, 700.0, 1545.0, 46.0, 0.0, 0.0])  # zone 2 is 200 s out
+    parse_all(conn, store)
+    assert below_zone1(conn) is None
+
+
+def test_a_few_tenths_of_a_second_of_rounding_is_allowed(conn, store):
+    save_run(store, 11, **GARMIN_ZONES)
+    save_times_file(store, [9.2, 224.9, 899.6, 1545.4, 46.3, 0.0, 0.0])
+    parse_all(conn, store)
+    assert below_zone1(conn) == pytest.approx(9.2)
+
+
+def test_a_run_with_no_zone_times_from_garmin_gets_no_exact_figure(conn, store):
+    save_run(store, 11)  # the list entry has no zone times
+    save_times_file(store, FILE_TIMES)
+    parse_all(conn, store)
+    assert below_zone1(conn) is None
+
+
+def test_a_file_with_no_time_in_zone_record_leaves_it_empty(conn, store):
+    save_run(store, 11, **GARMIN_ZONES)
+    save_zone_file(store, records=[])
+    parse_all(conn, store)
+    assert below_zone1(conn) is None
+
+
+def test_the_exact_figure_is_filled_in_for_a_run_that_was_parsed_without_it(conn, store):
+    """Runs already in the database get it when `parse` is run again: no download is needed."""
+    save_run(store, 11, **GARMIN_ZONES)
+    save_zone_file(store, records=[])
+    parse_all(conn, store)
+    assert below_zone1(conn) is None
+    save_times_file(store, FILE_TIMES)
+    parse_all(conn, store)
+    assert below_zone1(conn) == pytest.approx(9.2)
+
+
+def test_an_unreadable_or_missing_file_leaves_the_saved_figure_alone(conn, store):
+    save_run(store, 11, **GARMIN_ZONES)
+    save_times_file(store, FILE_TIMES)
+    parse_all(conn, store)
+    store.save_activity_file(11, zip_of({"activity.fit": b"garbage, not a FIT file"}))
+    parse_all(conn, store)
+    assert below_zone1(conn) == pytest.approx(9.2)
+    (store.activity_dir(11) / "original.zip").unlink()
+    parse_all(conn, store)
+    assert below_zone1(conn) == pytest.approx(9.2)
+
+
+def test_parsing_again_with_the_exact_figure_leaves_every_row_exactly_as_it_was(conn, store):
+    for activity_id in (11, 22):
+        save_run(store, activity_id, **GARMIN_ZONES)
+        save_times_file(store, FILE_TIMES, activity_id)
+    parse_all(conn, store)
+    before = table(conn, "activities", "garmin_activity_id")
+    parse_all(conn, store)
+    assert table(conn, "activities", "garmin_activity_id") == before
+
+
+def test_the_exact_figure_is_never_a_guess_from_the_leftover(conn, store):
+    """Garmin's zones leave 100 s of the run over, but the file says nothing: stays NULL."""
+    save_run(store, 11, **GARMIN_ZONES, duration=3000.0)
+    save_zone_file(store, records=[])
+    parse_all(conn, store)
+    assert below_zone1(conn) is None
+
+
+def test_time_above_zone_5_is_part_of_garmins_zone_5(conn, store):
+    """Found on four real runs: the list's zone 5 is the file's zone 5 plus the time above it."""
+    save_run(store, 11, **{**GARMIN_ZONES, "hrTimeInZone_5": 393.7})
+    save_times_file(store, [30.9, 224.4, 900.0, 1545.0, 46.0, 378.0, 15.7])
+    parse_all(conn, store)
+    assert below_zone1(conn) == pytest.approx(30.9)
+
+
+def test_zone_5_must_still_agree_once_the_time_above_it_is_added(conn, store):
+    save_run(store, 11, **{**GARMIN_ZONES, "hrTimeInZone_5": 393.7})
+    save_times_file(store, [30.9, 224.4, 900.0, 1545.0, 46.0, 378.0, 0.0])  # 15.7 s short
+    parse_all(conn, store)
+    assert below_zone1(conn) is None

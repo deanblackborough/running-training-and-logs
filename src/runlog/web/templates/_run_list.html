@@ -1,0 +1,30 @@
+{# The list of activities and its pager. Used by the main page and by the list behind a week, month
+   or year. `pager_base` is the address up to and including the "?" or "&" before page=, and
+   `activity_query` is added to each run's address so its page can link back to this list. #}
+{% if not rows %}
+  <p>{{ empty_message }}</p>
+{% else %}
+  <ul class="run-list">
+    {% for r in rows %}
+      <li class="run{% if not r.is_run %} other{% endif %}">
+        <a href="/activities/{{ r.id }}{{ activity_query }}">
+          <span class="run-head">
+            <span class="run-title">{{ r.title }}</span>
+            {% if r.needs_notes %}<span class="badge">Needs notes</span>{% endif %}
+          </span>
+          <span class="run-meta">{{ r.date_label }} · {{ r.type_label }}{% if r.garmin_name %} · {{ r.garmin_name }}{% endif %}</span>
+          <span class="run-stats">{{ r.distance }} · {{ r.time }}{% if r.is_run %} · {{ r.pace }}{% endif %} · HR {{ r.avg_hr }}</span>
+          {% if r.chips %}
+            <span class="chips">{% for chip in r.chips %}<span class="chip">{{ chip }}</span>{% endfor %}</span>
+          {% endif %}
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+
+  <nav class="pager" aria-label="Pages">
+    {% if result.has_newer %}<a href="{{ pager_base }}page={{ page - 1 }}&amp;show={{ show }}">← Newer</a>{% endif %}
+    <span>Page {{ page }}</span>
+    {% if result.has_older %}<a href="{{ pager_base }}page={{ page + 1 }}&amp;show={{ show }}">Older →</a>{% endif %}
+  </nav>
+{% endif %}

@@ -192,8 +192,12 @@ def test_time_in_zones_is_added_up_only_over_runs_that_have_it(conn):
     assert (week.runs, week.zone_runs) == (3, 2)
     assert week.zone_s == (11.0, 22.0, 33.0, 44.0, 50.0)
     assert week.has_zones
-    # The time of the runs that have zones: run 1 is 2700 s, run 2 is 2700 s, run 3 is left out.
-    assert week.zone_run_s == 5400.0
+    # Run 3 is left out. Run 1 is 2700 s long and 150 s are in zones, so 2550 s are the rest of the
+    # run; run 2 has 10 s in zones and 2690 s of rest. With no exact figure from the watch's file,
+    # the rest counts as below zone 1.
+    assert week.zone_below_s == 2550.0 + 2690.0
+    assert week.zone_no_reading_s == 0.0
+    assert week.zone_measured_s == 5400.0
 
 
 def test_totals_can_be_worked_out_from_plain_dicts_without_a_database():
@@ -208,3 +212,79 @@ def test_totals_can_be_worked_out_from_plain_dicts_without_a_database():
     ]  # fmt: skip
     (week,) = rollups.weeks(rows, date(2026, 11, 16), date(2026, 11, 22))
     assert (week.runs, week.distance_m, week.climb_m, week.avg_hr) == (1, 1000.0, 0, None)
+
+
+# ---------------------------------------------------------------- years, and the exact time below zone 1 (M6b)
+
+
+def test_years_are_calendar_years_and_empty_ones_are_listed():
+    rows = []
+    found = rollups.years(rows, date(2024, 6, 15), date(2026, 11, 22))
+    assert [(y.first_day, y.last_day) for y in found] == [
+        (date(2024, 1, 1), date(2024, 12, 31)),
+        (date(2025, 1, 1), date(2025, 12, 31)),
+        (date(2026, 1, 1), date(2026, 12, 31)),
+    ]
+    assert all(y.runs == 0 for y in found)  # a year with nothing in it is still a row
+    assert rollups.year_bounds(date(2028, 2, 29)) == (date(2028, 1, 1), date(2028, 12, 31))
+
+
+def test_a_year_is_added_up_from_the_dates_of_its_runs(conn):
+    run(conn, 1, "2025-12-31", distance=10000.0, duration=3000.0, elev_gain_m=50.0)
+    run(conn, 2, "2026-01-01", distance=5000.0, duration=1500.0, elev_gain_m=20.0)
+    run(conn, 3, "2026-11-20", distance=8000.0, duration=2400.0, elev_gain_m=30.0)
+    run(conn, 4, "2026-06-01", type_key="indoor_cycling", is_run=0, distance=40000.0)
+    rows = rollups.load_activities(conn, date(2025, 1, 1), date(2026, 11, 22))
+    last, this = rollups.years(rows, date(2025, 1, 1), date(2026, 11, 22))
+    assert (last.runs, last.distance_m, last.climb_m) == (1, 10000.0, 50.0)
+    assert (this.runs, this.distance_m, this.climb_m) == (2, 13000.0, 50.0)
+    assert this.other_activities == 1  # the cycling is kept apart, never in the distance
+    # The year still going counts only the days up to today, and says so.
+    assert (this.cut_end, last.cut_end) == (True, False)
+    assert this.counted_to == date(2026, 11, 22)
+
+
+def test_a_year_agrees_with_the_months_and_the_weeks_that_make_it_up(conn):
+    for number, day in enumerate(("2026-01-05", "2026-03-31", "2026-04-01", "2026-11-20"), 1):
+        run(conn, number, day, distance=1000.0 * number, duration=300.0 * number)
+    rows = rollups.load_activities(conn, date(2026, 1, 1), date(2026, 12, 31))
+    (year,) = rollups.years(rows, date(2026, 1, 1), date(2026, 12, 31))
+    months = rollups.months(rows, date(2026, 1, 1), date(2026, 12, 31))
+    assert year.distance_m == sum(m.distance_m for m in months) == 10000.0
+    assert year.runs == sum(m.runs for m in months) == 4
+
+
+def test_totals_over_a_range_equal_the_period_row_it_was_opened_from(conn):
+    """A list of runs behind a month adds up to the month's own row (the very same rollup)."""
+    run(conn, 1, "2026-10-31", distance=10000.0, duration=3000.0)
+    run(conn, 2, "2026-11-01", distance=5000.0, duration=1500.0)
+    run(conn, 3, "2026-11-30", distance=8000.0, duration=2400.0)
+    rows = rollups.load_activities(conn, date(2026, 10, 1), date(2026, 12, 31))
+    (october, november, _december) = rollups.months(rows, date(2026, 10, 1), date(2026, 12, 31))
+    inside = rollups.load_activities(conn, date(2026, 11, 1), date(2026, 11, 30))
+    assert rollups.totals(inside, date(2026, 11, 1), date(2026, 11, 30)) == november
+    assert november.runs == 2 and october.runs == 1
+
+
+def test_the_exact_time_below_zone_1_is_added_up_and_a_dropout_is_in_no_share(conn):
+    zones = dict(zone1_s=100.0, zone2_s=200.0, zone3_s=300.0, zone4_s=100.0, zone5_s=0.0)
+    run(
+        conn, 1, "2026-11-17", duration=1000.0, below_zone1_s=50.0, **zones
+    )  # 250 s with no reading
+    run(conn, 2, "2026-11-18", duration=800.0, **zones)  # no exact figure: 100 s below zone 1
+    (week,) = week_of(conn, date(2026, 11, 16), date(2026, 11, 22))
+    assert week.zone_runs == 2
+    assert week.zone_below_s == 50.0 + 100.0
+    assert week.zone_no_reading_s == 250.0  # only a run with the exact figure can have a dropout
+    assert week.zone_measured_s == 150.0 + 2 * 700.0
+    assert week.easy_s == 150.0 + 2 * 300.0  # below zone 1, zone 1 and zone 2 of both runs
+    assert week.zone_percent(week.easy_s) == pytest.approx(750 / 1550 * 100)
+    # Easy, zone 3 and zones 4 and up add up to the whole.
+    parts = week.easy_s + week.zone_s[2] + week.zone_s[3] + week.zone_s[4]
+    assert parts == week.zone_measured_s
+
+
+def test_a_period_with_no_zone_times_has_no_percentages(conn):
+    run(conn, 1, "2026-11-17")
+    (week,) = week_of(conn, date(2026, 11, 16), date(2026, 11, 22))
+    assert week.zone_percent(100.0) is None and week.zone_measured_s == 0.0

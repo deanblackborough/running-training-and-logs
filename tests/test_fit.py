@@ -193,3 +193,45 @@ def test_a_damaged_file_is_still_refused_by_the_new_reader():
         read_fit(good[:-30])
     with pytest.raises(FitError, match="not a FIT file"):
         read_fit(b"definitely not a FIT file at all")
+
+
+# ---------------------------------------------------------------- the time below zone 1 (M6b)
+
+
+def test_the_time_in_each_zone_comes_from_the_session_record():
+    record = time_in_zone(time_in_hr_zone=[9.2, 224.4, 900.0, 1545.0, 46.0, 0.0, 3.5])
+    summary = read_fit(make_fit([lap()], zone_records=[record]))
+    # Seven numbers: below zone 1, zones 1 to 5, above zone 5.
+    assert summary.time_in_zones == (9.2, 224.4, 900.0, 1545.0, 46.0, 0.0, 3.5)
+
+
+def test_only_the_whole_sessions_times_count_not_a_laps_or_a_splits():
+    records = [
+        time_in_zone(reference="lap", reference_index=1, time_in_hr_zone=[1, 2, 3, 4, 5, 6, 7]),
+        time_in_zone(time_in_hr_zone=[9.0, 224.0, 900.0, 1545.0, 46.0, 0.0, 0.0]),
+        time_in_zone(reference="split", reference_index=2, time_in_hr_zone=[7, 6, 5, 4, 3, 2, 1]),
+    ]
+    summary = read_fit(make_fit([lap()], zone_records=records))
+    assert summary.time_in_zones == (9.0, 224.0, 900.0, 1545.0, 46.0, 0.0, 0.0)
+
+
+def test_a_file_with_no_time_in_zone_record_has_no_zone_times():
+    assert read_fit(make_fit([lap()])).time_in_zones is None
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        [9.0, 224.4, 900.0, 1545.0, 46.0, 0.0],  # six: which one is which?
+        [9.0, 224.4, 900.0, 1545.0, 46.0, 0.0, 0.0, 0.0],  # eight
+        [9.0, 224.4, 900.0, 1545.0, 46.0],  # five
+    ],
+)
+def test_a_list_of_the_wrong_length_is_not_trusted(times):
+    fit = make_fit([lap()], zone_records=[time_in_zone(time_in_hr_zone=times)])
+    assert read_fit(fit).time_in_zones is None
+
+
+def test_a_session_record_without_times_gives_none():
+    fit = make_fit([lap()], zone_records=[time_in_zone(time_in_hr_zone=None)])
+    assert read_fit(fit).time_in_zones is None
