@@ -4,6 +4,10 @@
 {% block content %}
   <p class="back"><a href="{{ back.url }}">{{ back.label }}</a></p>
 
+  {% if view.missing_since %}
+    <p class="note missing">Garmin no longer lists this activity (noticed {{ view.missing_since }}). It is kept here, with everything you wrote.</p>
+  {% endif %}
+
   <header class="run-header">
     <h1 id="run-title">{{ view.title }}</h1>
     <p id="run-garmin-name" class="muted">{% if view.garmin_name %}Garmin calls it: {{ view.garmin_name }}{% endif %}</p>

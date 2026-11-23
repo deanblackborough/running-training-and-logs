@@ -96,3 +96,20 @@ def garmin(monkeypatch):
         return opened
 
     return use
+
+
+@pytest.fixture
+def utc():
+    """Run the test with the computer's clock set to UTC, so local dates are the dates written."""
+    import os
+    import time
+
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = "UTC"
+    time.tzset()
+    yield
+    if old is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = old
+    time.tzset()

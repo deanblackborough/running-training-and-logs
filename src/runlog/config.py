@@ -5,13 +5,15 @@ There are no config files and no extra libraries. Locally, load your .env file w
 """
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, time
 from pathlib import Path
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1")
+DEFAULT_SYNC_TIME = time(6, 0)  # the daily sync, in local time (the TZ the container runs in)
 
 
 class SettingsError(ValueError):
@@ -31,6 +33,9 @@ class Settings:
     # A second place to put backups, ideally on another disk. In Docker it must be a folder you
     # have mounted into the container (see compose.yaml), or it only exists inside the container.
     backup_copy_dir: Path | None = None
+    # When the app syncs by itself each day, local time. None means it doesn't sync by itself at
+    # all (RUNLOG_SYNC_TIME=off): then only the Sync now button and `runlog sync` do.
+    sync_time: time | None = DEFAULT_SYNC_TIME
 
     @property
     def db_path(self) -> Path:
@@ -84,6 +89,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
     copy_text = env.get("RUNLOG_BACKUP_COPY_DIR", "").strip()
 
+    sync_time = _parse_sync_time(env.get("RUNLOG_SYNC_TIME", ""))
+
     return Settings(
         data_dir=Path(env.get("RUNLOG_DATA_DIR", "").strip() or "data"),
         log_level=log_level,
@@ -93,4 +100,18 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         garmin_key_expires=expires,
         garmin_throttle_seconds=throttle,
         backup_copy_dir=Path(copy_text) if copy_text else None,
+        sync_time=sync_time,
     )
+
+
+def _parse_sync_time(text: str) -> time | None:
+    """RUNLOG_SYNC_TIME: a time like 06:30, "off" for no automatic sync, or blank for 06:00."""
+    text = text.strip().lower()
+    if not text:
+        return DEFAULT_SYNC_TIME
+    if text in ("off", "no", "none", "never"):
+        return None
+    found = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+    if found and int(found.group(1)) <= 23 and int(found.group(2)) <= 59:
+        return time(int(found.group(1)), int(found.group(2)))
+    raise SettingsError(f"RUNLOG_SYNC_TIME must look like 06:30, or be 'off', got {text!r}")

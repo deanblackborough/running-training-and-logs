@@ -269,3 +269,12 @@ tr.series-break td { white-space: normal; font-size: 0.8rem; font-style: italic;
 
 /* ---- export page: the table checkboxes ---- */
 .choices-list { display: flex; flex-wrap: wrap; gap: 0.4rem 1.5rem; }
+
+/* ---- notices at the top of every page: the Garmin key, a failed or out-of-date sync ---- */
+.notices { display: grid; gap: 0.5rem; margin: 0.25rem 0 0.75rem; }
+.notice { margin: 0; padding: 0.55rem 0.8rem; border-radius: 8px; border: 1px solid var(--border); font-size: 0.95rem; }
+.notice.warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-text); }
+.notice.error { border-color: var(--error); color: var(--error); background: var(--surface); }
+.note.missing { margin: 0.5rem 0; }
+ul.plain-list { margin: 0.25rem 0 1rem; padding-left: 1.2rem; }
+ul.plain-list li { margin: 0.3rem 0; }

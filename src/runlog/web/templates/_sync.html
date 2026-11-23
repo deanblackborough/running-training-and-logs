@@ -10,7 +10,7 @@
     {%- elif sync.running_backfill -%}
       A history backfill is running from the command line. Sync is off until it finishes. <a href="/">Check again</a>
     {%- elif sync.running -%}
-      Asking Garmin for your last 14 days. This takes a minute or so. <a href="/">Check again</a>
+      Asking Garmin for your recent days. This takes a minute or so. <a href="/">Check again</a>
     {%- elif not sync.enabled -%}
       No Garmin key is set. Add GARMIN_PERSONAL_API_KEY to .env and restart the app.
     {%- elif sync.last and sync.last.status == 'failed' -%}

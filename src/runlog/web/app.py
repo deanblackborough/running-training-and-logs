@@ -1,5 +1,7 @@
 """The web app: run list, run detail with its notes form, manage types, and settings."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -9,17 +11,36 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from runlog.config import Settings, load_settings
+from runlog.sync.schedule import Scheduler
 from runlog.web.pages import TEMPLATES, register_pages
 from runlog.web.security import add_security
 
 STATIC_DIR = Path(__file__).parent / "static"
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, schedule: bool = False) -> FastAPI:
+    """The app. With `schedule=True` (what `runlog serve` does) it also syncs by itself: when it
+    starts, and every day at RUNLOG_SYNC_TIME. Tests leave it off, so no thread runs behind them."""
     settings = settings or load_settings()
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        scheduler = None
+        if schedule and settings.garmin_api_key and settings.sync_time is not None:
+            scheduler = Scheduler(settings)
+            scheduler.start()
+            app.state.scheduler = scheduler
+        try:
+            yield
+        finally:
+            if scheduler is not None:
+                scheduler.stop()
+
     # No interactive API docs: this is a private local app, not a public API.
-    app = FastAPI(title="runlog", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="runlog", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
+    app.state.settings = settings  # the notices at the top of every page read it
 
     # Only answer requests addressed to localhost. This stops a web page open in another browser
     # tab from reaching the app through a look-alike hostname (DNS rebinding).

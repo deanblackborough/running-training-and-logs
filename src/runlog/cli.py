@@ -50,7 +50,7 @@ def cmd_init_db(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_serve(settings: Settings, args: argparse.Namespace) -> int:
-    """Run the web app. One process only, because the scheduler arrives later (milestone M7)."""
+    """Run the web app. One process only: it also holds the daily sync (milestone M7)."""
     # Imported here so the other commands start fast and don't need the web libraries.
     import uvicorn
 
@@ -58,7 +58,7 @@ def cmd_serve(settings: Settings, args: argparse.Namespace) -> int:
 
     log.info("Serving on http://%s:%s", args.host, args.port)
     uvicorn.run(
-        create_app(settings),
+        create_app(settings, schedule=True),
         host=args.host,
         port=args.port,
         log_level=settings.log_level.lower(),
@@ -133,15 +133,21 @@ def cmd_parse(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
-    """Bring the last two weeks from Garmin into the database: a fetch, then a parse.
+    """Bring the recent days from Garmin into the database: a fetch, then a parse.
 
-    The same code as the Sync now button. It never deletes anything and never touches your notes.
+    The same code as the Sync now button and the daily sync. It reaches back to 14 days before
+    the last good sync, so days the computer was off are caught up on. It never deletes anything
+    and never touches your notes.
     """
     # Imported here so the other commands start fast and don't need the Garmin libraries.
+    from runlog.notices import key_notice
     from runlog.sync.runner import run_sync
 
     outcome = run_sync(settings)
     print(outcome.message, file=sys.stdout if outcome.ok else sys.stderr)
+    warning = key_notice(settings, date.today())
+    if warning is not None:  # the same warning the pages show: the key is running out
+        print(warning.text, file=sys.stderr)
     return 0 if outcome.ok else 1
 
 

@@ -33,6 +33,7 @@ class RunRow:
     avg_hr: str
     chips: list[str]  # short summaries of the saved ratings, like 'feel 3'
     needs_notes: bool  # no notes yet: feel and effort from the watch don't count (plan D25)
+    missing: bool = False  # Garmin stopped listing it: kept, with its notes (D16)
 
 
 @dataclass
@@ -143,6 +144,7 @@ def list_page(
                     bool(found and found.has_notes),
                     start,
                 ),
+                missing=row["missing_from_garmin_at"] is not None,
             )
         )
     return RunPage(rows=rows, page=page, has_newer=page > 1, has_older=has_older)

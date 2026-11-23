@@ -34,3 +34,19 @@ def source_with(*activities, **kwargs):
     for item in activities:
         source.files[item["activityId"]] = make_fit_zip([lap(), lap()])
     return source
+
+
+def add_sync(conn, started, status="ok", *, kind="sync", message="", finished=None):
+    """Put a finished sync (or backfill) into sync_runs. Times are UTC datetimes."""
+
+    def stamp(moment):
+        return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    from datetime import timedelta
+
+    conn.execute(
+        "INSERT INTO sync_runs (kind, started_at, finished_at, status, message)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (kind, stamp(started), stamp(finished or started + timedelta(minutes=1)), status, message),
+    )
+    conn.commit()

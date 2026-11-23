@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from runlog import dashboard, enrichment, profile, runs
+from runlog import dashboard, enrichment, notices, profile, runs
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.export import (
@@ -67,6 +67,15 @@ def checked_range(first_text: str, last_text: str) -> tuple[date, date]:
             status_code=400, detail=f"Choose dates between {RANGE_YEARS[0]} and {RANGE_YEARS[1]}."
         )
     return first, last
+
+
+def notices_for(request: Request) -> list[notices.Notice]:
+    """The notices for the top of a page: the key running out, a failed or out-of-date sync."""
+    settings = getattr(request.app.state, "settings", None)
+    return notices.collect(settings) if settings is not None else []
+
+
+TEMPLATES.env.globals["notices_for"] = notices_for
 
 
 def is_htmx(request: Request) -> bool:
@@ -151,6 +160,8 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 "start": start,
                 "dashboard": totals if totals and totals.has_runs else None,
                 "sync": sync,
+                # The Sync now box on this page already says a sync failed, so the notice doesn't.
+                "hide_notices": (notices.FAILED,),
             },
         )
 
@@ -240,6 +251,11 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "date_label": format_date(activity["local_date"]),
             "type_label": format_type(activity["type"]),
             "is_run": is_run,
+            "missing_since": (
+                format_when(activity["missing_from_garmin_at"])
+                if activity["missing_from_garmin_at"]
+                else None
+            ),
             "needs_notes": runs.needs_notes(
                 is_run, activity["local_date"], runs.has_notes(conn, activity_id), start
             ),
@@ -438,7 +454,15 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             }
             for key, label in profile.HEART_RATE_FIELDS
         ]
+        expires = settings.garmin_key_expires
         return {
+            # What the app knows about the Garmin key and its own syncing, shown read-only.
+            "garmin": {
+                "key_set": bool(settings.garmin_api_key),
+                "expires": format_date(expires.isoformat()) if expires else None,
+                "days_left": (expires - date.today()).days if expires else None,
+                "daily_at": settings.sync_time.strftime("%H:%M") if settings.sync_time else None,
+            },
             "start": start.isoformat() if start else "",
             "error": None,
             "saved": None,

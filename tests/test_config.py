@@ -84,3 +84,40 @@ def test_a_bad_log_level_is_rejected():
 def test_a_bad_expiry_date_is_rejected():
     with pytest.raises(SettingsError, match="GARMIN_KEY_EXPIRES"):
         load_settings({"GARMIN_KEY_EXPIRES": "next year"})
+
+
+# ---------------------------------------------------------------- when the app syncs by itself (M7)
+
+
+def test_the_daily_sync_is_at_six_in_the_morning_unless_changed():
+    from datetime import time
+
+    assert load_settings({}).sync_time == time(6, 0)
+    assert load_settings({"RUNLOG_SYNC_TIME": "  "}).sync_time == time(6, 0)  # blank means default
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("07:30", (7, 30)),
+        ("7:05", (7, 5)),
+        ("00:00", (0, 0)),
+        ("23:59", (23, 59)),
+        (" 06:15 ", (6, 15)),
+    ],
+)
+def test_a_sync_time_is_read_as_hours_and_minutes(text, expected):
+    from datetime import time
+
+    assert load_settings({"RUNLOG_SYNC_TIME": text}).sync_time == time(*expected)
+
+
+@pytest.mark.parametrize("text", ["off", "OFF", "no", "none", "Never"])
+def test_off_turns_the_daily_sync_off(text):
+    assert load_settings({"RUNLOG_SYNC_TIME": text}).sync_time is None
+
+
+@pytest.mark.parametrize("text", ["24:00", "6", "06:60", "6am", "noon", "06:30:00", "-1:00"])
+def test_a_sync_time_that_is_not_a_time_is_refused_with_the_right_words(text):
+    with pytest.raises(SettingsError, match="RUNLOG_SYNC_TIME must look like 06:30, or be 'off'"):
+        load_settings({"RUNLOG_SYNC_TIME": text})

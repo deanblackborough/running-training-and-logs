@@ -20,6 +20,12 @@
     </nav>
   </header>
   <main{% block main_class %}{% endblock %}>
+    {% set shown = notices_for(request) | rejectattr("kind", "in", hide_notices | default(())) | list %}
+    {% if shown %}
+      <div class="notices" role="region" aria-label="Notices">
+        {% for notice in shown %}<p class="notice {{ notice.level }}">{{ notice.text }}</p>{% endfor %}
+      </div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 </body>

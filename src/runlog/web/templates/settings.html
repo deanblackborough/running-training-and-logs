@@ -17,6 +17,23 @@
     <button type="submit" class="primary">Save</button>
   </form>
 
+  <h2>Garmin and syncing</h2>
+  <ul class="plain-list" id="garmin-status">
+    <li>{% if garmin.key_set %}A Garmin key is set.{% else %}No Garmin key is set. Add GARMIN_PERSONAL_API_KEY to .env and restart the app.{% endif %}</li>
+    {% if garmin.expires %}
+      <li>The key expires on {{ garmin.expires }}{% if garmin.days_left >= 0 %} ({{ garmin.days_left }} day{{ '' if garmin.days_left == 1 else 's' }} from now){% else %} ({{ -garmin.days_left }} day{{ '' if garmin.days_left == -1 else 's' }} ago){% endif %}. The app warns on every page for the last 14 days.</li>
+    {% else %}
+      <li>No expiry date is set, so the app can't warn you before the key runs out. Add GARMIN_KEY_EXPIRES=YYYY-MM-DD to .env (the date Garmin showed when you made the key) and restart the app.</li>
+    {% endif %}
+    {% if not garmin.key_set %}
+      <li>The app can't sync by itself without a key.</li>
+    {% elif garmin.daily_at %}
+      <li>The app syncs by itself when it starts and every day at {{ garmin.daily_at }}, while it is running. If it was off at that time, it syncs as soon as it is running again, and reaches back to 14 days before the last good sync.</li>
+    {% else %}
+      <li>Syncing by itself is off (RUNLOG_SYNC_TIME=off). Only Sync now and <code>runlog sync</code> bring in new runs.</li>
+    {% endif %}
+  </ul>
+
   <h2>About you and your training</h2>
   <p class="lead">This goes into the export pack, under "About the runner" and "Training phase", so Claude
     can plan around what you are actually doing. It is kept in your database, never in a file in the

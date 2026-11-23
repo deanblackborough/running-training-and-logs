@@ -1,0 +1,129 @@
+"""The notices at the top of every page: the Garmin key running out, and syncing going wrong (M7).
+
+Three things are worth interrupting a page for:
+
+  * **key**: the Garmin key expires in 14 days or less, or already has. The expiry date is set in
+    `.env` as GARMIN_KEY_EXPIRES, because Garmin's Personal API gives no way to ask for it. With no
+    date set there is nothing to warn about, and Settings says so.
+  * **failed**: the last sync failed. It says why, and when the last good one was.
+  * **stale**: no sync has gone fine for over 36 hours, though the last one didn't fail (for
+    example the computer was off, or the app wasn't running). A daily sync plus a day and a half
+    of slack means this only appears when something has really stopped.
+
+Nothing here changes anything. It reads `sync_runs` and the settings, and never raises: a page
+must still show when the notices can't be worked out.
+"""
+
+import logging
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+
+from runlog.config import Settings
+from runlog.db import connect, read_status
+from runlog.formatting import format_date, format_when
+from runlog.sync import runner
+
+log = logging.getLogger(__name__)
+
+KEY_WARNING_DAYS = 14
+STALE_AFTER = timedelta(hours=36)
+
+KEY, FAILED, STALE = "key", "failed", "stale"
+
+
+@dataclass(frozen=True)
+class Notice:
+    kind: str  # "key", "failed" or "stale"
+    level: str  # "error" or "warn"
+    text: str
+
+
+def collect(
+    settings: Settings, *, today: date | None = None, now: datetime | None = None
+) -> list[Notice]:
+    """Every notice that applies right now, most urgent first. Never raises."""
+    if not settings.garmin_api_key:
+        return []  # not syncing from Garmin at all: the Sync now box already says so
+    today = today or date.today()
+    now = now or datetime.now(UTC)
+    found: list[Notice] = []
+    try:
+        found += _key_notices(settings, today)
+        found += _sync_notices(settings, now)
+    except Exception:  # a notice is a courtesy: never let it take a page down
+        log.exception("The notices could not be worked out")
+    return sorted(found, key=lambda notice: notice.level != "error")
+
+
+def key_notice(settings: Settings, today: date) -> Notice | None:
+    """The warning about the key's expiry, or None when it is not close or no date is set."""
+    expires = settings.garmin_key_expires
+    if expires is None:
+        return None
+    days_left = (expires - today).days
+    on = format_date(expires.isoformat())
+    renew = (
+        "Make a new key in your Garmin Connect settings, put it in .env as GARMIN_PERSONAL_API_KEY "
+        "with its new expiry date in GARMIN_KEY_EXPIRES, and restart the app."
+    )
+    if days_left < 0:
+        return Notice(
+            KEY, "error", f"Your Garmin key expired on {on}, so syncing will fail. {renew}"
+        )
+    if days_left <= KEY_WARNING_DAYS:
+        when = {0: "today", 1: "tomorrow"}.get(days_left, f"in {days_left} days")
+        return Notice(KEY, "warn", f"Your Garmin key expires {when} ({on}). {renew}")
+    return None
+
+
+def _key_notices(settings: Settings, today: date) -> list[Notice]:
+    notice = key_notice(settings, today)
+    return [notice] if notice else []
+
+
+def _sync_notices(settings: Settings, now: datetime) -> list[Notice]:
+    status = read_status(settings.db_path)
+    if status is None or status["pending_migrations"]:
+        return []
+    with closing(connect(settings.db_path)) as conn:
+        return sync_notices(conn, settings, now)
+
+
+def sync_notices(conn: sqlite3.Connection, settings: Settings, now: datetime) -> list[Notice]:
+    """The failed-sync and out-of-date notices, from what `sync_runs` says."""
+    last, last_ok = runner.latest_runs(conn)
+    good_at = runner.last_good_sync_at(conn)
+    if last is not None and last.status == "failed":
+        text = f"The last sync failed ({format_when(last.started_at)}): {last.message}"
+        if last_ok is not None:
+            text += f" The last good sync was {format_when(last_ok.started_at)}."
+        else:
+            text += " There has not been a good sync yet."
+        return [Notice(FAILED, "error", text)]
+    if good_at is not None and now - good_at > STALE_AFTER:
+        how = (
+            "It syncs by itself every day at "
+            f"{settings.sync_time:%H:%M} while the app is running, or press Sync now."
+            if settings.sync_time
+            else "Press Sync now to bring it up to date."
+        )
+        return [
+            Notice(
+                STALE,
+                "warn",
+                f"Your data may be out of date: the last good sync was {_ago(now - good_at)} "
+                f"({format_when(_stamp(good_at))}). {how}",
+            )
+        ]
+    return []
+
+
+def _ago(gap: timedelta) -> str:
+    hours = int(gap.total_seconds() // 3600)
+    return f"{hours} hours ago" if hours < 48 else f"{hours // 24} days ago"
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")

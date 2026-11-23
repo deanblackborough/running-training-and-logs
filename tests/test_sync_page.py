@@ -219,7 +219,7 @@ def test_a_sync_running_in_the_background_turns_the_button_off_and_refuses_a_sec
     assert source.reached.wait(10)  # the sync is now inside Garmin's list call
     assert "Syncing…" in button(first.text) and "disabled" in button(first.text)
     assert 'hx-get="/sync/status"' in box(first.text) and 'hx-trigger="every 2s"' in box(first.text)
-    assert "Asking Garmin for your last 14 days" in status_text(first.text)
+    assert "Asking Garmin for your recent days" in status_text(first.text)
 
     second = threaded_client.post("/sync", headers=HTMX)  # a second click, while it runs
     assert second.status_code == 200

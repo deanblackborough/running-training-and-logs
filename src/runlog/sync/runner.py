@@ -1,12 +1,16 @@
-"""Sync: bring the last two weeks from Garmin into the database (plan M5d, decision D23).
+"""Sync: bring the recent days from Garmin into the database (plan M5d and M7, decision D23).
 
-`runlog sync` and the Sync now button both call `run_sync`, so there is one piece of code for
-both. A sync is a fetch followed by a parse:
+`runlog sync`, the Sync now button and the daily schedule all call `run_sync`, so there is one
+piece of code for all three. A sync is a fetch followed by a parse:
 
-  * fetch the last 14 days of activities, downloading each one's detail again (a run's "how it
-    felt" answers are only in the detail and can be given on the watch after the first fetch),
-    and the last 7 days of wellness data;
-  * parse what was fetched into the database.
+  * fetch the activities from 14 days before the last good sync (and never less than the last 14
+    days), downloading each one's detail again (a run's "how it felt" answers are only in the
+    detail and can be given on the watch after the first fetch), and the wellness data of the last
+    7 days or since the last good sync, whichever is longer, so a few days with the computer off
+    are caught up on the next sync;
+  * parse what was fetched into the database;
+  * flag the activities in that window that Garmin no longer lists (`missing_from_garmin_at`), and
+    clear the flag on any that are back.
 
 It never deletes anything (D16) and never touches enrichments (D5): parse only writes the
 Garmin tables. If Garmin can't be reached or refuses the key, nothing is parsed, so the database
@@ -21,6 +25,7 @@ ten minutes old is a job that died: it stops counting, however long the job was 
 
 import logging
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -34,8 +39,13 @@ from runlog.zones import BOUNDARY_COLUMNS
 
 log = logging.getLogger(__name__)
 
-SYNC_ACTIVITY_DAYS = 14  # a fixed window for now. M7 makes it follow the last successful sync
-SYNC_WELLNESS_DAYS = 7
+SYNC_ACTIVITY_DAYS = 14  # the least a sync looks back
+SYNC_OVERLAP_DAYS = 14  # and it starts this long before the last good sync: late watch syncs
+SYNC_WELLNESS_DAYS = 7  # the least wellness data it fetches
+MAX_SYNC_DAYS = 90  # a longer gap than this is what `runlog backfill` is for
+MAX_WELLNESS_DAYS = 30  # Garmin takes at most 30 days of sleep summaries a time
+CATCH_UP_NOTICE_DAYS = 3  # the message says it caught up when the last good sync was this long ago
+MISSING_ALWAYS_BELIEVED = 2  # this few missing activities are always believed, however few we hold
 STALE_AFTER = timedelta(minutes=10)  # a "running" row with no heartbeat for this long is dead
 
 KIND = "sync"
@@ -64,6 +74,12 @@ class SyncOutcome:
     new_other: int = 0  # new activities that aren't runs: cross-training
     updated: int = 0  # activities we already had whose saved values changed
     wellness_days: int = 0
+    missing: int = 0  # activities Garmin stopped listing, flagged and kept (D16)
+    restored: int = 0  # activities that were flagged and are listed again
+    suppressed: int = 0  # looked missing, but too many at once to believe: not flagged
+    days: int = SYNC_ACTIVITY_DAYS  # how many days of activities were asked for
+    away_days: int = 0  # how long since the last good sync, when there was one
+    capped: bool = False  # the gap was longer than MAX_SYNC_DAYS, so the window was cut short
 
     @property
     def ok(self) -> bool:
@@ -101,7 +117,8 @@ def _sync(conn: sqlite3.Connection, settings: Settings, today: date) -> SyncOutc
     # Imported here so the commands that don't sync don't need the Garmin libraries.
     from runlog.garmin import GarminAuthError, GarminError, open_source
 
-    window_start = today - timedelta(days=SYNC_ACTIVITY_DAYS - 1)
+    window = sync_window(last_good_sync_day(conn), today)
+    window_start = today - timedelta(days=window.days - 1)
     store = RawStore(settings.raw_dir)
     before = snapshot(conn, window_start)
 
@@ -114,8 +131,8 @@ def _sync(conn: sqlite3.Connection, settings: Settings, today: date) -> SyncOutc
             fetched = fetch_recent(
                 source,
                 store,
-                days=SYNC_ACTIVITY_DAYS,
-                wellness_days=SYNC_WELLNESS_DAYS,
+                days=window.days,
+                wellness_days=window.wellness_days,
                 refresh_details=True,
                 today=today,
             )
@@ -134,6 +151,9 @@ def _sync(conn: sqlite3.Connection, settings: Settings, today: date) -> SyncOutc
         activity_ids=fetched.seen_ids,
         wellness_days=fetched.wellness_dates,
     )
+    # The first day of the window is left out: a day's activities at the very edge of what Garmin
+    # was asked for are not worth a doubt.
+    gone = update_missing(conn, window_start + timedelta(days=1), today, fetched.seen_ids)
     after = snapshot(conn, window_start)
 
     new_ids = after.keys() - before.keys()
@@ -149,6 +169,12 @@ def _sync(conn: sqlite3.Connection, settings: Settings, today: date) -> SyncOutc
             if before[activity_id] != after[activity_id]
         ),
         wellness_days=fetched.wellness_days,
+        missing=gone.flagged,
+        restored=gone.restored,
+        suppressed=gone.suppressed,
+        days=window.days,
+        away_days=window.away_days,
+        capped=window.capped,
     )
     problems = [*fetched.failures, *parsed.failures]
     if problems:
@@ -173,14 +199,156 @@ def describe(outcome: SyncOutcome, problems: list[str]) -> str:
     parts = [new]
     if outcome.updated:
         parts.append(f"{outcome.updated} updated")
+    if outcome.missing:
+        parts.append(f"{outcome.missing} no longer on Garmin (kept)")
+    if outcome.restored:
+        parts.append(f"{outcome.restored} back on Garmin")
+    if outcome.suppressed:
+        parts.append(
+            f"Garmin lists {outcome.suppressed} fewer activities than you have, "
+            "which is too many to believe, so none was flagged"
+        )
+    if outcome.away_days >= CATCH_UP_NOTICE_DAYS:
+        parts.append(f"caught up after {outcome.away_days} days away")
     if not problems:
         parts.append("wellness up to date")
-        return ", ".join(parts)
-    count = len(problems)
-    return (
-        f"{', '.join(parts)}. But {count} thing{'s' if count != 1 else ''} could not be "
-        f"downloaded or read, so try again ({problems[0]})."
+        text = ", ".join(parts)
+    else:
+        count = len(problems)
+        text = (
+            f"{', '.join(parts)}. But {count} thing{'s' if count != 1 else ''} could not be "
+            f"downloaded or read, so try again ({problems[0]})."
+        )
+    if outcome.capped:
+        text += "" if text.endswith(".") else "."
+        text += (
+            f" It has been longer than {MAX_SYNC_DAYS} days, so only the last {MAX_SYNC_DAYS} "
+            "days were fetched: run `runlog backfill` for the rest."
+        )
+    return text
+
+
+# ---------------------------------------------------------------- how far back a sync looks
+
+
+@dataclass(frozen=True)
+class SyncWindow:
+    days: int  # days of activities to ask for, today included
+    wellness_days: int  # days of wellness data to ask for, today included
+    away_days: int  # days since the last good sync (0 when there has been none)
+    capped: bool  # the gap was longer than MAX_SYNC_DAYS
+
+
+def sync_window(last_good: date | None, today: date) -> SyncWindow:
+    """How far back to ask Garmin, from the day of the last good sync (local date) or None.
+
+    Activities start 14 days before the last good sync, so a run synced late from the watch, a
+    renamed run or a run answered later is picked up again. It is never less than the last 14
+    days. Wellness starts the day before the last good sync, never less than the last 7 days. When
+    the computer was off for a while the window is simply longer, so the next sync catches up. A
+    gap beyond MAX_SYNC_DAYS is cut short (the backfill command is for that).
+    """
+    if last_good is None:
+        return SyncWindow(SYNC_ACTIVITY_DAYS, SYNC_WELLNESS_DAYS, 0, False)
+    start = min(
+        today - timedelta(days=SYNC_ACTIVITY_DAYS - 1),
+        last_good - timedelta(days=SYNC_OVERLAP_DAYS),
     )
+    wellness_start = min(
+        today - timedelta(days=SYNC_WELLNESS_DAYS - 1), last_good - timedelta(days=1)
+    )
+    days = (today - start).days + 1
+    return SyncWindow(
+        days=min(days, MAX_SYNC_DAYS),
+        wellness_days=min((today - wellness_start).days + 1, MAX_WELLNESS_DAYS),
+        away_days=max((today - last_good).days, 0),
+        capped=days > MAX_SYNC_DAYS,
+    )
+
+
+def last_good_sync_at(conn: sqlite3.Connection) -> datetime | None:
+    """When the last sync or backfill that went fine started (UTC), or None if there never was one.
+
+    A backfill counts: it brings in everything, so what came before it is not missing.
+    """
+    marks = ", ".join("?" for _ in LOCK_KINDS)
+    row = conn.execute(
+        f"SELECT started_at FROM sync_runs WHERE kind IN ({marks}) AND status = 'ok'"
+        " ORDER BY started_at DESC LIMIT 1",
+        LOCK_KINDS,
+    ).fetchone()
+    return from_stamp(row["started_at"]) if row else None
+
+
+def last_good_sync_day(conn: sqlite3.Connection) -> date | None:
+    """The local date of the last good sync, which is what the window is counted from."""
+    moment = last_good_sync_at(conn)
+    return moment.astimezone().date() if moment else None
+
+
+# ---------------------------------------------------------------- activities Garmin stopped listing
+
+
+@dataclass
+class MissingResult:
+    flagged: int = 0
+    restored: int = 0
+    suppressed: int = 0
+
+
+def update_missing(
+    conn: sqlite3.Connection,
+    first_day: date,
+    today: date,
+    seen_ids: Iterable[int],
+    now: datetime | None = None,
+) -> MissingResult:
+    """Flag the activities Garmin didn't list this time, and un-flag any that are back (D16).
+
+    Only activities we hold from `first_day` to `today` are looked at, because that is the part
+    of the history Garmin was just asked about. Nothing is deleted and nothing else changes: the
+    activity stays, with its notes, and says when it was noticed. An activity that is listed
+    again gets its flag cleared.
+
+    A list that comes back empty or short because Garmin had a hiccup must not flag a whole
+    fortnight of runs, so when more than half of the activities we hold in the window (and more
+    than two) look missing at once, none is flagged and the count is reported instead.
+    """
+    seen = set(seen_ids)
+    stamp = _stamp(now or _now())
+    result = MissingResult()
+    inside = conn.execute(
+        "SELECT garmin_activity_id AS id, missing_from_garmin_at AS missing FROM activities"
+        " WHERE local_date BETWEEN ? AND ?",
+        (first_day.isoformat(), today.isoformat()),
+    ).fetchall()
+    absent = [row["id"] for row in inside if row["id"] not in seen and row["missing"] is None]
+    believable = len(absent) <= max(MISSING_ALWAYS_BELIEVED, len(inside) // 2)
+    with conn:
+        listed = sorted(seen)
+        for start in range(0, len(listed), 500):  # SQLite allows a limited number of ? marks
+            chunk = listed[start : start + 500]
+            marks = ", ".join("?" for _ in chunk)
+            result.restored += conn.execute(
+                "UPDATE activities SET missing_from_garmin_at = NULL"
+                f" WHERE missing_from_garmin_at IS NOT NULL AND garmin_activity_id IN ({marks})",
+                chunk,
+            ).rowcount
+        if believable:
+            for activity_id in absent:
+                conn.execute(
+                    "UPDATE activities SET missing_from_garmin_at = ? WHERE garmin_activity_id = ?",
+                    (stamp, activity_id),
+                )
+            result.flagged = len(absent)
+        else:
+            result.suppressed = len(absent)
+            log.warning(
+                "Garmin did not list %d of the %d activities we hold in the window: not flagged",
+                len(absent),
+                len(inside),
+            )
+    return result
 
 
 # ---------------------------------------------------------------- the sync_runs table
@@ -192,6 +360,11 @@ def _now() -> datetime:
 
 def _stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def from_stamp(text: str) -> datetime:
+    """The UTC moment a stamp like 2026-11-22T14:05:00Z stands for."""
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
 
 def busy_message(kind: str | None) -> str:
