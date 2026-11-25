@@ -5,7 +5,6 @@ More commands arrive with later milestones.
 
 import argparse
 import logging
-import sqlite3
 import sys
 from collections.abc import Sequence
 from contextlib import closing
@@ -228,19 +227,55 @@ def cmd_reconcile(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_backup(settings: Settings, args: argparse.Namespace) -> int:
-    """Copy the database into data/backups/ (and the second folder, if one is set)."""
-    from runlog.backup import BackupError, backup_database
+    """Back up the database into data/backups/, and into the second folder if one is set.
 
-    destinations = [settings.backup_dir]
-    if settings.backup_copy_dir is not None:
-        destinations.append(settings.backup_copy_dir)
+    The second folder (RUNLOG_BACKUP_COPY_DIR) also gets a copy of data/raw/. The app does the
+    same by itself every day; this is for when you want one now.
+    """
+    from runlog.backup import run_backup
+
+    report = run_backup(settings, keep=args.keep)
+    for path in (report.database, report.copy):
+        if path is not None:
+            print(f"Backed up to {path}")
+    if report.raw is not None:
+        raw = report.raw
+        print(
+            f"Raw files in {settings.backup_copy_dir / 'raw'}: {raw.copied} copied "
+            f"({raw.bytes_copied / 1_000_000:.1f} MB), {raw.unchanged} already there"
+        )
+    for problem in report.problems:
+        print(f"Backup failed: {problem}", file=sys.stderr)
+    return 0 if report.ok else 1
+
+
+def cmd_restore(settings: Settings, args: argparse.Namespace) -> int:
+    """Fill an empty data folder from a backup: the database, and the raw files if there are any.
+
+    It will not replace a database that is already there.
+    """
+    from runlog.backup import BackupError, find_backup, restore_database
+
     try:
-        for destination in destinations:
-            target = backup_database(settings.db_path, destination, keep=args.keep)
-            print(f"Backed up to {target}")
-    except (BackupError, sqlite3.Error) as error:
-        print(f"Backup failed: {error}", file=sys.stderr)
+        backup, raw_found = find_backup(Path(args.source))
+        raw_from = Path(args.raw) if args.raw else raw_found
+        if raw_from is not None and not raw_from.is_dir():
+            raise BackupError(f"There is no raw folder at {raw_from}.")
+        restored = restore_database(backup, settings.data_dir, raw_from=raw_from)
+    except BackupError as error:
+        print(f"Restore failed: {error}", file=sys.stderr)
         return 1
+    counts = restored.counts
+    print(f"Restored {backup.name} to {restored.database}")
+    print(
+        f"{counts['activities']} activities, {counts['laps']} laps, {counts['wellness_daily']} "
+        f"wellness days, {counts['enrichments']} notes and ratings, {counts['profile']} settings."
+    )
+    if restored.raw is not None:
+        print(f"Raw files: {restored.raw.copied} copied, {restored.raw.unchanged} already there.")
+    elif raw_from is None:
+        print("No raw files were restored. `runlog backfill` fetches them from Garmin again.")
+    print("Next: `runlog init-db` brings it up to date if the app is newer than the backup.")
     return 0
 
 
@@ -507,11 +542,34 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export_data.set_defaults(func=cmd_export_data)
 
-    backup = commands.add_parser("backup", help="back up the database (safe while the app runs)")
+    backup = commands.add_parser(
+        "backup",
+        help="back up the database, and copy data/raw/ too if a second folder is set "
+        "(safe while the app runs)",
+    )
     backup.add_argument(
-        "--keep", type=int, default=14, help="how many backups to keep (default 14)"
+        "--keep",
+        type=int,
+        metavar="N",
+        help="how many backups to keep in each folder (default 14, or RUNLOG_BACKUP_KEEP)",
     )
     backup.set_defaults(func=cmd_backup)
+
+    restore = commands.add_parser(
+        "restore",
+        help="fill an empty data folder from a backup (never replaces an existing database)",
+    )
+    restore.add_argument(
+        "--from",
+        dest="source",
+        required=True,
+        metavar="PLACE",
+        help="a backup file, or a folder of backups: the newest is used, with its raw/ folder",
+    )
+    restore.add_argument(
+        "--raw", metavar="FOLDER", help="a copy of data/raw/ to put back (if not in the folder)"
+    )
+    restore.set_defaults(func=cmd_restore)
 
     serve = commands.add_parser("serve", help="run the web app")
     serve.add_argument("--host", default="127.0.0.1", help="default 127.0.0.1 (this machine only)")

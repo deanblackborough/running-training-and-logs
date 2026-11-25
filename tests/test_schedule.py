@@ -18,6 +18,7 @@ from runlog.sync.schedule import (
     START_SKIP_WITHIN,
     Attempt,
     Scheduler,
+    backup_due,
     decide,
     latest_slot,
     recent_attempts,
@@ -319,9 +320,22 @@ def test_the_app_has_no_scheduler_unless_asked(keyed, conn, fake_scheduler):
         assert fake_scheduler.started == 0  # tests and `create_app()` alone start nothing
 
 
-def test_the_app_has_no_scheduler_without_a_key(settings, conn, fake_scheduler):
-    with TestClient(create_app(settings, schedule=True), base_url="http://localhost"):
+def test_the_app_has_no_scheduler_without_a_key_when_the_daily_backup_is_off_too(
+    settings, conn, fake_scheduler
+):
+    nothing_to_do = load_settings(
+        {"RUNLOG_DATA_DIR": str(settings.data_dir), "RUNLOG_BACKUP_TIME": "off"}
+    )
+    with TestClient(create_app(nothing_to_do, schedule=True), base_url="http://localhost"):
         assert fake_scheduler.started == 0
+
+
+def test_the_app_still_has_a_scheduler_without_a_key_because_it_backs_up(
+    settings, conn, fake_scheduler
+):
+    """No Garmin key means no syncing, but the daily backup doesn't need Garmin at all."""
+    with TestClient(create_app(settings, schedule=True), base_url="http://localhost"):
+        assert fake_scheduler.started == 1
 
 
 def test_the_app_has_no_scheduler_when_the_daily_sync_is_off(settings, conn, fake_scheduler):
@@ -330,6 +344,7 @@ def test_the_app_has_no_scheduler_when_the_daily_sync_is_off(settings, conn, fak
             "RUNLOG_DATA_DIR": str(settings.data_dir),
             "GARMIN_PERSONAL_API_KEY": "k",
             "RUNLOG_SYNC_TIME": "off",
+            "RUNLOG_BACKUP_TIME": "off",
         }
     )
     with TestClient(create_app(off, schedule=True), base_url="http://localhost"):
@@ -349,3 +364,214 @@ def test_serve_turns_the_scheduler_on(settings, monkeypatch):
     )
     assert main(["serve"]) == 0
     assert seen == {"schedule": True, "app": "the app"}
+
+
+# ---------------------------------------------------------------- the daily backup (plan M9)
+
+HALF_SIX = time(6, 30)
+
+
+def test_a_backup_is_due_when_none_has_ever_been_made():
+    assert backup_due(None, at(24, 12), HALF_SIX)
+
+
+def test_a_backup_made_since_the_latest_scheduled_time_is_not_due():
+    assert not backup_due(at(24, 6, 31), at(24, 12), HALF_SIX)
+    assert not backup_due(at(24, 6, 30), at(24, 12), HALF_SIX)  # on the dot counts
+
+
+def test_a_backup_from_before_the_latest_scheduled_time_is_due():
+    assert backup_due(at(24, 6, 29), at(24, 12), HALF_SIX)
+    assert backup_due(at(23, 6, 31), at(24, 6, 30), HALF_SIX)  # yesterday's, the new slot has come
+
+
+def test_before_todays_time_yesterdays_backup_is_still_current():
+    assert not backup_due(at(23, 6, 40), at(24, 6, 29), HALF_SIX)
+
+
+def test_a_backup_missed_while_the_computer_was_off_is_due_as_soon_as_it_is_on():
+    """Off from the 23rd evening to the 25th afternoon: one backup is due, not one per day."""
+    assert backup_due(at(23, 6, 31), at(25, 15), HALF_SIX)
+
+
+def test_a_backup_tried_just_now_is_not_tried_again_for_half_an_hour():
+    tried = at(24, 12)
+    assert not backup_due(None, at(24, 12, 29), HALF_SIX, last_attempt=tried)
+    assert backup_due(None, at(24, 12) + RETRY_AFTER, HALF_SIX, last_attempt=tried)
+
+
+class BackupRecorder:
+    """Stands in for run_backup: remembers what it was asked for, and says it worked."""
+
+    def __init__(self, problems=()):
+        self.calls = []
+        self.problems = list(problems)
+
+    def __call__(self, settings, *, local=True, copy=True, **kwargs):
+        from runlog.backup import BackupReport
+
+        self.calls.append((local, copy))
+        return BackupReport(problems=list(self.problems))
+
+
+def backups_scheduler(settings, recorder, **env):
+    base = {"RUNLOG_DATA_DIR": str(settings.data_dir), **env}
+    return Scheduler(load_settings(base), backup_up=recorder)
+
+
+def make_backup_file(folder, moment):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"runlog-{moment:%Y%m%d-%H%M%S}.db").write_text("x", encoding="utf-8")
+
+
+def test_the_first_look_makes_a_backup_when_there_is_none(conn, settings, utc):
+    recorder = BackupRecorder()
+    report = backups_scheduler(settings, recorder).backup_tick(at(24, 12))
+    assert report is not None and recorder.calls == [(True, False)]  # no second folder: local only
+
+
+def test_it_does_nothing_with_the_daily_backup_off_or_without_a_database(
+    conn, settings, tmp_path, utc
+):
+    recorder = BackupRecorder()
+    assert backups_scheduler(settings, recorder, RUNLOG_BACKUP_TIME="off").backup_tick() is None
+    nothing = load_settings({"RUNLOG_DATA_DIR": str(tmp_path / "nothing-here")})
+    assert Scheduler(nothing, backup_up=recorder).backup_tick() is None
+    assert recorder.calls == []
+
+
+def test_a_backup_made_today_after_the_slot_means_nothing_is_due(conn, settings, utc):
+    make_backup_file(settings.backup_dir, datetime(2026, 11, 24, 6, 31))
+    recorder = BackupRecorder()
+    assert backups_scheduler(settings, recorder).backup_tick(at(24, 12)) is None
+    assert recorder.calls == []
+
+
+def test_yesterdays_backup_is_not_enough_once_todays_time_has_passed(conn, settings, utc):
+    make_backup_file(settings.backup_dir, datetime(2026, 11, 23, 6, 31))
+    recorder = BackupRecorder()
+    assert backups_scheduler(settings, recorder).backup_tick(at(24, 6, 45)) is not None
+    assert recorder.calls == [(True, False)]
+
+
+def test_it_waits_while_a_sync_or_backfill_is_running(conn, settings, utc):
+    runner.begin_run(conn)
+    recorder = BackupRecorder()
+    assert backups_scheduler(settings, recorder).backup_tick(at(24, 12)) is None
+    assert recorder.calls == []
+
+
+def test_a_second_folder_with_no_backup_in_it_gets_one_without_a_new_local_one(
+    conn, settings, tmp_path, utc
+):
+    """Setting the second folder up for the first time: copy there, leave data/backups/ alone."""
+    make_backup_file(settings.backup_dir, datetime(2026, 11, 24, 6, 31))
+    recorder = BackupRecorder()
+    scheduler = backups_scheduler(
+        settings, recorder, RUNLOG_BACKUP_COPY_DIR=str(tmp_path / "second")
+    )
+    scheduler.backup_tick(at(24, 12))
+    assert recorder.calls == [(False, True)]
+
+
+def test_each_folder_is_judged_by_its_own_newest_backup(conn, settings, tmp_path, utc):
+    second = tmp_path / "second"
+    make_backup_file(second, datetime(2026, 11, 24, 6, 31))  # the copy is current, the local isn't
+    recorder = BackupRecorder()
+    backups_scheduler(settings, recorder, RUNLOG_BACKUP_COPY_DIR=str(second)).backup_tick(
+        at(24, 12)
+    )
+    assert recorder.calls == [(True, False)]
+
+
+def test_after_a_try_the_next_looks_find_nothing_to_do_for_half_an_hour(conn, settings, utc):
+    recorder = BackupRecorder(problems=["the disk is full"])
+    scheduler = backups_scheduler(settings, recorder)
+    assert scheduler.backup_tick(at(24, 12)) is not None
+    assert scheduler.backup_tick(at(24, 12, 1)) is None  # not every minute
+    assert scheduler.backup_tick(at(24, 12, 29)) is None
+    assert scheduler.backup_tick(at(24, 12) + RETRY_AFTER) is not None  # then it tries again
+    assert len(recorder.calls) == 2
+
+
+def test_problems_are_logged_as_errors(conn, settings, caplog, utc):
+    recorder = BackupRecorder(problems=["the disk is full"])
+    with caplog.at_level("ERROR"):
+        backups_scheduler(settings, recorder).backup_tick(at(24, 12))
+    assert "Backup problem: the disk is full" in caplog.text
+
+
+def test_a_second_folder_that_is_not_there_never_piles_up_local_backups(
+    conn, settings, tmp_path, utc
+):
+    """The real run_backup, a share that is not connected, and a look every half hour all day.
+
+    Every try fails at the second folder. The backup in data/backups/ must be made once, not once
+    a try: that would push 14 days of backups out in 7 hours.
+    """
+    in_the_way = tmp_path / "not-connected"
+    in_the_way.write_text("a file where the folder should be", encoding="utf-8")
+    now = datetime.now()
+    at_time = (now - timedelta(hours=3)).time().replace(second=0, microsecond=0)
+    scheduler = Scheduler(
+        load_settings(
+            {
+                "RUNLOG_DATA_DIR": str(settings.data_dir),
+                "RUNLOG_BACKUP_COPY_DIR": str(in_the_way),
+                "RUNLOG_BACKUP_TIME": at_time.strftime("%H:%M"),
+            }
+        )
+    )
+    reports = [scheduler.backup_tick(now + timedelta(minutes=31 * tries)) for tries in range(6)]
+    assert all(report is not None and not report.ok for report in reports)  # it kept trying
+    assert len(list(settings.backup_dir.glob("runlog-*.db"))) == 1  # but made one local backup
+
+
+def test_the_loop_makes_backups_too_and_survives_a_look_that_fails(conn, settings, monkeypatch):
+    calls = []
+
+    def boom(self, now=None):
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError("something odd")
+
+    monkeypatch.setattr(Scheduler, "backup_tick", boom)
+    scheduler = Scheduler(settings, check_every=0.01, start_delay=0)
+    scheduler.start()
+    deadline = clock.monotonic() + 5
+    while len(calls) < 4 and clock.monotonic() < deadline:
+        clock.sleep(0.01)
+    scheduler.stop()
+    assert len(calls) >= 4
+
+
+def test_the_loop_runs_the_backup_check_beside_the_sync_check(conn, keyed):
+    done = threading.Event()
+    seen = {"sync": 0, "backup": 0}
+
+    def sync(settings):
+        seen["sync"] += 1
+        return runner.SyncOutcome("ok", "x")
+
+    recorder = BackupRecorder()
+
+    def backup_it(settings, **kwargs):
+        seen["backup"] += 1
+        done.set()
+        return recorder(settings, **kwargs)
+
+    scheduler = Scheduler(keyed, sync=sync, backup_up=backup_it, check_every=0.01, start_delay=0)
+    scheduler.start()
+    assert done.wait(5)
+    scheduler.stop()
+    assert seen["sync"] >= 1 and seen["backup"] >= 1
+
+
+def test_the_real_thing_backs_up_when_due_and_then_leaves_it_alone(conn, settings, utc):
+    from runlog.backup import list_backups
+
+    scheduler = Scheduler(settings)
+    assert scheduler.backup_tick().ok
+    assert len(list_backups(settings.backup_dir)) == 1
+    assert scheduler.backup_tick() is None  # the one just made is after the latest slot
+    assert len(list_backups(settings.backup_dir)) == 1

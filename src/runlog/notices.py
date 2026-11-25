@@ -1,6 +1,7 @@
-"""The notices at the top of every page: the Garmin key running out, and syncing going wrong (M7).
+"""The notices at the top of every page: the Garmin key running out, syncing going wrong (M7), and
+backups stopping (M9).
 
-Three things are worth interrupting a page for:
+Four things are worth interrupting a page for:
 
   * **key**: the Garmin key expires in 14 days or less, or already has. The expiry date is set in
     `.env` as GARMIN_KEY_EXPIRES, because Garmin's Personal API gives no way to ask for it. With no
@@ -9,6 +10,10 @@ Three things are worth interrupting a page for:
   * **stale**: no sync has gone fine for over 36 hours, though the last one didn't fail (for
     example the computer was off, or the app wasn't running). A daily sync plus a day and a half
     of slack means this only appears when something has really stopped.
+
+  * **backup**: the newest backup is over two days old although the app is meant to make one every
+    day, or the second folder (a disk or share) is no longer getting them. A backup that quietly
+    stopped would only be found out on the day it was needed.
 
 Nothing here changes anything. It reads `sync_runs` and the settings, and never raises: a page
 must still show when the notices can't be worked out.
@@ -20,6 +25,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
+from runlog import backup
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.formatting import format_date, format_when
@@ -29,13 +35,14 @@ log = logging.getLogger(__name__)
 
 KEY_WARNING_DAYS = 14
 STALE_AFTER = timedelta(hours=36)
+BACKUP_STALE_AFTER = timedelta(hours=48)  # a daily backup plus a day of slack
 
-KEY, FAILED, STALE = "key", "failed", "stale"
+KEY, FAILED, STALE, BACKUP = "key", "failed", "stale", "backup"
 
 
 @dataclass(frozen=True)
 class Notice:
-    kind: str  # "key", "failed" or "stale"
+    kind: str  # "key", "failed", "stale" or "backup"
     level: str  # "error" or "warn"
     text: str
 
@@ -44,14 +51,14 @@ def collect(
     settings: Settings, *, today: date | None = None, now: datetime | None = None
 ) -> list[Notice]:
     """Every notice that applies right now, most urgent first. Never raises."""
-    if not settings.garmin_api_key:
-        return []  # not syncing from Garmin at all: the Sync now box already says so
     today = today or date.today()
     now = now or datetime.now(UTC)
     found: list[Notice] = []
     try:
-        found += _key_notices(settings, today)
-        found += _sync_notices(settings, now)
+        if settings.garmin_api_key:  # without a key the app isn't syncing, and Sync now says so
+            found += _key_notices(settings, today)
+            found += _sync_notices(settings, now)
+        found += backup_notices(settings, now)
     except Exception:  # a notice is a courtesy: never let it take a page down
         log.exception("The notices could not be worked out")
     return sorted(found, key=lambda notice: notice.level != "error")
@@ -127,3 +134,40 @@ def _ago(gap: timedelta) -> str:
 
 def _stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def backup_notices(settings: Settings, now: datetime) -> list[Notice]:
+    """The warnings about backups. Nothing for an install with no backup yet or with them off."""
+    if settings.backup_time is None:
+        return []
+    newest = backup.latest_backup_time(settings.backup_dir)
+    if newest is None:
+        return []  # nothing made yet: Settings says so, and the app makes the first one soon
+    found = []
+    if now - newest > BACKUP_STALE_AFTER:
+        found.append(
+            Notice(
+                BACKUP,
+                "warn",
+                f"Your newest backup is {_ago(now - newest)} ({format_when(_stamp(newest))}). "
+                f"The app makes one every day at {settings.backup_time:%H:%M} while it is "
+                "running: check that it is, or run `runlog backup` to make one now.",
+            )
+        )
+    if settings.backup_copy_dir is not None:
+        copied = backup.latest_backup_time(settings.backup_copy_dir)
+        if copied is None or now - copied > BACKUP_STALE_AFTER:
+            state = (
+                "there is none there yet"
+                if copied is None
+                else f"the newest is {_ago(now - copied)}"
+            )
+            found.append(
+                Notice(
+                    BACKUP,
+                    "warn",
+                    f"Your backups are not reaching the second folder: {state}. Is the disk or "
+                    "share it is on connected?",
+                )
+            )
+    return found

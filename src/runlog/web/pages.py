@@ -3,7 +3,7 @@
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from runlog import dashboard, enrichment, notices, profile, runs
+from runlog import backup, dashboard, enrichment, notices, profile, runs
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.export import (
@@ -443,6 +443,24 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
 
     # ------------------------------------------------------------ settings
 
+    def backup_summary() -> dict[str, Any]:
+        """What the app knows about backups, shown read-only on the Settings page."""
+        made = backup.latest_backup_time(settings.backup_dir)
+        second = settings.backup_copy_dir
+        copied = backup.latest_backup_time(second) if second else None
+
+        def when(moment: datetime | None) -> str | None:
+            return format_when(moment.strftime("%Y-%m-%dT%H:%M:%SZ")) if moment else None
+
+        return {
+            "daily_at": settings.backup_time.strftime("%H:%M") if settings.backup_time else None,
+            "keep": settings.backup_keep,
+            "newest": when(made),
+            "count": len(backup.list_backups(settings.backup_dir)),
+            "copy_set": second is not None,
+            "copy_newest": when(copied),
+        }
+
     def settings_context(conn: sqlite3.Connection, **extra: Any) -> dict[str, Any]:
         start = profile.get_enrichment_start_date(conn)
         values = profile.all_values(conn)
@@ -464,6 +482,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 "days_left": (expires - date.today()).days if expires else None,
                 "daily_at": settings.sync_time.strftime("%H:%M") if settings.sync_time else None,
             },
+            "backups": backup_summary(),
             "start": start.isoformat() if start else "",
             "error": None,
             "saved": None,

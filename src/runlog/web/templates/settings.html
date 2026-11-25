@@ -34,6 +34,26 @@
     {% endif %}
   </ul>
 
+  <h2>Backups</h2>
+  <ul class="plain-list" id="backup-status">
+    {% if backups.daily_at %}
+      <li>The app backs up your database by itself every day at {{ backups.daily_at }}, while it is running. If it was off at that time, it does so as soon as it is running again. It keeps the newest {{ backups.keep }}.</li>
+    {% else %}
+      <li>Backing up by itself is off (RUNLOG_BACKUP_TIME=off). Only <code>runlog backup</code> makes one.</li>
+    {% endif %}
+    {% if backups.newest %}
+      <li>The newest backup was made {{ backups.newest }}. There {{ 'is' if backups.count == 1 else 'are' }} {{ backups.count }} in the backups folder.</li>
+    {% else %}
+      <li>No backup has been made yet.{% if backups.daily_at %} The app makes the first one shortly after it starts.{% endif %}</li>
+    {% endif %}
+    {% if backups.copy_set %}
+      <li>A second folder is set: each backup also goes there, with a copy of the raw Garmin files.
+        {% if backups.copy_newest %}The newest backup there was made {{ backups.copy_newest }}.{% else %}Nothing has reached it yet.{% endif %}</li>
+    {% else %}
+      <li>No second folder is set, so your backups only exist on this computer. If its disk fails, they go with it. Put them on another disk, a network share or a synced folder: see the README, under Backups.</li>
+    {% endif %}
+  </ul>
+
   <h2>About you and your training</h2>
   <p class="lead">This goes into the export pack, under "About the runner" and "Training phase", so Claude
     can plan around what you are actually doing. It is kept in your database, never in a file in the

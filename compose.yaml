@@ -3,6 +3,8 @@
 #   docker compose run --rm app runlog init-db     create or update data/runlog.db
 #   docker compose up -d                           serve the app at http://127.0.0.1:8000
 #   docker compose down                            stop it
+#
+# The README has the whole setup, the backups and what to do when the Garmin key runs out.
 services:
   app:
     build: .
@@ -13,9 +15,16 @@ services:
         required: false
     environment:
       RUNLOG_DATA_DIR: /data
+      # A second place for the backups, with a copy of data/raw/, is on when RUNLOG_BACKUP_COPY_HOST_DIR
+      # is set in .env (to a folder on another disk, a network share or a synced folder). It is
+      # empty, which means off, when that is not set.
+      RUNLOG_BACKUP_COPY_DIR: ${RUNLOG_BACKUP_COPY_HOST_DIR:+/backup-copy}
     volumes:
       # The database and raw Garmin files live on this machine and survive rebuilds.
       - ./data:/data
+      # The second backup folder. Without RUNLOG_BACKUP_COPY_HOST_DIR this is an empty folder
+      # inside data/ that nothing writes to.
+      - ${RUNLOG_BACKUP_COPY_HOST_DIR:-./data/backup-copy}:/backup-copy
     ports:
       # 127.0.0.1 keeps the app reachable from this machine only. Never change this to
       # "8000:8000": that would expose your health data to everything on the network.

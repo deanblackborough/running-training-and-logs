@@ -14,6 +14,9 @@ from pathlib import Path
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1")
 DEFAULT_SYNC_TIME = time(6, 0)  # the daily sync, in local time (the TZ the container runs in)
+DEFAULT_BACKUP_TIME = time(6, 30)  # the daily backup: after the sync, so it holds the new runs
+DEFAULT_BACKUP_KEEP = 14  # how many backups are kept in each folder
+MAX_BACKUP_KEEP = 365
 
 
 class SettingsError(ValueError):
@@ -30,12 +33,18 @@ class Settings:
     garmin_key_expires: date | None = None
     # Minimum pause between Garmin requests. Garmin doesn't publish rate limits; this is polite.
     garmin_throttle_seconds: float = 1.0
-    # A second place to put backups, ideally on another disk. In Docker it must be a folder you
-    # have mounted into the container (see compose.yaml), or it only exists inside the container.
+    # A second place for the backups and a copy of data/raw/, ideally on another disk. In Docker
+    # it must be a folder you have mounted into the container (see compose.yaml), or it only
+    # exists inside the container.
     backup_copy_dir: Path | None = None
     # When the app syncs by itself each day, local time. None means it doesn't sync by itself at
     # all (RUNLOG_SYNC_TIME=off): then only the Sync now button and `runlog sync` do.
     sync_time: time | None = DEFAULT_SYNC_TIME
+    # When the app backs up by itself each day, local time. None means it never does
+    # (RUNLOG_BACKUP_TIME=off): then only `runlog backup` does.
+    backup_time: time | None = DEFAULT_BACKUP_TIME
+    # How many backups are kept in each folder, for the daily backup and `runlog backup`.
+    backup_keep: int = DEFAULT_BACKUP_KEEP
 
     @property
     def db_path(self) -> Path:
@@ -89,7 +98,17 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
     copy_text = env.get("RUNLOG_BACKUP_COPY_DIR", "").strip()
 
-    sync_time = _parse_sync_time(env.get("RUNLOG_SYNC_TIME", ""))
+    sync_time = _parse_time(env.get("RUNLOG_SYNC_TIME", ""), "RUNLOG_SYNC_TIME", DEFAULT_SYNC_TIME)
+    backup_time = _parse_time(
+        env.get("RUNLOG_BACKUP_TIME", ""), "RUNLOG_BACKUP_TIME", DEFAULT_BACKUP_TIME
+    )
+
+    keep_text = env.get("RUNLOG_BACKUP_KEEP", "").strip()
+    if keep_text and not (keep_text.isdecimal() and 1 <= int(keep_text) <= MAX_BACKUP_KEEP):
+        raise SettingsError(
+            f"RUNLOG_BACKUP_KEEP must be a whole number from 1 to {MAX_BACKUP_KEEP}, "
+            f"got {keep_text!r}"
+        )
 
     return Settings(
         data_dir=Path(env.get("RUNLOG_DATA_DIR", "").strip() or "data"),
@@ -101,17 +120,19 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         garmin_throttle_seconds=throttle,
         backup_copy_dir=Path(copy_text) if copy_text else None,
         sync_time=sync_time,
+        backup_time=backup_time,
+        backup_keep=int(keep_text) if keep_text else DEFAULT_BACKUP_KEEP,
     )
 
 
-def _parse_sync_time(text: str) -> time | None:
-    """RUNLOG_SYNC_TIME: a time like 06:30, "off" for no automatic sync, or blank for 06:00."""
+def _parse_time(text: str, name: str, default: time) -> time | None:
+    """A time like 06:30, "off" for never, or blank for the default. `name` is for the message."""
     text = text.strip().lower()
     if not text:
-        return DEFAULT_SYNC_TIME
+        return default
     if text in ("off", "no", "none", "never"):
         return None
     found = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
     if found and int(found.group(1)) <= 23 and int(found.group(2)) <= 59:
         return time(int(found.group(1)), int(found.group(2)))
-    raise SettingsError(f"RUNLOG_SYNC_TIME must look like 06:30, or be 'off', got {text!r}")
+    raise SettingsError(f"{name} must look like 06:30, or be 'off', got {text!r}")

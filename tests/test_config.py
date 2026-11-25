@@ -121,3 +121,46 @@ def test_off_turns_the_daily_sync_off(text):
 def test_a_sync_time_that_is_not_a_time_is_refused_with_the_right_words(text):
     with pytest.raises(SettingsError, match="RUNLOG_SYNC_TIME must look like 06:30, or be 'off'"):
         load_settings({"RUNLOG_SYNC_TIME": text})
+
+
+# ---------------------------------------------------------------- the daily backup (M9)
+
+
+def test_the_daily_backup_is_at_half_past_six_and_keeps_fourteen_unless_changed():
+    from datetime import time
+
+    settings = load_settings({})
+    assert (settings.backup_time, settings.backup_keep) == (time(6, 30), 14)
+    assert load_settings(
+        {"RUNLOG_BACKUP_TIME": " ", "RUNLOG_BACKUP_KEEP": " "}
+    ).backup_time == time(6, 30)
+
+
+def test_the_backup_time_is_read_like_the_sync_time():
+    from datetime import time
+
+    assert load_settings({"RUNLOG_BACKUP_TIME": "3:15"}).backup_time == time(3, 15)
+    assert load_settings({"RUNLOG_BACKUP_TIME": "off"}).backup_time is None
+    assert (
+        load_settings({"RUNLOG_BACKUP_TIME": "07:00", "RUNLOG_SYNC_TIME": "off"}).sync_time is None
+    )
+
+
+@pytest.mark.parametrize("text", ["25:00", "6", "noon"])
+def test_a_bad_backup_time_names_its_own_variable(text):
+    with pytest.raises(SettingsError, match="RUNLOG_BACKUP_TIME must look like 06:30, or be 'off'"):
+        load_settings({"RUNLOG_BACKUP_TIME": text})
+
+
+def test_how_many_backups_to_keep_is_a_whole_number_from_1_to_365():
+    assert load_settings({"RUNLOG_BACKUP_KEEP": "1"}).backup_keep == 1
+    assert load_settings({"RUNLOG_BACKUP_KEEP": " 90 "}).backup_keep == 90
+    assert load_settings({"RUNLOG_BACKUP_KEEP": "365"}).backup_keep == 365
+
+
+@pytest.mark.parametrize("text", ["0", "366", "-3", "many", "2.5"])
+def test_a_bad_number_to_keep_is_refused(text):
+    with pytest.raises(
+        SettingsError, match="RUNLOG_BACKUP_KEEP must be a whole number from 1 to 365"
+    ):
+        load_settings({"RUNLOG_BACKUP_KEEP": text})

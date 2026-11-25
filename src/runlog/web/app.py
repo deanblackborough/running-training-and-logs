@@ -19,14 +19,16 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 
 def create_app(settings: Settings | None = None, *, schedule: bool = False) -> FastAPI:
-    """The app. With `schedule=True` (what `runlog serve` does) it also syncs by itself: when it
-    starts, and every day at RUNLOG_SYNC_TIME. Tests leave it off, so no thread runs behind them."""
+    """The app. With `schedule=True` (what `runlog serve` does) it also syncs by itself, when it
+    starts and every day at RUNLOG_SYNC_TIME, and backs up every day at RUNLOG_BACKUP_TIME. Tests
+    leave it off, so no thread runs behind them."""
     settings = settings or load_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         scheduler = None
-        if schedule and settings.garmin_api_key and settings.sync_time is not None:
+        syncs = bool(settings.garmin_api_key) and settings.sync_time is not None
+        if schedule and (syncs or settings.backup_time is not None):
             scheduler = Scheduler(settings)
             scheduler.start()
             app.state.scheduler = scheduler

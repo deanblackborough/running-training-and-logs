@@ -404,3 +404,162 @@ def test_the_sync_command_says_nothing_about_the_key_when_it_is_far_off(
 def test_a_notice_is_just_text_and_a_level():
     assert Notice("key", "warn", "x") == Notice("key", "warn", "x")
     assert notices.KEY_WARNING_DAYS == 14 and STALE_AFTER == timedelta(hours=36)
+
+
+# ---------------------------------------------------------------- backups (plan M9)
+
+
+def make_backup(folder, age):
+    """A backup file made `age` before NOW. Only its name matters to the notices."""
+    folder.mkdir(parents=True, exist_ok=True)
+    moment = NOW - age
+    (folder / f"runlog-{moment:%Y%m%d-%H%M%S}.db").write_text("x", encoding="utf-8")
+
+
+def second_folder(settings, folder):
+    return load_settings(
+        {"RUNLOG_DATA_DIR": str(settings.data_dir), "RUNLOG_BACKUP_COPY_DIR": str(folder)}
+    )
+
+
+def test_an_install_with_no_backup_yet_shows_nothing(conn, settings):
+    assert collect(settings, today=TODAY, now=NOW) == []
+
+
+def test_a_recent_backup_shows_nothing(conn, settings):
+    make_backup(settings.backup_dir, timedelta(hours=20))
+    assert collect(settings, today=TODAY, now=NOW) == []
+
+
+def test_a_backup_a_day_and_a_half_old_is_still_fine(conn, settings):
+    """A daily backup plus a day of slack: it is only worth a warning after two days."""
+    make_backup(settings.backup_dir, timedelta(hours=30))
+    assert collect(settings, today=TODAY, now=NOW) == []
+
+
+def test_a_backup_over_two_days_old_is_a_warning_even_without_a_garmin_key(conn, settings):
+    make_backup(settings.backup_dir, timedelta(days=3, hours=2))
+    (notice,) = collect(settings, today=TODAY, now=NOW)
+    assert (notice.kind, notice.level) == ("backup", "warn")
+    assert notice.text.startswith("Your newest backup is 3 days ago (Thu 19 Nov, 10:00).")
+    assert "every day at 06:30 while it is running" in notice.text
+    assert "run `runlog backup` to make one now" in notice.text
+
+
+def test_forty_eight_hours_exactly_is_not_yet_old(conn, settings):
+    make_backup(settings.backup_dir, notices.BACKUP_STALE_AFTER)
+    assert collect(settings, today=TODAY, now=NOW) == []
+    for old in settings.backup_dir.iterdir():
+        old.unlink()
+    make_backup(settings.backup_dir, notices.BACKUP_STALE_AFTER + timedelta(seconds=1))
+    assert kinds(collect(settings, today=TODAY, now=NOW)) == ["backup"]
+
+
+def test_it_says_nothing_when_the_daily_backup_is_turned_off(conn, settings):
+    make_backup(settings.backup_dir, timedelta(days=30))
+    off = load_settings({"RUNLOG_DATA_DIR": str(settings.data_dir), "RUNLOG_BACKUP_TIME": "off"})
+    assert collect(off, today=TODAY, now=NOW) == []
+
+
+def test_the_backup_check_itself_says_nothing_when_the_daily_backup_is_off(conn, settings):
+    """Straight to the check, so a mistake in it can't hide behind the notices catching errors."""
+    make_backup(settings.backup_dir, timedelta(days=30))
+    off = load_settings({"RUNLOG_DATA_DIR": str(settings.data_dir), "RUNLOG_BACKUP_TIME": "off"})
+    assert notices.backup_notices(off, NOW) == []
+    assert kinds(notices.backup_notices(settings, NOW)) == ["backup"]  # and it does speak when on
+
+
+def test_a_second_folder_that_has_nothing_in_it_is_a_warning(conn, settings, tmp_path):
+    make_backup(settings.backup_dir, timedelta(hours=5))
+    (notice,) = collect(second_folder(settings, tmp_path / "second"), today=TODAY, now=NOW)
+    assert notice.kind == "backup"
+    assert notice.text.startswith(
+        "Your backups are not reaching the second folder: there is none there yet."
+    )
+    assert "Is the disk or share it is on connected?" in notice.text
+
+
+def test_a_second_folder_whose_newest_backup_is_old_says_how_old(conn, settings, tmp_path):
+    make_backup(settings.backup_dir, timedelta(hours=5))
+    make_backup(tmp_path / "second", timedelta(days=4))
+    (notice,) = collect(second_folder(settings, tmp_path / "second"), today=TODAY, now=NOW)
+    assert "not reaching the second folder: the newest is 4 days ago." in notice.text
+
+
+def test_a_second_folder_that_is_keeping_up_shows_nothing(conn, settings, tmp_path):
+    make_backup(settings.backup_dir, timedelta(hours=5))
+    make_backup(tmp_path / "second", timedelta(hours=5))
+    assert collect(second_folder(settings, tmp_path / "second"), today=TODAY, now=NOW) == []
+
+
+def test_both_folders_can_be_out_of_date_at_once(conn, settings, tmp_path):
+    make_backup(settings.backup_dir, timedelta(days=5))
+    make_backup(tmp_path / "second", timedelta(days=5))
+    found = collect(second_folder(settings, tmp_path / "second"), today=TODAY, now=NOW)
+    assert kinds(found) == ["backup", "backup"]
+
+
+def test_a_failed_sync_is_listed_before_a_backup_warning(conn, keyed, utc):
+    add_sync(conn, NOW - timedelta(hours=1), "failed", message="Garmin refused the key.")
+    make_backup(keyed.backup_dir, timedelta(days=4))
+    assert kinds(collect(keyed, today=TODAY, now=NOW)) == ["failed", "backup"]  # errors come first
+
+
+def test_a_backups_folder_that_cannot_be_read_does_not_take_the_notices_down(conn, settings):
+    settings.backup_dir.parent.mkdir(parents=True, exist_ok=True)
+    settings.backup_dir.write_text("a file where the folder should be", encoding="utf-8")
+    assert collect(settings, today=TODAY, now=NOW) == []
+
+
+def test_the_warning_is_at_the_top_of_every_page(conn, settings):
+    make_backup(settings.backup_dir, timedelta(days=9))
+    page = client_for(settings).get("/").text  # the page uses the real clock: the age is large
+    assert "Your newest backup is" in page and 'class="notice' in page
+
+
+def backup_text(settings):
+    text = client_for(settings).get("/settings").text
+    section = re.search(r'id="backup-status">(.*?)</ul>', text, re.S).group(1)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", section))
+
+
+def test_settings_says_when_there_has_been_no_backup_and_that_there_is_no_second_folder(
+    conn, settings
+):
+    text = backup_text(settings)
+    assert "backs up your database by itself every day at 06:30" in text
+    assert "It keeps the newest 14." in text
+    assert (
+        "No backup has been made yet. The app makes the first one shortly after it starts." in text
+    )
+    assert "No second folder is set, so your backups only exist on this computer" in text
+    assert "see the README, under Backups" in text
+
+
+def test_settings_says_when_the_newest_backup_was_made_and_how_many_there_are(conn, settings):
+    make_backup(settings.backup_dir, timedelta(hours=5))
+    make_backup(settings.backup_dir, timedelta(days=1, hours=5))
+    text = backup_text(settings)
+    assert "The newest backup was made " in text and "There are 2 in the backups folder." in text
+    assert "No backup has been made yet" not in text
+
+
+def test_settings_says_what_the_second_folder_holds(conn, settings, tmp_path):
+    second = second_folder(settings, tmp_path / "second")
+    assert "Nothing has reached it yet." in backup_text(second)
+    make_backup(tmp_path / "second", timedelta(hours=3))
+    text = backup_text(second)
+    assert (
+        "A second folder is set: each backup also goes there, with a copy of the raw Garmin" in text
+    )
+    assert "The newest backup there was made " in text and "No second folder is set" not in text
+
+
+def test_settings_says_when_the_daily_backup_is_off(conn, settings):
+    off = load_settings({"RUNLOG_DATA_DIR": str(settings.data_dir), "RUNLOG_BACKUP_TIME": "off"})
+    text = backup_text(off)
+    assert (
+        "Backing up by itself is off (RUNLOG_BACKUP_TIME=off). Only runlog backup makes one."
+        in text
+    )
+    assert "shortly after it starts" not in text

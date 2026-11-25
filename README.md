@@ -1,0 +1,268 @@
+# runlog
+
+A personal running log. It pulls your runs from Garmin, lets you add your own notes and ratings to
+each one, keeps all of it in a database that is yours, and gives you a pack to paste into Claude to
+get an analysis or a training plan. Claude is not part of the app: you paste the pack in yourself.
+
+Everything runs on your own computer, in Docker, and nothing leaves it unless you copy it out.
+There is no login, because the app only answers to your own machine (`127.0.0.1`). Your health data
+and notes are in `data/`, and your Garmin key is in `.env`. Git ignores both. Never commit either.
+
+The plan, the decisions behind it and the finished milestones are in [docs/PLAN.md](docs/PLAN.md).
+
+## What you need
+
+* A Garmin account whose runs you want to log, and a Personal API key for it (step 2 below).
+* [Docker Desktop](https://www.docker.com/products/docker-desktop/), or Docker with Compose, running.
+* `git`. To work on the code you also want [uv](https://docs.astral.sh/uv/) (see the end).
+
+## Set it up (about 10 minutes, plus the first download)
+
+**1. Get the code and your settings file.**
+
+```bash
+git clone <this repository's address> running-training-and-logs
+cd running-training-and-logs
+cp .env.example .env
+mkdir data
+```
+
+**2. Make a Garmin key.** Sign in to Garmin Connect and open
+<https://connect.garmin.com/app/settings/personalApiToken>. Garmin shows its terms for the key: read
+them, they can change. Make the key, and note the date Garmin says it expires (a key lasts at most a
+year). Put both in `.env`:
+
+```
+GARMIN_PERSONAL_API_KEY=the key you were shown
+GARMIN_KEY_EXPIRES=2027-11-21
+TZ=Europe/London
+```
+
+`TZ` is your own time zone: it makes "today" and the daily times match your local dates. With the
+expiry date set, the app warns you on every page for the last 14 days before the key runs out.
+
+**3. Build it and make the database.**
+
+```bash
+docker compose build
+docker compose run --rm app runlog init-db
+```
+
+**4. Start it.**
+
+```bash
+docker compose up -d
+```
+
+Open <http://127.0.0.1:8000>. The app syncs by itself when it starts and every day at 06:00, so new
+runs appear without you doing anything, as long as Docker is running.
+
+**5. Bring in your history (optional, and the app works without it).** Ask what it would do first,
+then do it. It takes about 40 minutes for about 900 activities, because the app pauses a second
+between requests to be polite to Garmin, and you can use the app meanwhile. It is safe to stop (press
+Ctrl-C) and run again: it carries on where it stopped.
+
+```bash
+docker compose run --rm app runlog backfill --dry-run
+docker compose run --rm app runlog backfill
+docker compose run --rm app runlog reconcile
+```
+
+The last command compares the year-by-year counts with what Garmin lists. Every year should say
+`ok`. Your oldest activities are reached as far back as Garmin's list goes.
+
+That's it. The main page shows your recent runs and the totals; open a run to add your notes.
+
+## Using it
+
+* **Runs.** The main page lists them, newest first, with weekly and monthly totals and the Easy
+  tables (how much of your running was below the top of heart rate zone 2). Open a run to see its
+  laps and zones and to add a title, notes and ratings. A run that still needs notes says so.
+* **Types.** Under *Types* you decide what you rate and note (feel, effort, back, Achilles and so
+  on). Add one without touching any code.
+* **Settings.** Your heart rate numbers (Garmin fills them in; anything you type is kept), and
+  *About you and your training*: your goals, what base building and a training block look like for
+  you, and which one you are in. That goes into the pack, so Claude knows who it is planning for.
+  It is stored in the database, not in a file, so it never ends up in git.
+* **Export.** The *Export* page builds the pack you paste into Claude: the last few runs, some
+  weeks, or everything since a date, optionally with months of earlier history as totals, and
+  optionally with a request in front (an analysis, or a training plan). Read it through before you
+  share it: your titles and notes appear exactly as you typed them. The same thing from the command
+  line:
+
+  ```bash
+  docker compose run --rm app runlog export --last 2 --prompt analysis
+  docker compose run --rm app runlog export --weeks 12 --history 12 --prompt plan
+  docker compose run --rm app runlog export --weeks 12 --history all --max-chars 40000
+  ```
+
+  *Dashboard data* on the same page takes the weekly, monthly and yearly tables out as CSV, JSON or
+  Markdown.
+
+## After you update the code
+
+```bash
+git pull
+docker compose run --rm app runlog backup
+docker compose build
+docker compose run --rm app runlog init-db
+docker compose up -d --build
+```
+
+`init-db` applies any new database changes, and is safe to run when there are none. Build first:
+`docker compose run` uses the image that exists, so a stale image would run the old code. Until
+`init-db` has run after a database change, the app shows a "database needs updating" page. Each
+`up` restarts the app, and a restart makes it sync once (unless it synced in the last half hour).
+
+A change to `.env` only reaches the app when the container is made again: `docker compose up -d`.
+
+## Backups
+
+Your notes and ratings are the one thing that can't be fetched from Garmin again, so the app backs
+up the database by itself:
+
+* **Every day at 06:30**, half an hour after the sync, while the app is running. If the computer was
+  off then, it backs up as soon as the app is running again. It keeps the newest 14 in `data/backups/`
+  (`RUNLOG_BACKUP_TIME` and `RUNLOG_BACKUP_KEEP` change this).
+* **Whenever you like**: `docker compose run --rm app runlog backup`.
+* **It checks each backup**: it must pass SQLite's integrity check and hold exactly the rows the
+  database does, or it is deleted and the problem is reported.
+* **Settings** says when the newest backup was made. If the newest is more than two days old, every
+  page says so.
+
+A backup on the same disk as the database does not survive that disk failing. Give the app a
+**second folder**: a folder on another disk, a network share, or a folder a cloud service keeps in
+sync. Every backup then goes there too, with a copy of `data/raw/` (what Garmin sent, which the
+database can be rebuilt from). Only new and changed files are copied after the first time, and
+nothing is ever deleted from the copy. In `.env`:
+
+```
+RUNLOG_BACKUP_COPY_HOST_DIR=/Volumes/NAS/runlog-backups
+```
+
+then `docker compose up -d`. The folder has to exist, and Docker has to be allowed to use it (if it
+can't see it, add it in Docker Desktop under Settings, Resources, File sharing). The app makes the
+first copy within a minute of starting. If the disk or share isn't connected, every page says your
+backups are not reaching the second folder.
+
+Everything in a backup is personal. The database holds your health data and notes, and the raw files
+hold what Garmin sent: your name, coordinates and device serials. Put the second folder somewhere
+only you can read.
+
+### Getting it back
+
+`restore` only fills a data folder that has no database yet. It never replaces a working one, so it
+can't make things worse. To restore after a disk failure, or on a new computer:
+
+```bash
+git clone <this repository's address> running-training-and-logs     # if it is a new computer
+cd running-training-and-logs
+cp .env.example .env     # and put your key and RUNLOG_BACKUP_COPY_HOST_DIR back in
+mkdir data
+docker compose build
+docker compose run --rm app runlog restore --from /backup-copy
+docker compose run --rm app runlog init-db
+docker compose up -d
+```
+
+`--from` takes a folder of backups (the newest is used, with its `raw/` folder if it has one) or a
+single `runlog-YYYYMMDD-HHMMSS.db` file, which must be somewhere the container can see: in `data/`,
+or in the second folder, which the container sees as `/backup-copy`. To replace a database that is
+there but broken, stop the app (`docker compose down`) and move `data/runlog.db` aside first.
+
+A backup you have never restored is a hope, not a backup. Try it now and then, in a throwaway
+folder, and check the counts it prints against what the app shows:
+
+```bash
+RUNLOG_DATA_DIR=/tmp/restore-test uv run runlog restore --from <the second folder>
+```
+
+If only `data/raw/` is lost, `runlog backfill` fetches it from Garmin again.
+
+## When the Garmin key runs out
+
+A key lasts at most a year. The app warns you on every page for the last 14 days, from the date in
+`GARMIN_KEY_EXPIRES`. When the date comes:
+
+1. Sign in to Garmin Connect, open <https://connect.garmin.com/app/settings/personalApiToken> and
+   make a new key. Read the terms Garmin shows again: they can change between keys.
+2. Put the new key in `.env` as `GARMIN_PERSONAL_API_KEY`, and its expiry date in
+   `GARMIN_KEY_EXPIRES`.
+3. Make the container again so it sees `.env`: `docker compose up -d`.
+4. Press **Sync now** on the main page (or run `docker compose run --rm app runlog sync`). It should
+   say it worked. The sync reaches back to fourteen days before the last good one, so the days with
+   no key are caught up.
+5. Delete the old key at Garmin if Garmin still lists it. Never put a key in chat, in git, or in a
+   file other than `.env`.
+
+If a sync fails with "Garmin refused the key", the key has expired or been removed: do the same.
+The wrapper keeps a 24-hour token in `data/bearer-token.json`. It is a credential too, and it is
+in `data/`, which git ignores.
+
+## All the settings
+
+Set these in `.env`. All are optional except the key.
+
+| Name | What it does | Default |
+|---|---|---|
+| `GARMIN_PERSONAL_API_KEY` | Your Garmin key. Without it nothing is fetched | none |
+| `GARMIN_KEY_EXPIRES` | The day the key expires, for the warning | none |
+| `TZ` | Your time zone, so the times and dates are yours | UTC |
+| `RUNLOG_SYNC_TIME` | When the app syncs by itself each day. `off` for never | `06:00` |
+| `RUNLOG_BACKUP_TIME` | When the app backs up each day. `off` for never | `06:30` |
+| `RUNLOG_BACKUP_KEEP` | How many backups to keep in each folder, 1 to 365 | `14` |
+| `RUNLOG_BACKUP_COPY_HOST_DIR` | Docker: the second backup folder (see Backups) | none |
+| `RUNLOG_BACKUP_COPY_DIR` | Without Docker: the same, as a path on this machine | none |
+| `RUNLOG_GARMIN_THROTTLE_SECONDS` | The pause between requests to Garmin, 0 to 60 | `1` |
+| `RUNLOG_ALLOWED_HOSTS` | The host names the app answers to | `localhost,127.0.0.1` |
+| `RUNLOG_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR` | `INFO` |
+
+## All the commands
+
+Run them as `docker compose run --rm app runlog <command>`.
+
+| Command | What it does |
+|---|---|
+| `init-db` | Create the database, or apply new changes to it. Safe to repeat |
+| `sync` | Bring in recent runs: what the daily sync and the Sync now button do |
+| `backfill` | Bring in all your history. `--dry-run` only says what it would do |
+| `reconcile` | Compare the saved history with Garmin's, year by year |
+| `fetch`, `parse` | The two halves of a sync, on their own |
+| `backup` | Back up now, to `data/backups/` and the second folder |
+| `restore --from PLACE` | Fill an empty data folder from a backup |
+| `export` | The pack for Claude. `--last N`, `--weeks N`, `--since DATE`, `--history`, `--prompt`, `--max-chars`, `--format json` |
+| `export-data` | The dashboard tables as CSV, JSON or Markdown |
+| `serve` | Run the app (what the container does) |
+
+`runlog <command> --help` lists the options.
+
+## If something is wrong
+
+* **Nothing loads at 127.0.0.1:8000.** Is Docker running? `docker compose ps` should say healthy.
+  The app only syncs and backs up while it is running, and catches up when it starts again.
+* **"The database needs updating."** Run `docker compose run --rm app runlog init-db`. Back up first
+  if you are not sure.
+* **"The last sync failed."** The notice says why. A refused key means a new key (above). Anything
+  else is tried again by itself half an hour later, up to four times.
+* **A different port.** The app is only published on `127.0.0.1:8000`. Never change that to
+  `8000:8000`: it would show your health data to everything on the network.
+* **The first backfill is slow.** It is polite on purpose. Leave it running, or stop it and run it
+  again later: what was saved is kept.
+
+## Working on the code
+
+```bash
+uv sync                      # installs Python 3.12 and everything, in .venv
+uv run pytest                # the tests, which take a few seconds
+uv run ruff check . && uv run ruff format --check .
+uv run --env-file .env runlog export --last 2      # any command, outside Docker
+```
+
+Tests use made-up data and a temporary folder, never your real `data/`. The code is in `src/runlog/`:
+`sync/` talks to Garmin and fills the database, `export/` builds the pack, `web/` is the app, and
+`db/migrations/` holds the database changes in order. Golden files for the pack are in
+`tests/golden/`: if you change its wording on purpose, `UPDATE_GOLDEN=1 uv run pytest
+tests/test_golden.py` rewrites them, and `git diff` shows what changed.
+
+Garmin's own libraries are used as dependencies and never copied: the official Personal API wrapper
+and Garmin's FIT SDK (which has its own licence). This repository's licence is in [LICENSE](LICENSE).

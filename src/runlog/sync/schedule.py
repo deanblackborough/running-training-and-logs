@@ -1,4 +1,4 @@
-"""The daily sync (plan M7): the app syncs by itself, so a new run just appears.
+"""The daily sync (plan M7) and the daily backup (plan M9): the app does both by itself.
 
 A small loop in a background thread of the app (no extra library). Once a minute it looks at the
 clock and at the `sync_runs` table and decides whether a sync is due:
@@ -16,6 +16,13 @@ clock and at the `sync_runs` table and decides whether a sync is due:
 
 It runs the very same `runner.run_sync` as the Sync now button, which takes the one-at-a-time
 lock, so a click and the schedule can't collide. Times are local (the container's TZ).
+
+The same loop makes the daily **backup** (RUNLOG_BACKUP_TIME, 06:30 unless changed, so it holds
+what the 06:00 sync brought in). It follows the same rule as the sync: a backup is due when none
+has been made since the latest scheduled time, so a backup missed while the computer was off is
+made as soon as the app runs again. What it knows about earlier backups is the file names in the
+backups folder (a name says when it was made), so there is no state to lose. It waits while a
+sync or a backfill is running, and after a failed backup it waits half an hour before trying again.
 """
 
 import logging
@@ -25,7 +32,9 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from pathlib import Path
 
+from runlog import backup
 from runlog.config import Settings
 from runlog.db import connect, pending_versions
 from runlog.sync import runner
@@ -113,8 +122,25 @@ def decide(
     return None
 
 
+def backup_due(
+    newest: datetime | None,
+    now: datetime,
+    at: time,
+    *,
+    last_attempt: datetime | None = None,
+) -> bool:
+    """Is a backup due? `newest` is when the newest backup was made, in local time.
+
+    One is due when none has been made since the latest scheduled time, unless one was tried in
+    the last half hour (a failed one would otherwise be tried again every minute).
+    """
+    if newest is not None and newest >= latest_slot(now, at):
+        return False
+    return last_attempt is None or now - last_attempt >= RETRY_AFTER
+
+
 class Scheduler:
-    """Syncs by itself when one is due. `start()` runs it in the background until `stop()`."""
+    """Syncs and backs up by itself when one is due. `start()` runs it until `stop()`."""
 
     def __init__(
         self,
@@ -122,12 +148,15 @@ class Scheduler:
         *,
         now: Callable[[], datetime] = datetime.now,
         sync: Callable[..., runner.SyncOutcome] = runner.run_sync,
+        backup_up: Callable[..., backup.BackupReport] = backup.run_backup,
         check_every: float = CHECK_EVERY_SECONDS,
         start_delay: float = START_DELAY_SECONDS,
     ) -> None:
         self.settings = settings
         self._now = now
         self._sync = sync
+        self._backup = backup_up
+        self._last_backup_attempt: datetime | None = None
         self._check_every = check_every
         self._start_delay = start_delay
         self._stop = threading.Event()
@@ -137,10 +166,15 @@ class Scheduler:
     def start(self) -> None:
         if self._thread is not None:
             return
-        log.info(
-            "Syncing by itself when the app starts and every day at %s",
-            self.settings.sync_time.strftime("%H:%M") if self.settings.sync_time else "-",
-        )
+        if self.settings.garmin_api_key and self.settings.sync_time is not None:
+            log.info(
+                "Syncing by itself when the app starts and every day at %s",
+                self.settings.sync_time.strftime("%H:%M"),
+            )
+        if self.settings.backup_time is not None:
+            log.info(
+                "Backing up by itself every day at %s", self.settings.backup_time.strftime("%H:%M")
+            )
         self._thread = threading.Thread(target=self._loop, name="scheduler", daemon=True)
         self._thread.start()
 
@@ -173,6 +207,38 @@ class Scheduler:
         log.info("Running a %s sync", reason)
         return self._sync(self.settings)  # run_sync never raises: a failure is an outcome
 
+    def backup_tick(self, now: datetime | None = None) -> backup.BackupReport | None:
+        """One look at the clock for the backup: make one if it is due. Never raises."""
+        at = self.settings.backup_time
+        if at is None or not self.settings.db_path.exists():
+            return None
+        now = now or self._now()
+        try:
+            with closing(connect(self.settings.db_path)) as conn:
+                if runner.is_running(conn):
+                    return None  # a sync is writing: the backup waits for the next look
+        except sqlite3.Error:
+            log.exception("The scheduler could not read the database")
+            return None
+        local_due = self._backup_due_in(self.settings.backup_dir, now, at)
+        second = self.settings.backup_copy_dir
+        copy_due = second is not None and self._backup_due_in(second, now, at)
+        if not local_due and not copy_due:
+            return None
+        self._last_backup_attempt = now
+        log.info("Making the daily backup")
+        # run_backup never raises: a problem is in the report
+        report = self._backup(self.settings, local=local_due, copy=copy_due)
+        for problem in report.problems:
+            log.error("Backup problem: %s", problem)
+        return report
+
+    def _backup_due_in(self, folder: Path, now: datetime, at: time) -> bool:
+        """Is a backup due in this folder: none since the latest slot, and none tried just now."""
+        made = backup.latest_backup_time(folder)
+        newest = made.astimezone().replace(tzinfo=None) if made else None
+        return backup_due(newest, now, at, last_attempt=self._last_backup_attempt)
+
     def _loop(self) -> None:
         if self._stop.wait(self._start_delay):
             return
@@ -181,5 +247,9 @@ class Scheduler:
                 self.tick()
             except Exception:  # the loop must outlive anything one look does
                 log.exception("The scheduler's look at the clock failed")
+            try:
+                self.backup_tick()
+            except Exception:
+                log.exception("The scheduler's look at the backups failed")
             if self._stop.wait(self._check_every):
                 return
