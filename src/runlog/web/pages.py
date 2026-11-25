@@ -16,6 +16,7 @@ from runlog import dashboard, enrichment, notices, profile, runs
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.export import (
+    MAX_HISTORY_MONTHS,
     MAX_RUNS,
     MAX_WEEKS,
     available_prompts,
@@ -547,9 +548,13 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
     # ------------------------------------------------------------ export
 
     def export_text(
-        conn: sqlite3.Connection, choice: dict[str, Any], prompt: str, output_format: str
+        conn: sqlite3.Connection,
+        choice: dict[str, Any],
+        prompt: str,
+        output_format: str,
+        history_months: int = 0,
     ) -> str:
-        pack = build_pack(conn, today=date.today(), **choice)
+        pack = build_pack(conn, today=date.today(), history_months=history_months, **choice)
         if output_format == "json":
             return render_json(pack)
         return render_markdown(pack, load_prompt(prompt) if prompt != "none" else None)
@@ -591,6 +596,14 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         check_choice(today=date.today(), **choice)
         return choice
 
+    def export_history(history: str) -> int:
+        """The months of earlier history asked for: none, a number of months, or all of it."""
+        if history.strip().lower() == "all":
+            return MAX_HISTORY_MONTHS
+        if not history.strip().isdecimal() or not 0 <= int(history) <= MAX_HISTORY_MONTHS:
+            raise ValueError("Choose how much earlier history to add: none, some months or all.")
+        return int(history)
+
     def export_options(prompt: str, output_format: str) -> tuple[str, str]:
         if output_format not in ("md", "json"):
             raise ValueError("Choose Markdown or JSON.")
@@ -604,6 +617,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         last: str = "2",
         weeks: str = "8",
         since: str = "",
+        history: str = "0",
         prompt: str = "analysis",
         format: str = "md",
     ) -> HTMLResponse:
@@ -613,6 +627,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "last": last,
             "weeks": weeks,
             "since": since,
+            "history": history,
             "prompt": prompt,
             "format": format,
             "prompts": available_prompts(),
@@ -624,16 +639,13 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             try:
                 choice = export_choice(by, last, weeks, since)
                 chosen_prompt, chosen_format = export_options(prompt, format)
-                context["text"] = export_text(conn, choice, chosen_prompt, chosen_format)
+                months = export_history(history)
+                context["text"] = export_text(conn, choice, chosen_prompt, chosen_format, months)
                 # Only the choice made goes in the link, so it stays short.
-                context["download"] = urlencode(
-                    {
-                        "by": by,
-                        by: {"last": last, "weeks": weeks, "since": since}[by],
-                        "prompt": prompt,
-                        "format": format,
-                    }
-                )
+                link = {"by": by, by: {"last": last, "weeks": weeks, "since": since}[by]}
+                if months:
+                    link["history"] = history
+                context["download"] = urlencode({**link, "prompt": prompt, "format": format})
             except ValueError as error:
                 context["error"] = str(error)
         return TEMPLATES.TemplateResponse(request, "export.html", context)
@@ -644,16 +656,18 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         last: str = "2",
         weeks: str = "8",
         since: str = "",
+        history: str = "0",
         prompt: str = "analysis",
         format: str = "md",
     ) -> Response:
         try:
             choice = export_choice(export_by(request.query_params), last, weeks, since)
             chosen_prompt, chosen_format = export_options(prompt, format)
+            months = export_history(history)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
         with database() as conn:
-            text = export_text(conn, choice, chosen_prompt, chosen_format)
+            text = export_text(conn, choice, chosen_prompt, chosen_format, months)
         extension, media_type = (
             ("json", "application/json") if chosen_format == "json" else ("md", "text/markdown")
         )

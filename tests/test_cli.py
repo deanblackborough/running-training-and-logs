@@ -321,3 +321,140 @@ def test_export_on_a_database_that_needs_updating_says_so(logged, capsys):
     logged.commit()
     assert main(["export"]) == 1
     assert "needs updating" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- export: history, detail and size (M8)
+
+
+@pytest.fixture
+def long_log(conn):
+    """The made-up long log, with the clock set so that its last day is today."""
+    import seed
+
+    seed.make_long_log(conn)
+    return conn
+
+
+@pytest.fixture
+def today_is_22_november(monkeypatch):
+    """The export commands read today's date, so give them the day the made-up log ends on."""
+    import datetime
+
+    class FixedDate(datetime.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 11, 22)
+
+    monkeypatch.setattr("runlog.cli.date", FixedDate)
+
+
+def test_export_can_add_months_of_earlier_history(long_log, today_is_22_november, capsys):
+    assert main(["export", "--weeks", "4", "--history", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "## Earlier history, month by month" in out and "### 2026-09" in out
+    assert "with 2 months of earlier history)" in out.splitlines()[0]
+
+
+def test_export_with_no_history_option_has_no_history(long_log, today_is_22_november, capsys):
+    assert main(["export", "--weeks", "4"]) == 0
+    assert "Earlier history" not in capsys.readouterr().out
+
+
+def test_export_history_all_goes_back_to_the_first_run(long_log, today_is_22_november, capsys):
+    assert main(["export", "--weeks", "4", "--history", "all"]) == 0
+    out = capsys.readouterr().out
+    assert "### 2026-09 (from Wed 2026-09-02)" in out
+    assert "The first run in the log is on 2026-09-02" in out
+
+
+def test_export_can_show_fewer_weeks_in_full(long_log, today_is_22_november, capsys):
+    assert main(["export", "--weeks", "4", "--detail-weeks", "1"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("(compact)") == 3 and "## Week of Mon 2026-11-16\n" in out
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--detail-weeks", "0"], "--detail-weeks must be from 1 to 104"),
+        (["--detail-weeks", "105"], "--detail-weeks must be from 1 to 104"),
+        (["--max-chars", "0"], "--max-chars must be at least 1"),
+        (["--max-chars", "-5"], "--max-chars must be at least 1"),
+    ],
+)
+def test_export_refuses_bad_detail_and_size_options(logged, capsys, args, message):
+    assert main(["export", *args]) == 2
+    captured = capsys.readouterr()
+    assert message in captured.err and captured.out == ""
+
+
+@pytest.mark.parametrize("bad", ["lots", "-1", "241", "1.5", ""])
+def test_export_history_must_be_a_number_of_months_or_all(logged, capsys, bad):
+    with pytest.raises(SystemExit) as stopped:
+        main(["export", "--history", bad])
+    assert stopped.value.code == 2
+    assert "is not a number of months from 0 to 240, or 'all'" in capsys.readouterr().err
+
+
+def test_export_max_chars_leaves_a_pack_that_fits_alone(long_log, today_is_22_november, capsys):
+    assert main(["export", "--weeks", "4", "--history", "all"]) == 0
+    whole = capsys.readouterr().out
+    assert main(["export", "--weeks", "4", "--history", "all", "--max-chars", "100000"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == whole and captured.err == ""
+
+
+def test_export_max_chars_cuts_the_pack_down_and_says_so(long_log, today_is_22_november, capsys):
+    assert main(["export", "--weeks", "4", "--history", "all"]) == 0
+    whole = capsys.readouterr().out
+    limit = len(whole) - 1
+    assert main(["export", "--weeks", "4", "--history", "all", "--max-chars", str(limit)]) == 0
+    captured = capsys.readouterr()
+    assert len(captured.out) <= limit
+    assert "was cut down: the earlier history is limited to the last 1 month" in captured.err
+    assert "was cut down" in captured.out  # and Claude is told too, in the pack's data notes
+
+
+def test_export_max_chars_counts_the_request_in_front_too(long_log, today_is_22_november, capsys):
+    assert main(["export", "--weeks", "4", "--prompt", "analysis"]) == 0
+    with_prompt = capsys.readouterr().out
+    assert main(["export", "--weeks", "4"]) == 0
+    without = capsys.readouterr().out
+    limit = len(with_prompt) - 1
+    assert len(without) <= limit < len(with_prompt)  # only the request pushes it over
+    assert main(["export", "--weeks", "4", "--prompt", "analysis", "--max-chars", str(limit)]) in (
+        0,
+        1,
+    )
+    captured = capsys.readouterr()
+    assert captured.out == "" or len(captured.out) <= limit
+
+
+def test_export_max_chars_too_small_fails_saying_how_big_it_is(
+    long_log, today_is_22_november, capsys
+):
+    assert main(["export", "--weeks", "4", "--max-chars", "300", "--output", "/nonexistent/x"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Even with the least detail the pack is" in captured.err
+    assert "over the limit of 300" in captured.err
+    assert "Wrote" not in captured.err  # nothing was written
+
+
+def test_export_max_chars_works_for_json(long_log, today_is_22_november, capsys):
+    import json
+
+    assert main(["export", "--weeks", "4", "--history", "all", "--format", "json"]) == 0
+    whole = capsys.readouterr().out
+    limit = len(whole) - 1
+    assert main(["export", "--weeks", "4", "--history", "all", "--format", "json",
+                 "--max-chars", str(limit)]) == 0  # fmt: skip
+    out = capsys.readouterr().out
+    assert len(out) <= limit and json.loads(out)["schema_version"] == 3
+
+
+def test_export_says_how_many_characters_it_wrote(long_log, today_is_22_november, tmp_path, capsys):
+    target = tmp_path / "pack.md"
+    assert main(["export", "--weeks", "4", "--output", str(target)]) == 0
+    written = target.read_text(encoding="utf-8")
+    assert f"Wrote {target} ({len(written):,} characters)" in capsys.readouterr().err

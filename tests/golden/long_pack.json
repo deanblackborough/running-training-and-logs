@@ -1,0 +1,1233 @@
+{
+  "generated_on": "2026-11-22",
+  "window_start": "2026-10-26",
+  "window_end": "2026-11-22",
+  "selection": {
+    "kind": "weeks",
+    "label": "last 4 weeks"
+  },
+  "about_runner": [
+    "Made-up background.",
+    "A made-up goal."
+  ],
+  "training_phase": {
+    "current": "base",
+    "statement": "Right now the runner is in base building.",
+    "base_building": [
+      "Mostly easy running, one longer run a week."
+    ],
+    "training_block": [
+      "Two hard sessions a week."
+    ]
+  },
+  "athlete": {
+    "max_hr_bpm": 182,
+    "lactate_threshold_hr_bpm": 160,
+    "resting_hr_bpm": 48,
+    "heart_rate_zones": [
+      {
+        "zone": 1,
+        "starts_at_bpm": 103
+      },
+      {
+        "zone": 2,
+        "starts_at_bpm": 128
+      },
+      {
+        "zone": 3,
+        "starts_at_bpm": 144
+      },
+      {
+        "zone": 4,
+        "starts_at_bpm": 156
+      },
+      {
+        "zone": 5,
+        "starts_at_bpm": 170
+      }
+    ],
+    "heart_rate_zone_method": "HR_RESERVE"
+  },
+  "reading_guide": [
+    "This pack comes from a runner's own training log: numbers recorded by a Garmin watch, plus notes the runner added in their own words (what counts as notes is explained below).",
+    "A missing value means \"not recorded\". It never means zero. A recorded 0 is a real answer (for example 0 = no pain).",
+    "Pace is minutes per kilometre. Laps show each lap's pace, then in brackets its average heart rate and the metres climbed (for example 5:41 (149, ↑12 m)). A lap that is not a whole kilometre also gives its distance and time before its pace (for example 0.40 km in 1:30 = 3:45/km). A lap marked + is the shorter leftover at the end of the run, after the last full lap. It can include a slow cool-down or walking, so its pace can be much slower than the rest and is not comparable with the full laps.",
+    "Running, walking and standing are the watch's own split of a run's time. The pace beside the running time leaves the walking out, so it is faster than the run's average pace. Standing is only listed when it is 15 seconds or more.",
+    "Zones (Z1 to Z5) shows the time spent in each of the watch's five heart rate zones. The heart rates each zone covers are given once, in a line starting Zone ranges, above the first run they apply to, and again only when they change: a run without such a line has the same ranges as the one before it. The watch sets them for each run's day, and the limits move a few beats over time, so keep that in mind when comparing zone times between runs. A run with no zone ranges has none saved. The zone boundaries under Athlete are today's. Below Z1 is the time under the lowest heart rate of zone 1. Time with no heart rate reading at all (a strap that lost contact) is in no zone, and is listed apart where a run has any.",
+    "Easy means everything below the top of zone 2: below zone 1, zone 1 and zone 2. Mix gives the share of the time with a heart rate reading that was easy, in zone 3, and in zones 4 and 5. It describes how the time was spent: easy is not a target, and zone 3 is useful base work too. A mix only covers the runs that have zone times.",
+    "A quality session is a run with at least 10 minutes in zones 4 and 5 together that make up at least a third of its time with a heart rate reading. It is a rule of thumb from the heart rate data, not a label from the watch.",
+    "Ratings give the average and the highest of each rating (feel, effort, back and so on) over the runs that have a value for it, and say how many that was when it isn't every run. Feel and effort use the watch's own answers where the runner saved none.",
+    "Wellness gives daily averages of the resting heart rate, the overnight HRV and the sleep from the watch, over the days that have a reading: 5 of 7 days means two days had none.",
+    "Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts only the days in this pack.",
+    "A week marked compact is an older week: its totals are complete, but each run is one line, and the laps, zone times and the run and walk split are left out to save space (they are not missing).",
+    "Earlier history lists the calendar months before the weeks, oldest first, as totals only. A month marked with a date counts only the days from or up to that date.",
+    "Notes means everything the runner adds themselves: title, notes, back, achilles. Feel and effort (feel, rpe) are not notes: they are the watch's own questions after a run, which the runner can confirm or change. The Data notes section is something else: remarks about how to read the data.",
+    "A value marked (watch) was recorded by the watch's own questions after the run and has not been confirmed by the runner.",
+    "A run that says \"Notes ...: not recorded\" has no notes although it should have. A run from before the runner started recording notes says nothing about them (see the data notes).",
+    "Garmin's own names for the runs, places, coordinates and ids are left out of this pack. The text the runner typed (About the runner, Training phase, Data notes, titles and notes) is exactly as they typed it."
+  ],
+  "data_notes": [
+    "The runner started recording notes (title, notes, back, achilles) on 2026-10-01, so earlier runs mostly have none. A run with none means \"not recorded\", not zero.",
+    "A made-up remark about the data."
+  ],
+  "missing_data": [
+    "Zone times are missing for 1 of 12 runs, so those runs are left out of every easy, zone and quality figure.",
+    "The run and walk split is missing for 12 of 12 runs, so those runs are left out of the running and walking times.",
+    "Laps are missing for 3 of the 5 runs shown in full.",
+    "Wellness data (resting heart rate, HRV and sleep) is only held from 2026-10-18. Anything earlier has none.",
+    "Wellness has no figures for 6 of the 36 days from 2026-10-18 to 2026-11-22.",
+    "The first run in the log is on 2026-09-02. The history starts there: nothing earlier is held."
+  ],
+  "notes_types": [
+    "title",
+    "notes",
+    "back",
+    "achilles"
+  ],
+  "legend": [
+    {
+      "key": "notes",
+      "label": "Notes",
+      "kind": "text",
+      "scale_min": null,
+      "scale_max": null,
+      "hint": null,
+      "retired": false,
+      "source": "runner"
+    },
+    {
+      "key": "feel",
+      "label": "How it felt",
+      "kind": "scale",
+      "scale_min": 1,
+      "scale_max": 5,
+      "hint": "1 = bad, 5 = great",
+      "retired": false,
+      "source": "watch"
+    },
+    {
+      "key": "rpe",
+      "label": "Effort (RPE)",
+      "kind": "scale",
+      "scale_min": 1,
+      "scale_max": 10,
+      "hint": "1 = very easy, 10 = maximal effort",
+      "retired": false,
+      "source": "watch"
+    },
+    {
+      "key": "back",
+      "label": "Back",
+      "kind": "scale",
+      "scale_min": 0,
+      "scale_max": 10,
+      "hint": "0 = no pain, 10 = unable to run",
+      "retired": false,
+      "source": "runner"
+    },
+    {
+      "key": "achilles",
+      "label": "Achilles",
+      "kind": "scale",
+      "scale_min": 0,
+      "scale_max": 10,
+      "hint": "0 = no pain, 10 = unable to run",
+      "retired": false,
+      "source": "runner"
+    }
+  ],
+  "totals": {
+    "runs": 7,
+    "distance_km": 57.5,
+    "duration_s": 19910.0,
+    "duration": "5:31:50",
+    "avg_pace": "5:46",
+    "climb_m": 0,
+    "avg_hr": 150,
+    "run_walk": null,
+    "run_walk_runs": 0,
+    "zones": [
+      {
+        "zone": 1,
+        "seconds": 1800,
+        "time": "30:00"
+      },
+      {
+        "zone": 2,
+        "seconds": 8700,
+        "time": "2:25:00"
+      },
+      {
+        "zone": 3,
+        "seconds": 5000,
+        "time": "1:23:20"
+      },
+      {
+        "zone": 4,
+        "seconds": 2410,
+        "time": "40:10"
+      },
+      {
+        "zone": 5,
+        "seconds": 300,
+        "time": "5:00"
+      }
+    ],
+    "zones_runs": 6,
+    "runs_with_notes": 2,
+    "other_activities": 2,
+    "other_duration_s": 5400,
+    "other_duration": "1:30:00",
+    "easy_mix": {
+      "easy_s": 10500,
+      "easy": "2:55:00",
+      "easy_pct": 57.7,
+      "zone3_pct": 27.5,
+      "zone4_up_pct": 14.9
+    },
+    "longest_run": {
+      "date": "2026-11-21",
+      "weekday": "Sat",
+      "distance_km": 14.0,
+      "duration": "1:23:20"
+    },
+    "quality_sessions": [
+      "2026-11-10"
+    ],
+    "ratings": [
+      {
+        "key": "feel",
+        "runs": 2,
+        "average": 3.5,
+        "maximum": 4
+      },
+      {
+        "key": "rpe",
+        "runs": 2,
+        "average": 6.5,
+        "maximum": 8
+      },
+      {
+        "key": "back",
+        "runs": 1,
+        "average": 4.0,
+        "maximum": 4
+      }
+    ],
+    "wellness": {
+      "days": 22,
+      "days_in_period": 28,
+      "resting_hr": 50,
+      "hrv_ms": 64,
+      "sleep_s": 26330,
+      "sleep": "7h19",
+      "sleep_score": 78
+    }
+  },
+  "detail_weeks": 2,
+  "history": [
+    {
+      "month": "2026-09",
+      "month_start": "2026-09-01",
+      "month_end": "2026-09-30",
+      "counted_from": "2026-09-02",
+      "counted_to": "2026-09-30",
+      "partial": "from Wed 2026-09-02",
+      "totals": {
+        "runs": 3,
+        "distance_km": 30.0,
+        "duration_s": 9900.0,
+        "duration": "2:45:00",
+        "avg_pace": "5:30",
+        "climb_m": 170,
+        "avg_hr": 152,
+        "run_walk": null,
+        "run_walk_runs": 0,
+        "zones": [
+          {
+            "zone": 1,
+            "seconds": 950,
+            "time": "15:50"
+          },
+          {
+            "zone": 2,
+            "seconds": 3550,
+            "time": "59:10"
+          },
+          {
+            "zone": 3,
+            "seconds": 2700,
+            "time": "45:00"
+          },
+          {
+            "zone": 4,
+            "seconds": 2050,
+            "time": "34:10"
+          },
+          {
+            "zone": 5,
+            "seconds": 650,
+            "time": "10:50"
+          }
+        ],
+        "zones_runs": 3,
+        "runs_with_notes": 0,
+        "other_activities": 0,
+        "other_duration_s": 0,
+        "other_duration": "0:00",
+        "easy_mix": {
+          "easy_s": 4500,
+          "easy": "1:15:00",
+          "easy_pct": 45.5,
+          "zone3_pct": 27.3,
+          "zone4_up_pct": 27.3
+        },
+        "longest_run": {
+          "date": "2026-09-13",
+          "weekday": "Sun",
+          "distance_km": 16.0,
+          "duration": "1:30:00"
+        },
+        "quality_sessions": [
+          "2026-09-20"
+        ],
+        "ratings": [],
+        "wellness": null
+      },
+      "zone_note": null
+    },
+    {
+      "month": "2026-10",
+      "month_start": "2026-10-01",
+      "month_end": "2026-10-31",
+      "counted_from": "2026-10-01",
+      "counted_to": "2026-10-25",
+      "partial": "to Sun 2026-10-25",
+      "totals": {
+        "runs": 2,
+        "distance_km": 19.0,
+        "duration_s": 6600.0,
+        "duration": "1:50:00",
+        "avg_pace": "5:47",
+        "climb_m": 0,
+        "avg_hr": 148,
+        "run_walk": null,
+        "run_walk_runs": 0,
+        "zones": [
+          {
+            "zone": 1,
+            "seconds": 700,
+            "time": "11:40"
+          },
+          {
+            "zone": 2,
+            "seconds": 3100,
+            "time": "51:40"
+          },
+          {
+            "zone": 3,
+            "seconds": 2100,
+            "time": "35:00"
+          },
+          {
+            "zone": 4,
+            "seconds": 700,
+            "time": "11:40"
+          },
+          {
+            "zone": 5,
+            "seconds": 0,
+            "time": "0:00"
+          }
+        ],
+        "zones_runs": 2,
+        "runs_with_notes": 2,
+        "other_activities": 0,
+        "other_duration_s": 0,
+        "other_duration": "0:00",
+        "easy_mix": {
+          "easy_s": 3800,
+          "easy": "1:03:20",
+          "easy_pct": 57.6,
+          "zone3_pct": 31.8,
+          "zone4_up_pct": 10.6
+        },
+        "longest_run": {
+          "date": "2026-10-18",
+          "weekday": "Sun",
+          "distance_km": 12.0,
+          "duration": "1:10:00"
+        },
+        "quality_sessions": [],
+        "ratings": [
+          {
+            "key": "back",
+            "runs": 2,
+            "average": 2.5,
+            "maximum": 3
+          },
+          {
+            "key": "achilles",
+            "runs": 1,
+            "average": 1.0,
+            "maximum": 1
+          }
+        ],
+        "wellness": {
+          "days": 8,
+          "days_in_period": 25,
+          "resting_hr": 51,
+          "hrv_ms": 62,
+          "sleep_s": 26210,
+          "sleep": "7h17",
+          "sleep_score": 76
+        }
+      },
+      "zone_note": "The heart rate zones moved (2026-10-18: easy ran up to 138 bpm before, up to 143 bpm after). Shares either side use different zones."
+    }
+  ],
+  "zone_sets": [
+    {
+      "number": 1,
+      "first_date": "2026-11-10",
+      "last_date": "2026-11-22",
+      "below_zone1_under_bpm": 103,
+      "zones": [
+        {
+          "zone": 1,
+          "low_bpm": 103,
+          "high_bpm": 127
+        },
+        {
+          "zone": 2,
+          "low_bpm": 128,
+          "high_bpm": 143
+        },
+        {
+          "zone": 3,
+          "low_bpm": 144,
+          "high_bpm": 155
+        },
+        {
+          "zone": 4,
+          "low_bpm": 156,
+          "high_bpm": 169
+        },
+        {
+          "zone": 5,
+          "low_bpm": 170,
+          "high_bpm": 182
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "first_date": "2026-11-21",
+      "last_date": "2026-11-21",
+      "below_zone1_under_bpm": 98,
+      "zones": [
+        {
+          "zone": 1,
+          "low_bpm": 98,
+          "high_bpm": 122
+        },
+        {
+          "zone": 2,
+          "low_bpm": 123,
+          "high_bpm": 138
+        },
+        {
+          "zone": 3,
+          "low_bpm": 139,
+          "high_bpm": 150
+        },
+        {
+          "zone": 4,
+          "low_bpm": 151,
+          "high_bpm": 164
+        },
+        {
+          "zone": 5,
+          "low_bpm": 165,
+          "high_bpm": 177
+        }
+      ]
+    }
+  ],
+  "weeks": [
+    {
+      "week_start": "2026-10-26",
+      "week_end": "2026-11-01",
+      "counted_from": "2026-10-26",
+      "counted_to": "2026-11-01",
+      "partial": null,
+      "totals": {
+        "runs": 1,
+        "distance_km": 8.0,
+        "duration_s": 2760.0,
+        "duration": "46:00",
+        "avg_pace": "5:45",
+        "climb_m": 0,
+        "avg_hr": 147,
+        "run_walk": null,
+        "run_walk_runs": 0,
+        "zones": [
+          {
+            "zone": 1,
+            "seconds": 300,
+            "time": "5:00"
+          },
+          {
+            "zone": 2,
+            "seconds": 1500,
+            "time": "25:00"
+          },
+          {
+            "zone": 3,
+            "seconds": 800,
+            "time": "13:20"
+          },
+          {
+            "zone": 4,
+            "seconds": 160,
+            "time": "2:40"
+          },
+          {
+            "zone": 5,
+            "seconds": 0,
+            "time": "0:00"
+          }
+        ],
+        "zones_runs": 1,
+        "runs_with_notes": 0,
+        "other_activities": 0,
+        "other_duration_s": 0,
+        "other_duration": "0:00",
+        "easy_mix": {
+          "easy_s": 1800,
+          "easy": "30:00",
+          "easy_pct": 65.2,
+          "zone3_pct": 29.0,
+          "zone4_up_pct": 5.8
+        },
+        "longest_run": {
+          "date": "2026-10-27",
+          "weekday": "Tue",
+          "distance_km": 8.0,
+          "duration": "46:00"
+        },
+        "quality_sessions": [],
+        "ratings": [],
+        "wellness": {
+          "days": 7,
+          "days_in_period": 7,
+          "resting_hr": 51,
+          "hrv_ms": 62,
+          "sleep_s": 26660,
+          "sleep": "7h24",
+          "sleep_score": 76
+        }
+      },
+      "runs": [
+        {
+          "date": "2026-10-27",
+          "weekday": "Tue",
+          "title": null,
+          "distance_km": 8.0,
+          "duration_s": 2760.0,
+          "duration": "46:00",
+          "pace": "5:45",
+          "avg_hr": 147,
+          "max_hr": 170,
+          "cadence_spm": null,
+          "elevation_gain_m": null,
+          "aerobic_training_effect": null,
+          "anaerobic_training_effect": null,
+          "training_load": null,
+          "run_walk": null,
+          "zones": [],
+          "zone_set": null,
+          "below_zone1_s": null,
+          "below_zone1": null,
+          "no_reading_s": null,
+          "no_reading": null,
+          "easy_s": 1800,
+          "easy": "30:00",
+          "easy_pct": 65.2,
+          "notes_status": "not_recorded",
+          "entries": [],
+          "watch_suggestions": {},
+          "laps": [],
+          "detail": "compact"
+        }
+      ],
+      "other_activities": [],
+      "detail": "compact",
+      "zone_note": null
+    },
+    {
+      "week_start": "2026-11-02",
+      "week_end": "2026-11-08",
+      "counted_from": "2026-11-02",
+      "counted_to": "2026-11-08",
+      "partial": null,
+      "totals": {
+        "runs": 1,
+        "distance_km": 9.0,
+        "duration_s": 3200.0,
+        "duration": "53:20",
+        "avg_pace": "5:56",
+        "climb_m": 0,
+        "avg_hr": 149,
+        "run_walk": null,
+        "run_walk_runs": 0,
+        "zones": [
+          {
+            "zone": 1,
+            "seconds": 300,
+            "time": "5:00"
+          },
+          {
+            "zone": 2,
+            "seconds": 1700,
+            "time": "28:20"
+          },
+          {
+            "zone": 3,
+            "seconds": 900,
+            "time": "15:00"
+          },
+          {
+            "zone": 4,
+            "seconds": 300,
+            "time": "5:00"
+          },
+          {
+            "zone": 5,
+            "seconds": 0,
+            "time": "0:00"
+          }
+        ],
+        "zones_runs": 1,
+        "runs_with_notes": 0,
+        "other_activities": 1,
+        "other_duration_s": 2400,
+        "other_duration": "40:00",
+        "easy_mix": {
+          "easy_s": 2000,
+          "easy": "33:20",
+          "easy_pct": 62.5,
+          "zone3_pct": 28.1,
+          "zone4_up_pct": 9.4
+        },
+        "longest_run": {
+          "date": "2026-11-03",
+          "weekday": "Tue",
+          "distance_km": 9.0,
+          "duration": "53:20"
+        },
+        "quality_sessions": [],
+        "ratings": [],
+        "wellness": {
+          "days": 3,
+          "days_in_period": 7,
+          "resting_hr": 51,
+          "hrv_ms": 61,
+          "sleep_s": 26960,
+          "sleep": "7h29",
+          "sleep_score": 76
+        }
+      },
+      "runs": [
+        {
+          "date": "2026-11-03",
+          "weekday": "Tue",
+          "title": null,
+          "distance_km": 9.0,
+          "duration_s": 3200.0,
+          "duration": "53:20",
+          "pace": "5:56",
+          "avg_hr": 149,
+          "max_hr": 170,
+          "cadence_spm": null,
+          "elevation_gain_m": null,
+          "aerobic_training_effect": null,
+          "anaerobic_training_effect": null,
+          "training_load": null,
+          "run_walk": null,
+          "zones": [],
+          "zone_set": null,
+          "below_zone1_s": null,
+          "below_zone1": null,
+          "no_reading_s": null,
+          "no_reading": null,
+          "easy_s": 2000,
+          "easy": "33:20",
+          "easy_pct": 62.5,
+          "notes_status": "not_recorded",
+          "entries": [],
+          "watch_suggestions": {},
+          "laps": [],
+          "detail": "compact"
+        }
+      ],
+      "other_activities": [
+        {
+          "date": "2026-11-04",
+          "weekday": "Wed",
+          "type": "strength_training",
+          "duration_s": 2400.0,
+          "duration": "40:00",
+          "avg_hr": null,
+          "distance_km": null
+        }
+      ],
+      "detail": "compact",
+      "zone_note": null
+    },
+    {
+      "week_start": "2026-11-09",
+      "week_end": "2026-11-15",
+      "counted_from": "2026-11-09",
+      "counted_to": "2026-11-15",
+      "partial": null,
+      "totals": {
+        "runs": 2,
+        "distance_km": 16.5,
+        "duration_s": 5600.0,
+        "duration": "1:33:20",
+        "avg_pace": "5:39",
+        "climb_m": 0,
+        "avg_hr": 152,
+        "run_walk": null,
+        "run_walk_runs": 0,
+        "zones": [
+          {
+            "zone": 1,
+            "seconds": 500,
+            "time": "8:20"
+          },
+          {
+            "zone": 2,
+            "seconds": 2200,
+            "time": "36:40"
+          },
+          {
+            "zone": 3,
+            "seconds": 1300,
+            "time": "21:40"
+          },
+          {
+            "zone": 4,
+            "seconds": 1300,
+            "time": "21:40"
+          },
+          {
+            "zone": 5,
+            "seconds": 300,
+            "time": "5:00"
+          }
+        ],
+        "zones_runs": 2,
+        "runs_with_notes": 1,
+        "other_activities": 0,
+        "other_duration_s": 0,
+        "other_duration": "0:00",
+        "easy_mix": {
+          "easy_s": 2700,
+          "easy": "45:00",
+          "easy_pct": 48.2,
+          "zone3_pct": 23.2,
+          "zone4_up_pct": 28.6
+        },
+        "longest_run": {
+          "date": "2026-11-14",
+          "weekday": "Sat",
+          "distance_km": 10.0,
+          "duration": "58:20"
+        },
+        "quality_sessions": [
+          "2026-11-10"
+        ],
+        "ratings": [
+          {
+            "key": "feel",
+            "runs": 1,
+            "average": 3.0,
+            "maximum": 3
+          },
+          {
+            "key": "rpe",
+            "runs": 1,
+            "average": 8.0,
+            "maximum": 8
+          },
+          {
+            "key": "back",
+            "runs": 1,
+            "average": 4.0,
+            "maximum": 4
+          }
+        ],
+        "wellness": {
+          "days": 5,
+          "days_in_period": 7,
+          "resting_hr": 50,
+          "hrv_ms": 65,
+          "sleep_s": 25854,
+          "sleep": "7h11",
+          "sleep_score": 79
+        }
+      },
+      "runs": [
+        {
+          "date": "2026-11-10",
+          "weekday": "Tue",
+          "title": null,
+          "distance_km": 6.5,
+          "duration_s": 2100.0,
+          "duration": "35:00",
+          "pace": "5:23",
+          "avg_hr": 163,
+          "max_hr": 170,
+          "cadence_spm": null,
+          "elevation_gain_m": null,
+          "aerobic_training_effect": null,
+          "anaerobic_training_effect": null,
+          "training_load": null,
+          "run_walk": null,
+          "zones": [
+            {
+              "zone": 1,
+              "seconds": 100,
+              "time": "1:40"
+            },
+            {
+              "zone": 2,
+              "seconds": 200,
+              "time": "3:20"
+            },
+            {
+              "zone": 3,
+              "seconds": 400,
+              "time": "6:40"
+            },
+            {
+              "zone": 4,
+              "seconds": 1100,
+              "time": "18:20"
+            },
+            {
+              "zone": 5,
+              "seconds": 300,
+              "time": "5:00"
+            }
+          ],
+          "zone_set": 1,
+          "below_zone1_s": null,
+          "below_zone1": null,
+          "no_reading_s": null,
+          "no_reading": null,
+          "easy_s": 300,
+          "easy": "5:00",
+          "easy_pct": 14.3,
+          "notes_status": "not_recorded",
+          "entries": [
+            {
+              "key": "feel",
+              "kind": "scale",
+              "value": 3,
+              "note": null
+            },
+            {
+              "key": "rpe",
+              "kind": "scale",
+              "value": 8,
+              "note": null
+            }
+          ],
+          "watch_suggestions": {},
+          "laps": [
+            {
+              "number": 1,
+              "distance_km": 1.0,
+              "duration_s": 330.0,
+              "duration": "5:30",
+              "pace": "5:30",
+              "avg_hr": 150,
+              "climb_m": 5,
+              "partial": false
+            },
+            {
+              "number": 2,
+              "distance_km": 1.0,
+              "duration_s": 320.0,
+              "duration": "5:20",
+              "pace": "5:20",
+              "avg_hr": 165,
+              "climb_m": 3,
+              "partial": false
+            },
+            {
+              "number": 3,
+              "distance_km": 0.5,
+              "duration_s": 150.0,
+              "duration": "2:30",
+              "pace": "5:00",
+              "avg_hr": 170,
+              "climb_m": 0,
+              "partial": true
+            }
+          ],
+          "detail": "full"
+        },
+        {
+          "date": "2026-11-14",
+          "weekday": "Sat",
+          "title": null,
+          "distance_km": 10.0,
+          "duration_s": 3500.0,
+          "duration": "58:20",
+          "pace": "5:50",
+          "avg_hr": 146,
+          "max_hr": 170,
+          "cadence_spm": null,
+          "elevation_gain_m": null,
+          "aerobic_training_effect": null,
+          "anaerobic_training_effect": null,
+          "training_load": null,
+          "run_walk": null,
+          "zones": [
+            {
+              "zone": 1,
+              "seconds": 400,
+              "time": "6:40"
+            },
+            {
+              "zone": 2,
+              "seconds": 2000,
+              "time": "33:20"
+            },
+            {
+              "zone": 3,
+              "seconds": 900,
+              "time": "15:00"
+            },
+            {
+              "zone": 4,
+              "seconds": 200,
+              "time": "3:20"
+            },
+            {
+              "zone": 5,
+              "seconds": 0,
+              "time": "0:00"
+            }
+          ],
+          "zone_set": 1,
+          "below_zone1_s": null,
+          "below_zone1": null,
+          "no_reading_s": null,
+          "no_reading": null,
+          "easy_s": 2400,
+          "easy": "40:00",
+          "easy_pct": 68.6,
+          "notes_status": "recorded",
+          "entries": [
+            {
+              "key": "back",
+              "kind": "scale",
+              "value": 4,
+              "note": "from km 5"
+            }
+          ],
+          "watch_suggestions": {},
+          "laps": [
+            {
+              "number": 1,
+              "distance_km": 1.0,
+              "duration_s": 350.0,
+              "duration": "5:50",
+              "pace": "5:50",
+              "avg_hr": 144,
+              "climb_m": 4,
+              "partial": false
+            },
+            {
+              "number": 2,
+              "distance_km": 1.0,
+              "duration_s": 345.0,
+              "duration": "5:45",
+              "pace": "5:45",
+              "avg_hr": 147,
+              "climb_m": 6,
+              "partial": false
+            }
+          ],
+          "detail": "full"
+        }
+      ],
+      "other_activities": [],
+      "detail": "full",
+      "zone_note": null
+    },
+    {
+      "week_start": "2026-11-16",
+      "week_end": "2026-11-22",
+      "counted_from": "2026-11-16",
+      "counted_to": "2026-11-22",
+      "partial": null,
+      "totals": {
+        "runs": 3,
+        "distance_km": 24.0,
+        "duration_s": 8350.0,
+        "duration": "2:19:10",
+        "avg_pace": "5:48",
+        "climb_m": 0,
+        "avg_hr": 149,
+        "run_walk": null,
+        "run_walk_runs": 0,
+        "zones": [
+          {
+            "zone": 1,
+            "seconds": 700,
+            "time": "11:40"
+          },
+          {
+            "zone": 2,
+            "seconds": 3300,
+            "time": "55:00"
+          },
+          {
+            "zone": 3,
+            "seconds": 2000,
+            "time": "33:20"
+          },
+          {
+            "zone": 4,
+            "seconds": 650,
+            "time": "10:50"
+          },
+          {
+            "zone": 5,
+            "seconds": 0,
+            "time": "0:00"
+          }
+        ],
+        "zones_runs": 2,
+        "runs_with_notes": 1,
+        "other_activities": 1,
+        "other_duration_s": 3000,
+        "other_duration": "50:00",
+        "easy_mix": {
+          "easy_s": 4000,
+          "easy": "1:06:40",
+          "easy_pct": 60.2,
+          "zone3_pct": 30.1,
+          "zone4_up_pct": 9.8
+        },
+        "longest_run": {
+          "date": "2026-11-21",
+          "weekday": "Sat",
+          "distance_km": 14.0,
+          "duration": "1:23:20"
+        },
+        "quality_sessions": [],
+        "ratings": [
+          {
+            "key": "feel",
+            "runs": 1,
+            "average": 4.0,
+            "maximum": 4
+          },
+          {
+            "key": "rpe",
+            "runs": 1,
+            "average": 5.0,
+            "maximum": 5
+          }
+        ],
+        "wellness": {
+          "days": 7,
+          "days_in_period": 7,
+          "resting_hr": 49,
+          "hrv_ms": 65,
+          "sleep_s": 26070,
+          "sleep": "7h14",
+          "sleep_score": 79
+        }
+      },
+      "runs": [
+        {
+          "date": "2026-11-17",
+          "weekday": "Tue",
+          "title": null,
+          "distance_km": 5.0,
+          "duration_s": 1700.0,
+          "duration": "28:20",
+          "pace": "5:40",
+          "avg_hr": 150,
+          "max_hr": 170,
+          "cadence_spm": null,
+          "elevation_gain_m": null,
+          "aerobic_training_effect": null,
+          "anaerobic_training_effect": null,
+          "training_load": null,
+          "run_walk": null,
+          "zones": [],
+          "zone_set": null,
+          "below_zone1_s": null,
+          "below_zone1": null,
+          "no_reading_s": null,
+          "no_reading": null,
+          "easy_s": null,
+          "easy": null,
+          "easy_pct": null,
+          "notes_status": "not_recorded",
+          "entries": [],
+          "watch_suggestions": {},
+          "laps": [],
+          "detail": "full"
+        },
+        {
+          "date": "2026-11-21",
+          "weekday": "Sat",
+          "title": "Long one by the river",
+          "distance_km": 14.0,
+          "duration_s": 5000.0,
+          "duration": "1:23:20",
+          "pace": "5:57",
+          "avg_hr": 148,
+          "max_hr": 170,
+          "cadence_spm": null,
+          "elevation_gain_m": null,
+          "aerobic_training_effect": null,
+          "anaerobic_training_effect": null,
+          "training_load": null,
+          "run_walk": null,
+          "zones": [
+            {
+              "zone": 1,
+              "seconds": 500,
+              "time": "8:20"
+            },
+            {
+              "zone": 2,
+              "seconds": 2600,
+              "time": "43:20"
+            },
+            {
+              "zone": 3,
+              "seconds": 1500,
+              "time": "25:00"
+            },
+            {
+              "zone": 4,
+              "seconds": 400,
+              "time": "6:40"
+            },
+            {
+              "zone": 5,
+              "seconds": 0,
+              "time": "0:00"
+            }
+          ],
+          "zone_set": 2,
+          "below_zone1_s": null,
+          "below_zone1": null,
+          "no_reading_s": null,
+          "no_reading": null,
+          "easy_s": 3100,
+          "easy": "51:40",
+          "easy_pct": 62.0,
+          "notes_status": "recorded",
+          "entries": [
+            {
+              "key": "notes",
+              "kind": "text",
+              "value": "felt strong\nlast 3 km easy",
+              "note": null
+            }
+          ],
+          "watch_suggestions": {},
+          "laps": [],
+          "detail": "full"
+        },
+        {
+          "date": "2026-11-22",
+          "weekday": "Sun",
+          "title": null,
+          "distance_km": 5.0,
+          "duration_s": 1650.0,
+          "duration": "27:30",
+          "pace": "5:30",
+          "avg_hr": 151,
+          "max_hr": 170,
+          "cadence_spm": null,
+          "elevation_gain_m": null,
+          "aerobic_training_effect": null,
+          "anaerobic_training_effect": null,
+          "training_load": null,
+          "run_walk": null,
+          "zones": [
+            {
+              "zone": 1,
+              "seconds": 200,
+              "time": "3:20"
+            },
+            {
+              "zone": 2,
+              "seconds": 700,
+              "time": "11:40"
+            },
+            {
+              "zone": 3,
+              "seconds": 500,
+              "time": "8:20"
+            },
+            {
+              "zone": 4,
+              "seconds": 250,
+              "time": "4:10"
+            },
+            {
+              "zone": 5,
+              "seconds": 0,
+              "time": "0:00"
+            }
+          ],
+          "zone_set": 1,
+          "below_zone1_s": null,
+          "below_zone1": null,
+          "no_reading_s": null,
+          "no_reading": null,
+          "easy_s": 900,
+          "easy": "15:00",
+          "easy_pct": 54.5,
+          "notes_status": "not_recorded",
+          "entries": [],
+          "watch_suggestions": {
+            "feel": 4,
+            "rpe": 5
+          },
+          "laps": [],
+          "detail": "full"
+        }
+      ],
+      "other_activities": [
+        {
+          "date": "2026-11-18",
+          "weekday": "Wed",
+          "type": "indoor_cycling",
+          "duration_s": 3000.0,
+          "duration": "50:00",
+          "avg_hr": 120,
+          "distance_km": null
+        }
+      ],
+      "detail": "full",
+      "zone_note": "The heart rate zones moved (2026-11-21: easy ran up to 143 bpm before, up to 138 bpm after; 2026-11-22: easy ran up to 138 bpm before, up to 143 bpm after). Shares either side use different zones."
+    }
+  ],
+  "schema_version": 3
+}

@@ -44,6 +44,7 @@ def test_the_sections_come_in_a_sensible_order(markdown):
         "# Training pack: 2026-10-26 to 2026-11-22 (last 4 weeks)",
         "## How to read this pack",
         "## Data notes",
+        "## What is missing from the data",
         "## Athlete",
         "## What each note and rating means",
         "## Totals",
@@ -158,6 +159,9 @@ def test_the_totals_line(markdown):
     assert (
         "4 runs · 30.2 km · 2:57:35 · 5:53/km · climb 55 m · avg HR 143"
         " · notes (title, notes, back, achilles) on 1 of 4 runs\n"
+        "Highlights: longest run 10.00 km (Sun 2026-11-01, 1:00:00)\n"
+        "Ratings: feel avg 3, max 3 (2 of 4 runs) · rpe avg 5, max 6 (2 of 4 runs)"
+        " · back avg 4, max 4 (1 of 4 runs) · achilles avg 0, max 0 (1 of 4 runs)\n"
         "Other activities: 1, 16:51 in total\n"
     ) in markdown
 
@@ -352,6 +356,8 @@ def test_a_week_starts_with_its_heading_and_totals(busy_week):
         "Week total: 2 runs · 14.6 km · 1:21:05 (running 1:12:30, walking 8:35) · 5:33/km"
         " · climb 55 m · avg HR 148\n"
         "Zones: Z1 6:10 · Z2 31:20 · Z3 28:45 · Z4 12:10 · Z5 1:05\n"
+        "Mix: easy 39:05 (48%) · zone 3 36% · zones 4-5 16%\n"
+        "Highlights: longest run 8.20 km (Tue 2026-11-17, 47:10) · no quality sessions\n"
         "Other activities: 1, 40:00 in total\n"
     ) in busy_week
 
@@ -360,16 +366,21 @@ def test_a_run_shows_running_and_walking_time_and_the_pace_without_the_walking(b
     assert "Running 41:20 (5:18/km) · walking 5:50\n" in busy_week
 
 
-def test_a_run_shows_its_time_in_each_zone_with_the_heart_rates_of_that_day(busy_week):
+def test_a_run_shows_its_time_in_each_zone_and_its_ranges_once_above_it(busy_week):
     assert (
-        "Zones: Z1 2:10 (98-122) · Z2 14:20 (123-138) · Z3 20:05 (139-150) · Z4 8:30 (151-164)"
-        " · Z5 0:45 (165-177) (1:20 below Z1, under 98)\n"
+        "Zone ranges (bpm): Z1 98-122 · Z2 123-138 · Z3 139-150 · Z4 151-164 · Z5 165-177"
+        " · below Z1 under 98\n"
+        "Zones: Z1 2:10 · Z2 14:20 · Z3 20:05 · Z4 8:30 · Z5 0:45 (1:20 below Z1)\n"
+        "Easy: 17:50 (38%)\n"
     ) in busy_week
 
 
-def test_a_run_with_no_saved_ranges_shows_its_zone_times_without_any(busy_week):
+def test_a_run_with_no_saved_ranges_says_so_and_is_never_given_todays(busy_week):
     """Plan D22: the second run has none, and is never given today's zones in their place."""
-    assert "Zones: Z1 4:00 · Z2 17:00 · Z3 8:40 · Z4 3:40 · Z5 0:20 (0:15 below Z1)\n" in busy_week
+    assert (
+        "Zone ranges: not saved for this run\n"
+        "Zones: Z1 4:00 · Z2 17:00 · Z3 8:40 · Z4 3:40 · Z5 0:20 (0:15 below Z1)\n"
+    ) in busy_week
 
 
 def test_the_weeks_total_adds_up_time_only_so_it_has_no_ranges(busy_week):
@@ -393,8 +404,8 @@ def test_the_other_activities_of_a_week_are_listed_under_it(busy_week):
 def test_the_reading_guide_explains_zones_walking_weeks_and_climb(busy_week):
     assert "(for example 5:41 (149, ↑12 m))" in busy_week
     assert "(for example 0.40 km in 1:30 = 3:45/km)" in busy_week
-    assert "(for example Z2 14:20 (123-138))" in busy_week
-    assert "as the watch had them set on that run's day" in busy_week
+    assert "given once, in a line starting Zone ranges" in busy_week
+    assert "The watch sets them for each run's day" in busy_week
     assert "The zone boundaries under Athlete are today's" in busy_week
     assert "leaves the walking out" in busy_week
     assert "Below Z1 is the time under the lowest heart rate of zone 1" in busy_week
@@ -445,24 +456,27 @@ def test_json_nests_runs_under_their_week_with_the_new_details(conn, busy_week):
     data = json.loads(render_json(build_pack(conn, since=date(2026, 11, 13), today=THURSDAY)))
     week = data["weeks"][1]
     assert (week["week_start"], week["partial"]) == ("2026-11-16", "so far")
-    assert week["totals"]["zones"][0] == {
-        "zone": 1,
-        "seconds": 370,
-        "time": "6:10",
-        "low_bpm": None,  # a total adds up time only
-        "high_bpm": None,
-    }
+    assert week["totals"]["zones"][0] == {"zone": 1, "seconds": 370, "time": "6:10"}
     first = week["runs"][0]
-    assert first["zones"][1] == {
-        "zone": 2,
-        "seconds": 860,
-        "time": "14:20",
-        "low_bpm": 123,
-        "high_bpm": 138,
-    }
-    assert first["below_zone1_under_bpm"] == 98
-    assert week["runs"][1]["zones"][0]["low_bpm"] is None  # no saved ranges: none made up
-    assert week["runs"][1]["below_zone1_under_bpm"] is None
+    assert first["zones"][1] == {"zone": 2, "seconds": 860, "time": "14:20"}
+    # The ranges are kept once, in the pack's zone sets, and the run says which set it had.
+    assert first["zone_set"] == 1
+    assert data["zone_sets"] == [
+        {
+            "number": 1,
+            "first_date": "2026-11-17",
+            "last_date": "2026-11-17",
+            "below_zone1_under_bpm": 98,
+            "zones": [
+                {"zone": 1, "low_bpm": 98, "high_bpm": 122},
+                {"zone": 2, "low_bpm": 123, "high_bpm": 138},
+                {"zone": 3, "low_bpm": 139, "high_bpm": 150},
+                {"zone": 4, "low_bpm": 151, "high_bpm": 164},
+                {"zone": 5, "low_bpm": 165, "high_bpm": 177},
+            ],
+        }
+    ]
+    assert week["runs"][1]["zone_set"] is None  # no saved ranges: none made up
     assert first["run_walk"]["running_pace"] == "5:18"
     assert first["below_zone1"] == "1:20"
     assert [lap["climb_m"] for lap in first["laps"]] == [4, 12, 0]
@@ -589,7 +603,7 @@ def runs_in(data):
 
 def test_json_is_valid_and_has_a_version(pack):
     data = json.loads(render_json(pack))
-    assert data["schema_version"] == 2
+    assert data["schema_version"] == 3
     assert [run["date"] for run in runs_in(data)] == [
         "2026-11-01",
         "2026-11-12",
@@ -730,7 +744,7 @@ def test_the_json_carries_the_background_and_the_phase(conn):
         "base_building": ["Easy."],
         "training_block": ["Hard."],
     }
-    assert data["schema_version"] == 2  # only fields were added
+    assert data["schema_version"] == 3
 
 
 def test_the_json_has_empty_values_not_missing_keys_when_nothing_is_set(conn):
@@ -771,3 +785,53 @@ def test_a_dropout_is_listed_apart_from_the_time_below_zone_1(conn):
     data = json.loads(render_json(pack))
     run = data["weeks"][-1]["runs"][0]
     assert (run["below_zone1_s"], run["no_reading_s"], run["no_reading"]) == (20, 60, "1:00")
+
+
+# ---------------------------------------------------------------- the two requests (M8)
+
+
+def test_there_is_a_request_for_a_plan_as_well_as_one_for_an_analysis():
+    assert available_prompts() == ["analysis", "plan"]
+
+
+@pytest.mark.parametrize("name", ["analysis", "plan"])
+def test_neither_request_holds_any_of_the_runners_own_details(name):
+    """The same guard as for the analysis (D26): a request is a template, never a life story."""
+    text = load_prompt(name)
+    months = "January|February|March|April|May|June|July|August|September|October|November|December"
+    assert not re.search(rf"\b({months})\b", text), "a month name: a date?"
+    assert not re.search(r"\b\d+\s?(km|k|miles?|m)\b", text, re.I), "a distance"
+    assert not re.search(r"\b(19|20)\d\d\b", text), "a year"
+    for word in ("physio", "therapist", "injur", "ultra", "marathon", "race"):
+        assert word not in text.lower(), word
+    assert not re.search(r"\bI have\b", text) and "my history" not in text.lower()
+
+
+def test_the_plan_request_asks_for_a_plan_and_points_at_the_pack():
+    text = load_prompt("plan")
+    assert text.startswith("I'm sharing a data pack from my own running log, below.")
+    assert 'under "About the runner" and "Training phase"' in text
+    for heading in ("## About me and my goals", "## How to read the pack", "## What I'd like"):
+        assert heading in text
+    assert "The plan, week by week" in text and "What to record" in text
+    assert '"Not recorded" means I didn\'t enter a value' in text
+
+
+def test_the_plan_request_has_short_placeholders_to_fill_in_and_says_which_to_delete():
+    text = load_prompt("plan")
+    placeholders = re.findall(r"\[[^\]]+\]", text)
+    assert "[number of weeks]" in placeholders
+    assert any("Delete this line if there is nothing" in found for found in placeholders)
+
+
+@pytest.mark.parametrize("name", ["analysis", "plan"])
+def test_both_requests_say_easy_is_not_a_target_and_explain_the_new_lines(name):
+    text = load_prompt(name)
+    assert "It isn't a target" in text and "zone 3 is useful base work too" in text
+    assert "compact" in text and "Earlier history" in text
+    assert "What is missing from the data" in text
+
+
+def test_the_analysis_request_is_still_free_of_placeholders():
+    assert "[Replace this" not in load_prompt("analysis")
+    assert not re.search(r"\[[^\]]{20,}\]", load_prompt("analysis"))

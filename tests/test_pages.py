@@ -1766,7 +1766,7 @@ def test_the_request_for_claude_can_be_left_out(client, conn):
 def test_the_export_page_can_show_json(client, conn):
     seeded_run(conn, 1, recent_day())
     data = json.loads(textarea_text(client.get("/export?format=json").text))
-    assert data["schema_version"] == 2
+    assert data["schema_version"] == 3
     assert sum(len(week["runs"]) for week in data["weeks"]) == 1
 
 
@@ -1896,7 +1896,7 @@ def test_the_pack_can_be_downloaded_as_a_file(client, conn):
     assert js.headers["content-type"].startswith("application/json") and js.headers[
         "content-disposition"
     ].endswith('.json"')
-    assert json.loads(js.text)["schema_version"] == 2
+    assert json.loads(js.text)["schema_version"] == 3
 
 
 def test_a_bad_download_request_is_a_readable_400(client, conn):
@@ -1994,3 +1994,76 @@ def test_the_by_year_table_does_not_list_the_years_before_the_first_run(client, 
     assert labels == [str(year) for year in range(date.today().year, 2021, -1)]
     for year in ("2018", "2019", "2020", "2021"):
         assert year not in labels
+
+
+# ---------------------------------------------------------------- export: history and size (M8)
+
+
+def old_and_new_runs(conn):
+    """A run 70 days ago and one 2 days ago, so asking for a month leaves the old one as history."""
+    seeded.add_run(conn, 1, recent_day(70), distance=5000.0)
+    seeded.add_run(conn, 2, recent_day(2), distance=9000.0)
+
+
+def test_the_export_page_offers_earlier_history_and_starts_with_none(client, conn):
+    page = client.get("/export").text
+    assert '<select name="history">' in page
+    assert re.search(r'<option value="0" selected>None</option>', page)
+    for value in ("12", "24", "all"):
+        assert f'<option value="{value}"' in page
+
+
+def test_earlier_history_can_be_added_to_the_pack(client, conn):
+    old_and_new_runs(conn)
+    plain = textarea_text(client.get("/export?by=weeks&weeks=4&prompt=none").text)
+    assert "Earlier history" not in plain
+    text = textarea_text(client.get("/export?by=weeks&weeks=4&history=12&prompt=none").text)
+    assert "## Earlier history, month by month" in text
+    assert "1 run · 5.0 km" in text.split("## Totals")[0]  # the old run is in a month...
+    assert "5.00 km" not in text.split("## Totals")[1]  # ...and not among the weeks
+    assert "9.00 km" in text.split("## Totals")[1]
+
+
+def test_the_page_keeps_the_history_choice_and_the_download_link_carries_it(client, conn):
+    old_and_new_runs(conn)
+    page = client.get("/export?by=weeks&weeks=4&history=all&prompt=none").text
+    assert re.search(r'<option value="all" selected>', page)
+    assert "history=all" in page.split("/export/download?")[1].split('"')[0]
+
+
+def test_the_download_link_leaves_out_history_when_there_is_none(client, conn):
+    old_and_new_runs(conn)
+    page = client.get("/export?by=weeks&weeks=4&prompt=none").text
+    assert "history=" not in page.split("/export/download?")[1].split('"')[0]
+
+
+def test_the_downloaded_pack_has_the_history_too(client, conn):
+    old_and_new_runs(conn)
+    text = client.get("/export/download?by=weeks&weeks=4&history=12&prompt=none").text
+    assert "## Earlier history, month by month" in text
+
+
+@pytest.mark.parametrize("bad", ["lots", "-1", "241", "1.5"])
+def test_a_bad_history_choice_shows_a_message_and_no_pack(client, conn, bad):
+    page = client.get(f"/export?by=weeks&weeks=4&history={bad}")
+    assert page.status_code == 200
+    assert 'role="alert"' in page.text and textarea_text(page.text) is None
+    assert client.get(f"/export/download?by=weeks&weeks=4&history={bad}").status_code == 400
+
+
+def test_the_page_says_how_big_the_pack_is(client, conn):
+    seeded_run(conn, 1, recent_day())
+    page = client.get("/export").text
+    text = textarea_text(page)
+    match = re.search(r'id="pack-size">([\d,]+) characters, roughly\s+([\d,]+) tokens', page)
+    assert match and int(match.group(1).replace(",", "")) == len(text)
+    assert int(match.group(2).replace(",", "")) == round(len(text) / 4, -2)
+
+
+def test_the_request_menu_offers_the_plan_request_too(client, conn):
+    page = client.get("/export").text
+    assert '<option value="analysis" selected>Yes: analysis</option>' in page
+    assert '<option value="plan">Yes: plan</option>' in page
+    text = textarea_text(client.get("/export?prompt=plan").text)
+    assert text.startswith("I'm sharing a data pack from my own running log")
+    assert "training plan for the next [number of weeks] weeks" in text

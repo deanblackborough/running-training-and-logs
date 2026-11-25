@@ -36,6 +36,14 @@
       <p class="hint">Other activities since your oldest chosen run are included too, so the load is complete.</p>
     </fieldset>
     <div class="fields-grid">
+      <label>Earlier history, month by month
+        <select name="history">
+          <option value="0"{% if history == '0' %} selected{% endif %}>None</option>
+          <option value="12"{% if history == '12' %} selected{% endif %}>The 12 months before</option>
+          <option value="24"{% if history == '24' %} selected{% endif %}>The 24 months before</option>
+          <option value="all"{% if history == 'all' %} selected{% endif %}>All of it</option>
+        </select>
+      </label>
       <label>Start with a request for Claude
         <select name="prompt">
           <option value="none"{% if prompt == 'none' %} selected{% endif %}>No, just the data</option>
@@ -63,6 +71,8 @@
       <a href="/export/download?{{ download | e }}">Download as a file</a>
       <span id="copy-status" role="status"></span>
     </div>
+    <p class="hint" id="pack-size">{{ "{:,}".format(text | length) }} characters, roughly
+      {{ "{:,}".format(((text | length) / 4) | round(-2) | int) }} tokens.</p>
     <textarea id="pack-text" class="pack" readonly rows="28" aria-label="The export pack">{{ text }}</textarea>
     <script src="/static/copy.js" defer></script>
   {% endif %}

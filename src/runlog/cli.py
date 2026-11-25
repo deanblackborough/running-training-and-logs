@@ -31,6 +31,19 @@ def iso_date(text: str) -> date:
         raise argparse.ArgumentTypeError(f"{text!r} is not a date like 2026-11-01") from None
 
 
+def history_months(text: str) -> int:
+    """An argument like 12, or 'all', as a number of months of earlier history."""
+    from runlog.export import MAX_HISTORY_MONTHS
+
+    if text.lower() == "all":
+        return MAX_HISTORY_MONTHS
+    if not text.isdecimal() or not 0 <= int(text) <= MAX_HISTORY_MONTHS:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a number of months from 0 to {MAX_HISTORY_MONTHS}, or 'all'"
+        )
+    return int(text)
+
+
 def cmd_init_db(settings: Settings, args: argparse.Namespace) -> int:
     """Create the database if it doesn't exist and apply any new migrations. Safe to repeat."""
     settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -236,8 +249,10 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
     # Imported here so the other commands start fast.
     from runlog.db import pending_versions
     from runlog.export import (
+        PackTooLarge,
         PromptError,
         build_pack,
+        build_within,
         check_choice,
         load_prompt,
         render_json,
@@ -252,8 +267,11 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
         choice = {"since": args.since}
     elif args.weeks is not None:
         choice = {"weeks": args.weeks}
+    detail = {"history_months": args.history, "detail_weeks": args.detail_weeks}
     try:
-        check_choice(today=date.today(), **choice)
+        check_choice(today=date.today(), **choice, **detail)
+        if args.max_chars is not None and args.max_chars < 1:
+            raise ValueError("max-chars must be at least 1")
     except ValueError as error:
         print(f"--{error}", file=sys.stderr)
         return 2
@@ -270,15 +288,30 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
             if pending_versions(conn):
                 print("The database needs updating. Run `runlog init-db` first.", file=sys.stderr)
                 return 1
-            pack = build_pack(conn, today=date.today(), **choice)
+
+            def render(pack):
+                return render_json(pack) if args.format == "json" else render_markdown(pack, prompt)
+
+            if args.max_chars is None:
+                text = render(build_pack(conn, today=date.today(), **choice, **detail))
+            else:
+                fitted = build_within(
+                    conn, today=date.today(), max_chars=args.max_chars, render=render,
+                    **choice, **detail,
+                )  # fmt: skip
+                text = fitted.text
+                if fitted.trimmed:
+                    print(fitted.trimmed, file=sys.stderr)
     except PromptError as error:
         print(error, file=sys.stderr)
         return 2
+    except PackTooLarge as error:
+        print(error, file=sys.stderr)
+        return 1
 
-    text = render_json(pack) if args.format == "json" else render_markdown(pack, prompt)
     if args.output:
         Path(args.output).write_text(text, encoding="utf-8")
-        print(f"Wrote {args.output}", file=sys.stderr)
+        print(f"Wrote {args.output} ({len(text):,} characters)", file=sys.stderr)
     else:
         sys.stdout.write(text)
     return 0
@@ -413,6 +446,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     what.add_argument(
         "--since", type=iso_date, metavar="DATE", help="everything since a date, like 2026-11-01"
+    )
+    export.add_argument(
+        "--history",
+        type=history_months,
+        default=0,
+        metavar="MONTHS",
+        help="also add this many calendar months of earlier history before the weeks, as totals "
+        "only, or 'all' (default: none)",
+    )
+    export.add_argument(
+        "--detail-weeks",
+        type=int,
+        default=12,
+        metavar="N",
+        help="how many of the newest weeks are shown in full, older ones get one line per run "
+        "(default 12)",
+    )
+    export.add_argument(
+        "--max-chars",
+        type=int,
+        metavar="N",
+        help="keep the pack under this many characters, cutting detail from the oldest weeks and "
+        "months first, or fail saying how big it is",
     )
     export.add_argument("--format", choices=("md", "json"), default="md", help="default md")
     export.add_argument(

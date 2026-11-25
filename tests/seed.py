@@ -91,3 +91,88 @@ def make_training_log(conn):
     save(conn, 3, "rpe", num=6)
     save(conn, 3, "back", num=4, note="from km 5")
     save(conn, 3, "achilles", num=0)
+
+
+# ---------------------------------------------------------------- a longer made-up log (M8)
+
+ZONES_A = dict(zone1_low_bpm=98, zone2_low_bpm=123, zone3_low_bpm=139, zone4_low_bpm=151,
+               zone5_low_bpm=165, zone5_high_bpm=177)  # fmt: skip
+ZONES_B = dict(zone1_low_bpm=103, zone2_low_bpm=128, zone3_low_bpm=144, zone4_low_bpm=156,
+               zone5_low_bpm=170, zone5_high_bpm=182)  # fmt: skip
+
+
+def in_zones(z1, z2, z3, z4, z5, below=0, **ranges):
+    """The columns for a run's time in each zone, and its zone ranges (ZONES_A or ZONES_B)."""
+    return {"zone1_s": z1, "zone2_s": z2, "zone3_s": z3, "zone4_s": z4, "zone5_s": z5,
+            "below_zone1_s": below, **ranges}  # fmt: skip
+
+
+def add_wellness(conn, day, *, resting_hr=50, hrv=60, sleep_s=26000, sleep_score=75):
+    conn.execute(
+        "INSERT INTO wellness_daily (date, resting_hr, hrv_last_night, sleep_duration_s,"
+        " sleep_score) VALUES (?, ?, ?, ?, ?)",
+        (day, resting_hr, hrv, sleep_s, sleep_score),
+    )
+    conn.commit()
+
+
+def make_long_log(conn):
+    """Eleven runs and two other activities from 2 September to 22 November 2026, all invented.
+
+    With today = 2026-11-22 (a Sunday), weeks=4 starts the window on 2026-10-26, so September and
+    October are history. It has two sets of heart rate zones (A, then B, then A and B again), a
+    quality session in every part, a run with no zone times, a run with the watch's answers only,
+    saved ratings, and wellness from 18 October with gaps on 5 to 8 and 12 to 13 November.
+    """
+    set_profile(conn, enrichment_start_date="2026-10-01")
+    # September: the first run is on the 2nd. Zones A.
+    add_run(conn, 10, "2026-09-02", distance=8000.0, duration=2700.0, avg_hr=148,
+            elev_gain_m=40.0, **in_zones(300, 1100, 900, 350, 50, below=0, **ZONES_A))  # fmt: skip
+    add_run(conn, 11, "2026-09-13", distance=16000.0, duration=5400.0, avg_hr=150,
+            elev_gain_m=120.0, **in_zones(600, 2400, 1500, 800, 100, **ZONES_A))  # fmt: skip
+    add_run(conn, 12, "2026-09-20", distance=6000.0, duration=1800.0, avg_hr=165,
+            elev_gain_m=10.0, **in_zones(50, 50, 300, 900, 500, **ZONES_A))  # fmt: skip
+    # October, before the window. Notes start on the 1st; zones move to B on the 18th.
+    add_run(conn, 13, "2026-10-04", distance=7000.0, duration=2400.0, avg_hr=146,
+            **in_zones(400, 1300, 600, 100, 0, **ZONES_A))  # fmt: skip
+    add_run(conn, 14, "2026-10-18", distance=12000.0, duration=4200.0, avg_hr=149,
+            **in_zones(300, 1800, 1500, 600, 0, **ZONES_B))  # fmt: skip
+    save(conn, 13, "back", num=2)
+    save(conn, 14, "back", num=3)
+    save(conn, 14, "achilles", num=1)
+    # The window: the weeks of 26 Oct and 2 Nov are compact when two weeks are shown in full.
+    add_run(conn, 20, "2026-10-27", distance=8000.0, duration=2760.0, avg_hr=147,
+            **in_zones(300, 1500, 800, 160, 0, **ZONES_B))  # fmt: skip
+    add_run(conn, 21, "2026-11-03", distance=9000.0, duration=3200.0, avg_hr=149,
+            **in_zones(300, 1700, 900, 300, 0, **ZONES_B))  # fmt: skip
+    add_run(conn, 22, "2026-11-10", distance=6500.0, duration=2100.0, avg_hr=163,
+            **in_zones(100, 200, 400, 1100, 300, **ZONES_B))  # fmt: skip
+    add_laps(conn, 22, (1000.0, 330.0, 150, False, 5.0), (1000.0, 320.0, 165, False, 3.0),
+             (500.0, 150.0, 170, True, 0.0))  # fmt: skip
+    add_run(conn, 23, "2026-11-14", distance=10000.0, duration=3500.0, avg_hr=146,
+            **in_zones(400, 2000, 900, 200, 0, **ZONES_B))  # fmt: skip
+    add_laps(conn, 23, (1000.0, 350.0, 144, False, 4.0), (1000.0, 345.0, 147, False, 6.0))
+    add_run(conn, 24, "2026-11-17", distance=5000.0, duration=1700.0, avg_hr=150)  # no zone times
+    add_run(conn, 25, "2026-11-21", distance=14000.0, duration=5000.0, avg_hr=148,
+            **in_zones(500, 2600, 1500, 400, 0, **ZONES_A))  # fmt: skip
+    add_run(conn, 26, "2026-11-22", distance=5000.0, duration=1650.0, avg_hr=151,
+            watch_feel=75, watch_rpe=50, **in_zones(200, 700, 500, 250, 0, **ZONES_B))  # fmt: skip
+    save(conn, 22, "feel", num=3)
+    save(conn, 22, "rpe", num=8)
+    save(conn, 23, "back", num=4, note="from km 5")
+    save(conn, 25, "title", text="Long one by the river")
+    save(conn, 25, "notes", text="felt strong\nlast 3 km easy")
+    add_run(conn, 30, "2026-11-04", type_key="strength_training", is_run=0, distance=0.0,
+            duration=2400.0, avg_hr=None)  # fmt: skip
+    add_run(conn, 31, "2026-11-18", type_key="indoor_cycling", is_run=0, distance=0.0,
+            duration=3000.0, avg_hr=120)  # fmt: skip
+    # Wellness from 18 October, with no figures for 5 to 8 November and 12 to 13 November.
+    for number in range(18):
+        day = f"2026-10-{18 + number:02d}" if number < 14 else f"2026-11-{number - 13:02d}"
+        add_wellness(conn, day, resting_hr=50 + number % 3, hrv=60 + number % 5,
+                     sleep_s=26000 + number * 60, sleep_score=75 + number % 4)  # fmt: skip
+    for number in range(9, 23):
+        if number not in (12, 13):
+            add_wellness(conn, f"2026-11-{number:02d}", resting_hr=48 + number % 4,
+                         hrv=62 + number % 6, sleep_s=25500 + number * 30,
+                         sleep_score=78 + number % 3)  # fmt: skip
