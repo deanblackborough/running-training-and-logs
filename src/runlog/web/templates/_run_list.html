@@ -10,6 +10,7 @@
         <a href="/activities/{{ r.id }}{{ activity_query }}">
           <span class="run-head">
             <span class="run-title">{{ r.title }}</span>
+            {% if r.has_workout %}<span class="badge workout" title="Done against a planned workout{% if r.workout_name %}: {{ r.workout_name }}{% endif %}">Workout</span>{% endif %}
             {% if r.needs_notes %}<span class="badge">Needs notes</span>{% endif %}
             {% if r.missing %}<span class="tag" title="Garmin no longer lists this activity. It is kept here, with your notes.">not on Garmin</span>{% endif %}
           </span>

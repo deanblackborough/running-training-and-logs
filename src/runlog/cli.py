@@ -137,6 +137,7 @@ def cmd_parse(settings: Settings, args: argparse.Namespace) -> int:
     print(
         f"Activities: {result.activities} parsed ({result.runs} runs; laps read for "
         f"{result.runs_with_laps}, {result.runs_without_file} had no file). "
+        f"Planned workouts: {result.workouts}. "
         f"Wellness: {result.wellness_days} days. Database: {settings.db_path}"
     )
     for failure in result.failures:

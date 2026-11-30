@@ -1,7 +1,8 @@
 """Turn the raw files in data/raw/ into database rows (the `runlog parse` command).
 
-This only ever writes the Garmin-sourced tables: activities, laps and wellness_daily. It never
-touches enrichments (plan decision D5), so parsing again can't change a note or a rating.
+This only ever writes the Garmin-sourced tables: activities, laps, workouts, workout_steps and
+wellness_daily. It never touches enrichments (plan decision D5), so parsing again can't change a
+note or a rating.
 
 Parsing is safe to repeat. Activities and wellness days are upserted by their Garmin id or date,
 and an activity's laps are replaced as a whole inside the same transaction. Fields Garmin didn't
@@ -18,7 +19,7 @@ from datetime import date, datetime
 from typing import Any
 
 from runlog import profile
-from runlog.garmin.fit import FitError, FitSummary, Lap, fit_from_zip, read_fit
+from runlog.garmin.fit import FitError, FitSummary, Lap, Workout, fit_from_zip, read_fit
 from runlog.raw_store import RawStore
 from runlog.run_types import is_run_type
 from runlog.zones import BOUNDARY_COLUMNS
@@ -54,6 +55,7 @@ ACTIVITY_COLUMNS = (
     "stand_s",
     "run_distance_m",
     "walk_distance_m",
+    "workout_compliance",
 )
 
 # Garmin's run, walk and stand split of an activity, as it names the parts in the detail JSON.
@@ -106,6 +108,7 @@ class ParseResult:
     runs: int = 0
     runs_with_laps: int = 0  # runs whose laps were read from the FIT file
     runs_without_file: int = 0
+    workouts: int = 0  # activities with a planned workout read from the FIT file
     wellness_days: int = 0
     profile_values: int = 0  # profile values written from Garmin's heart rate zones
     failures: list[str] = field(default_factory=list)
@@ -161,9 +164,18 @@ def activity_row(summary: dict[str, Any], detail: dict[str, Any] | None = None) 
         # recorded after the setting was turned on and answered.
         "watch_feel": _whole(pick("directWorkoutFeel")),
         "watch_rpe": _whole(pick("directWorkoutRpe")),
+        # Garmin's own score for how closely a planned workout was followed. Only the detail JSON
+        # has it, and only for an activity that was done against a workout.
+        "workout_compliance": _compliance(pick("directWorkoutComplianceScore")),
         **_zone_times(summary, inner),
         **_run_walk_split(detail),
     }
+
+
+def _compliance(value: Any) -> int | None:
+    """Garmin's compliance score: a whole number from 0 to 100, or None when it isn't one."""
+    score = _whole(value)
+    return score if score is not None and 0 <= score <= 100 else None
 
 
 def _zone_times(summary: dict[str, Any], inner: dict[str, Any]) -> dict[str, float | None]:
@@ -285,12 +297,15 @@ def replace_laps(conn: sqlite3.Connection, activity_id: int, laps: list[Lap]) ->
     )
     conn.executemany(
         "INSERT INTO laps (activity_id, lap_index, distance_m, duration_s, avg_hr, max_hr,"
-        " avg_cadence, elev_gain_m, is_partial) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " avg_cadence, elev_gain_m, is_partial, planned_step, in_range_s, below_range_s,"
+        " above_range_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT (activity_id, lap_index) DO UPDATE SET"
         " distance_m = excluded.distance_m, duration_s = excluded.duration_s,"
         " avg_hr = excluded.avg_hr, max_hr = excluded.max_hr,"
         " avg_cadence = excluded.avg_cadence, elev_gain_m = excluded.elev_gain_m,"
-        " is_partial = excluded.is_partial",
+        " is_partial = excluded.is_partial, planned_step = excluded.planned_step,"
+        " in_range_s = excluded.in_range_s, below_range_s = excluded.below_range_s,"
+        " above_range_s = excluded.above_range_s",
         [
             (
                 activity_id,
@@ -302,8 +317,64 @@ def replace_laps(conn: sqlite3.Connection, activity_id: int, laps: list[Lap]) ->
                 lap.avg_cadence,
                 lap.elev_gain_m,
                 int(lap.is_partial),
+                lap.planned_step,
+                lap.in_range_s,
+                lap.below_range_s,
+                lap.above_range_s,
             )
             for lap in laps
+        ],
+    )
+
+
+def set_workout(conn: sqlite3.Connection, activity_id: int, workout: Workout | None) -> None:
+    """Make the activity's saved planned workout match this one (None: it has no plan).
+
+    Like the laps, this is derived data, so it is safe to repeat: the steps are updated in place
+    by their number, and a step the file no longer has is deleted.
+    """
+    if workout is None:
+        conn.execute("DELETE FROM workouts WHERE activity_id = ?", (activity_id,))  # steps cascade
+        return
+    conn.execute(
+        "INSERT INTO workouts (activity_id, name, sport) VALUES (?, ?, ?)"
+        " ON CONFLICT (activity_id) DO UPDATE SET name = excluded.name, sport = excluded.sport",
+        (activity_id, workout.name, workout.sport),
+    )
+    numbers = [step.step_index for step in workout.steps]
+    conn.execute(
+        f"DELETE FROM workout_steps WHERE activity_id = ? AND step_index NOT IN"
+        f" ({', '.join('?' for _ in numbers)})",
+        (activity_id, *numbers),
+    )
+    conn.executemany(
+        "INSERT INTO workout_steps (activity_id, step_index, name, intensity, duration_type,"
+        " duration_s, duration_m, repeat_from, repeat_times, target_type, target_zone,"
+        " target_low, target_high) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT (activity_id, step_index) DO UPDATE SET"
+        " name = excluded.name, intensity = excluded.intensity,"
+        " duration_type = excluded.duration_type, duration_s = excluded.duration_s,"
+        " duration_m = excluded.duration_m, repeat_from = excluded.repeat_from,"
+        " repeat_times = excluded.repeat_times, target_type = excluded.target_type,"
+        " target_zone = excluded.target_zone, target_low = excluded.target_low,"
+        " target_high = excluded.target_high",
+        [
+            (
+                activity_id,
+                step.step_index,
+                step.name,
+                step.intensity,
+                step.duration_type,
+                step.duration_s,
+                step.duration_m,
+                step.repeat_from,
+                step.repeat_times,
+                step.target_type,
+                step.target_zone,
+                step.target_low,
+                step.target_high,
+            )
+            for step in workout.steps
         ],
     )
 
@@ -442,29 +513,39 @@ def _parse_activity(
             f"the summary is for activity {row['garmin_activity_id']}, not {activity_id}"
         )
 
-    fit: FitSummary | None = None  # None means "leave the laps and zones already saved alone"
-    if row["is_run"]:
-        zip_bytes = store.read_activity_file(activity_id)
-        if zip_bytes is None:
-            result.runs_without_file += 1
-        else:
-            try:
-                fit = read_fit(fit_from_zip(zip_bytes))
-            except FitError as error:
-                # The activity itself is still saved. Only what is in the file is skipped.
+    # None means "leave the laps, zones and plan already saved alone": no file, or one we can't read
+    fit: FitSummary | None = None
+    zip_bytes = store.read_activity_file(activity_id)
+    if zip_bytes is None:
+        result.runs_without_file += row["is_run"]
+    else:
+        try:
+            fit = read_fit(fit_from_zip(zip_bytes))
+        except FitError as error:
+            # The activity itself is still saved. Only what is in the file is skipped.
+            log.warning("Activity %s: could not read the FIT file: %s", activity_id, error)
+            if row["is_run"]:
                 result.failures.append(f"activity {activity_id} laps: {error}")
-                log.warning("Activity %s: could not read the FIT file: %s", activity_id, error)
+            # A file that isn't a run's is only read for a planned workout, which most don't have:
+            # an unreadable one is logged but never makes a sync or a parse fail.
 
     with conn:  # one transaction: the activity, its laps and its zones are saved together
         upsert_activity(conn, row, store.activity_saved_at(activity_id))
         if fit is not None:
-            replace_laps(conn, activity_id, fit.laps)
-            set_zone_boundaries(conn, activity_id, fit.zone_boundaries)
-            set_below_zone1(conn, activity_id, exact_below_zone1(row, fit.time_in_zones))
+            if row["is_run"]:
+                replace_laps(conn, activity_id, fit.laps)
+                set_zone_boundaries(conn, activity_id, fit.zone_boundaries)
+                set_below_zone1(conn, activity_id, exact_below_zone1(row, fit.time_in_zones))
+            else:
+                # Laps are kept for a ride only when it was done against a plan: they say which
+                # step each was. Any other activity that isn't a run has none.
+                replace_laps(conn, activity_id, fit.laps if fit.workout else [])
+            set_workout(conn, activity_id, fit.workout)
 
     result.activities += 1
     result.runs += row["is_run"]
-    result.runs_with_laps += fit is not None
+    result.runs_with_laps += fit is not None and bool(row["is_run"])
+    result.workouts += fit is not None and fit.workout is not None
 
 
 # ---------------------------------------------------------------- small helpers

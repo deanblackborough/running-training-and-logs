@@ -12,6 +12,8 @@
   --ok: #1f7a3d;
   --warn-bg: #fff1d6;
   --warn-text: #6b4300;
+  --info-bg: #e3effa;
+  --info-text: #12507f;
   --error: #b42318;
   --row-alt: rgba(127, 127, 127, 0.1);
   /* Heart rate zone colours: grey below zone 2, then blue, green, orange and red. */
@@ -34,6 +36,8 @@
     --ok: #5fcf80;
     --warn-bg: #4a3512;
     --warn-text: #ffd68a;
+    --info-bg: #1b2f44;
+    --info-text: #a9d3fa;
     --error: #ff8a80;
     --zone-grey: #8d8881;
     --zone-2: #5aa7ef;
@@ -103,6 +107,7 @@ button.secondary:disabled { opacity: 0.6; cursor: default; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.2rem; }
 .chip { font-size: 0.8rem; padding: 0.05rem 0.5rem; border: 1px solid var(--border); border-radius: 999px; }
 .badge { font-size: 0.75rem; font-weight: 600; padding: 0.1rem 0.55rem; border-radius: 999px; background: var(--warn-bg); color: var(--warn-text); white-space: nowrap; }
+.badge.workout { background: var(--info-bg); color: var(--info-text); }
 .tag { font-size: 0.7rem; padding: 0.05rem 0.4rem; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-weight: 400; }
 .pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 1rem; color: var(--muted); }
 
@@ -129,6 +134,8 @@ th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(
 th { font-weight: 600; color: var(--muted); }
 tr.partial td { color: var(--muted); font-style: italic; }
 table.laps tbody tr:nth-child(even) { background: var(--row-alt); }
+table.plan tbody tr:nth-child(even) { background: var(--row-alt); }
+.plan-title { margin: 0.2rem 0 0.5rem; }
 tr.retired td { color: var(--muted); }
 
 /* ---- forms ---- */

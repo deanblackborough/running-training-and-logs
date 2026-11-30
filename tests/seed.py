@@ -176,3 +176,67 @@ def make_long_log(conn):
             add_wellness(conn, f"2026-11-{number:02d}", resting_hr=48 + number % 4,
                          hrv=62 + number % 6, sleep_s=25500 + number * 30,
                          sleep_score=78 + number % 3)  # fmt: skip
+
+
+# ---------------------------------------------------------------- planned workouts (M10)
+
+
+def plan_step(index, *, seconds=None, metres=None, hr=None, speed=None, cadence=None, zone=None,
+              zone_of="heart_rate", intensity="active", name=None, repeat=None):  # fmt: skip
+    """The columns of one planned step. A repeat marker is `repeat=(back_to_step, rounds)`.
+
+    The duration is `seconds`, `metres`, or neither (until the lap button). The target is a range
+    `hr` (bpm), `speed` (metres per second) or `cadence`, or a `zone` of kind `zone_of`.
+    """
+    column = {"step_index": index, "name": name, "intensity": intensity, "target_type": "open"}
+    if repeat is not None:
+        return {**column, "intensity": None, "duration_type": "repeat",
+                "repeat_from": repeat[0], "repeat_times": repeat[1]}  # fmt: skip
+    if seconds is not None:
+        column.update(duration_type="time", duration_s=seconds)
+    elif metres is not None:
+        column.update(duration_type="distance", duration_m=metres)
+    else:
+        column["duration_type"] = "open"
+    for kind, bounds in (("heart_rate", hr), ("speed", speed), ("cadence", cadence)):
+        if bounds is not None:
+            column.update(target_type=kind, target_low=bounds[0], target_high=bounds[1])
+    if zone is not None:
+        column.update(target_type=zone_of, target_zone=zone)
+    return column
+
+
+def plan_lap(step=None, seconds=300.0, *, avg_hr=None, max_hr=None, distance=None,
+             inside=None, below=None, above=None):  # fmt: skip
+    """One lap done against a planned step (or none): what it came to, and its seconds in range."""
+    return {"planned_step": step, "duration_s": seconds, "avg_hr": avg_hr, "max_hr": max_hr,
+            "distance_m": distance, "in_range_s": inside, "below_range_s": below,
+            "above_range_s": above}  # fmt: skip
+
+
+def add_workout(conn, activity_id, steps, laps=(), *, name="Easy 20 mins", sport="cycling",
+                compliance=None):  # fmt: skip
+    """Save a made-up planned workout for an activity, straight into the database."""
+    conn.execute("INSERT INTO workouts (activity_id, name, sport) VALUES (?, ?, ?)",
+                 (activity_id, name, sport))  # fmt: skip
+    for step in steps:
+        columns = {
+            "activity_id": activity_id,
+            "duration_type": "open",
+            "target_type": "open",
+            **step,
+        }
+        conn.execute(
+            f"INSERT INTO workout_steps ({', '.join(columns)})"
+            f" VALUES ({', '.join('?' for _ in columns)})",
+            list(columns.values()),
+        )
+    for index, lap in enumerate(laps):
+        columns = {"activity_id": activity_id, "lap_index": index, **lap}
+        conn.execute(
+            f"INSERT INTO laps ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
+            list(columns.values()),
+        )
+    conn.execute("UPDATE activities SET workout_compliance = ? WHERE garmin_activity_id = ?",
+                 (compliance, activity_id))  # fmt: skip
+    conn.commit()

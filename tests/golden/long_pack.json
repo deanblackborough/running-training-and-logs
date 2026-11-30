@@ -59,7 +59,7 @@
     "Ratings give the average and the highest of each rating (feel, effort, back and so on) over the runs that have a value for it, and say how many that was when it isn't every run. Feel and effort use the watch's own answers where the runner saved none.",
     "Wellness gives daily averages of the resting heart rate, the overnight HRV and the sleep from the watch, over the days that have a reading: 5 of 7 days means two days had none.",
     "Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts only the days in this pack.",
-    "A week marked compact is an older week: its totals are complete, but each run is one line, and the laps, zone times and the run and walk split are left out to save space (they are not missing).",
+    "A week marked compact is an older week: its totals are complete, but each run is one line, and the laps, zone times, the run and walk split and any planned workout are left out to save space (they are not missing).",
     "Earlier history lists the calendar months before the weeks, oldest first, as totals only. A month marked with a date counts only the days from or up to that date.",
     "Notes means everything the runner adds themselves: title, notes, back, achilles. Feel and effort (feel, rpe) are not notes: they are the watch's own questions after a run, which the runner can confirm or change. The Data notes section is something else: remarks about how to read the data.",
     "A value marked (watch) was recorded by the watch's own questions after the run and has not been confirmed by the runner.",
@@ -558,6 +558,7 @@
           "entries": [],
           "watch_suggestions": {},
           "laps": [],
+          "planned_workout": null,
           "detail": "compact"
         }
       ],
@@ -668,6 +669,7 @@
           "entries": [],
           "watch_suggestions": {},
           "laps": [],
+          "planned_workout": null,
           "detail": "compact"
         }
       ],
@@ -679,7 +681,8 @@
           "duration_s": 2400.0,
           "duration": "40:00",
           "avg_hr": null,
-          "distance_km": null
+          "distance_km": null,
+          "planned_workout": null
         }
       ],
       "detail": "compact",
@@ -879,6 +882,7 @@
               "partial": true
             }
           ],
+          "planned_workout": null,
           "detail": "full"
         },
         {
@@ -964,6 +968,7 @@
               "partial": false
             }
           ],
+          "planned_workout": null,
           "detail": "full"
         }
       ],
@@ -1087,6 +1092,7 @@
           "entries": [],
           "watch_suggestions": {},
           "laps": [],
+          "planned_workout": null,
           "detail": "full"
         },
         {
@@ -1151,6 +1157,7 @@
           ],
           "watch_suggestions": {},
           "laps": [],
+          "planned_workout": null,
           "detail": "full"
         },
         {
@@ -1211,6 +1218,7 @@
             "rpe": 5
           },
           "laps": [],
+          "planned_workout": null,
           "detail": "full"
         }
       ],
@@ -1222,12 +1230,13 @@
           "duration_s": 3000.0,
           "duration": "50:00",
           "avg_hr": 120,
-          "distance_km": null
+          "distance_km": null,
+          "planned_workout": null
         }
       ],
       "detail": "full",
       "zone_note": "The heart rate zones moved (2026-11-21: easy ran up to 143 bpm before, up to 138 bpm after; 2026-11-22: easy ran up to 138 bpm before, up to 143 bpm after). Shares either side use different zones."
     }
   ],
-  "schema_version": 3
+  "schema_version": 4
 }

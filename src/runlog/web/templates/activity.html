@@ -43,6 +43,38 @@
     <p class="hint">Easy is everything below the top of zone 2: below zone 1, zone 1 and zone 2. The zones are the ones your watch had set on the day of the run{% if zones_have_ranges %}, so the heart rates can differ a few beats from other runs{% else %}. This run has no saved heart rate ranges{% endif %}.</p>
   {% endif %}
 
+  {% if workout %}
+    <h2>Planned workout</h2>
+    <p class="plan-title">{% if workout.title %}<strong>{{ workout.title }}</strong> <span class="muted">· {% else %}<span class="muted">{% endif %}{{ workout.sport }}{% if workout.compliance is not none %} · Garmin's compliance score {{ workout.compliance }}{% endif %}</span></p>
+    {% if workout.totals %}
+      <p class="plan-title"><strong>Steps done in more than one lap</strong> <span class="muted">· all their laps together</span></p>
+      <div class="table-wrap">
+        <table class="plan">
+          <thead><tr><th>Step</th><th>Planned</th><th>Laps</th><th>Done</th><th>Avg HR</th><th>In range</th></tr></thead>
+          <tbody>
+            {% for row in workout.totals %}
+              <tr><td>{{ row.step }}</td><td>{{ row.planned }}</td><td>{{ row.laps }}</td><td>{{ row.done }}</td><td>{{ row.avg_hr }}</td><td>{{ row.in_range }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="plan-title"><strong>Lap by lap</strong></p>
+    {% endif %}
+    <div class="table-wrap">
+      <table class="plan">
+        <thead><tr><th>Step</th><th>Planned</th><th>Done</th><th>Avg HR</th><th>In range</th></tr></thead>
+        <tbody>
+          {% for row in workout.rows %}
+            <tr{% if row.not_done %} class="partial" title="The workout stopped before this step"{% endif %}>
+              <td>{{ row.step }}</td><td>{{ row.planned }}</td><td>{{ row.done }}</td><td>{{ row.avg_hr }}</td><td>{{ row.in_range }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="hint">{% if workout.linked %}Each lap is shown beside the step it was done against. In range is the share of the lap's time with a heart rate or pace reading that was inside the step's range; the rest is below or above it. Heart rate trails effort, so the first minute of a step often reads below its range.{% if workout.totals %} A step's total adds its laps' time and readings, and its average heart rate counts each lap for the time it lasted.{% endif %}{% else %}This file doesn't say which lap belonged to which step, so only the plan is shown.{% endif %}{% if workout.compliance is not none %} Garmin's compliance score is its own figure: how it is worked out isn't published.{% endif %} A workout that was scheduled but never started can't be seen here.</p>
+  {% endif %}
+
   {% if laps %}
     <h2>Laps</h2>
     <div class="table-wrap">

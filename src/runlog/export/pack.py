@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
-from runlog import dashboard, enrichment, profile, rollups
+from runlog import dashboard, enrichment, profile, rollups, workouts
 from runlog.enrichment import EnrichmentType
 from runlog.export import periods, units
 from runlog.export.periods import Highlights, PeriodContext
@@ -35,7 +35,7 @@ from runlog.zones import (
     run_zone_times_of,
 )
 
-SCHEMA_VERSION = 3  # 3: months of history, zone sets, easy, longest run, quality, ratings (M8)
+SCHEMA_VERSION = 4  # 4: planned workouts (M10). 3: months of history, zone sets, easy... (M8)
 MAX_WEEKS = 104
 MAX_RUNS = 500  # the most `last` can ask for: 104 weeks at 4 runs a week, rounded up
 MAX_HISTORY_MONTHS = 240  # twenty years: more than any history there will be
@@ -52,7 +52,11 @@ MOST_MOVES_TOLD_IN_FULL = 2
 
 
 def reading_guide(
-    note_keys: list[str], *, compact: bool = False, history: bool = False
+    note_keys: list[str],
+    *,
+    compact: bool = False,
+    history: bool = False,
+    planned: bool = False,
 ) -> list[str]:
     """How to read the pack. It names the types that count as notes, so a type you add appears."""
     notes = ", ".join(note_keys) if note_keys else "none set up"
@@ -97,8 +101,24 @@ def reading_guide(
     if compact:
         guide.append(
             "A week marked compact is an older week: its totals are complete, but each run is one "
-            "line, and the laps, zone times and the run and walk split are left out to save space "
-            "(they are not missing)."
+            "line, and the laps, zone times, the run and walk split and any planned workout are "
+            "left out to save space (they are not missing)."
+        )
+    if planned:
+        guide.append(
+            "A planned workout is a structured session (for example made in Garmin Connect) that "
+            "the runner started on the watch. The pack gives the plan, then each lap beside the "
+            "step it was done against: its time (and for a run its distance and pace), its average "
+            "heart rate, and, for a step with a heart rate or pace range, the share of the lap's "
+            "time with a reading that was inside the range, with any share below or above it. "
+            "Heart rate trails effort, so the start of a step often reads below its range. A "
+            "repeat is listed once in the plan, and its steps appear again for each round. A step "
+            "that was done in more than one lap (a long step run as kilometre laps, or a repeated "
+            "one) is also given a total for all its laps. Steps not reached are ones the workout "
+            "stopped before. Garmin's compliance score is "
+            "Garmin's own figure: how it is worked out is not published. Only workouts that were "
+            "started can be seen. One that was scheduled and skipped leaves nothing in the data, "
+            "so an activity with no planned workout does not mean none was planned."
         )
     if history:
         guide.append(
@@ -132,6 +152,78 @@ class LapLine:
     avg_hr: int | None
     climb_m: int | None  # metres climbed during the lap
     partial: bool  # the leftover final lap
+
+
+@dataclass
+class PlannedStep:
+    """One line of a planned workout's plan: a step, or a repeat of the steps before it."""
+
+    step: int | None  # the step's number in the plan, from 1. None for a repeat line
+    name: str | None  # the step's own name, or what it is for ("Warm up")
+    planned: str  # for example "5:00 at 100-110 bpm", or "repeat steps 3 to 4, 4 times"
+    target_type: str | None  # "heart_rate", "speed" or "cadence". None: the step has no target
+    target_zone: int | None  # when the target is one of the watch's zones
+    # A custom range. Beats per minute, metres per second, or steps per minute (running) or
+    # revolutions per minute (cycling).
+    target_low: float | None
+    target_high: float | None
+
+
+@dataclass
+class PlannedLap:
+    """One lap of an activity done against a plan: the step it belonged to, and what it came to."""
+
+    lap: int  # 1 for the first lap
+    step: int | None  # the plan's step number. None: the lap is outside the plan
+    name: str | None
+    round: int | None  # which round of a repeat, from 1
+    rounds: int | None  # how many rounds the repeat has in all
+    duration_s: int | None
+    duration: str
+    distance_km: float | None
+    pace: str | None  # minutes per kilometre. Runs only
+    avg_hr: int | None
+    max_hr: int | None
+    # The shares of the lap's time with a reading that were inside, below and above the step's
+    # heart rate or pace range. None when the step had no range, or no readings.
+    in_range_pct: int | None
+    below_range_pct: int | None
+    above_range_pct: int | None
+
+
+@dataclass
+class PlannedStepTotal:
+    """All the laps done against one step, added up. Only for a step done in more than one lap."""
+
+    step: int  # the plan's step number
+    name: str | None
+    laps: int
+    duration_s: int | None
+    duration: str
+    distance_km: float | None
+    pace: str | None  # minutes per kilometre. Runs only
+    avg_hr: int | None  # the laps' averages, each counting for the time it lasted
+    in_range_pct: int | None
+    below_range_pct: int | None
+    above_range_pct: int | None
+
+
+@dataclass
+class PlannedWorkoutEntry:
+    """The workout an activity was done against, and how it went (M10)."""
+
+    name: str | None  # as the runner named it in Garmin Connect
+    sport: str  # "running" or "cycling"
+    compliance_score: int | None  # Garmin's own score, 0 to 100
+    steps: int  # how many steps the plan has, repeat lines not counted
+    # False when the file didn't say which lap was which step: then `laps` is empty.
+    linked: bool
+    plan: list[PlannedStep]
+    laps: list[PlannedLap]
+    # A total for each step that was done in more than one lap (a long step run as kilometre
+    # laps, or a repeated one). A step done in one lap is its lap.
+    step_totals: list[PlannedStepTotal]
+    not_reached: list[int]  # the numbers of steps the workout stopped before
 
 
 @dataclass
@@ -226,6 +318,7 @@ class RunEntry:
     # The watch's own answers for feel and effort, only where the owner hasn't saved their own.
     watch_suggestions: dict[str, int] = field(default_factory=dict)
     laps: list[LapLine] = field(default_factory=list)
+    planned_workout: PlannedWorkoutEntry | None = None  # None: none that we can see (or compact)
     # "compact": a run in an older week. Its laps, zones, split, cadence and training figures are
     # left out to save space, which is not the same as not recorded.
     detail: str = FULL
@@ -240,6 +333,7 @@ class OtherActivity:
     duration: str
     avg_hr: int | None
     distance_km: float | None
+    planned_workout: PlannedWorkoutEntry | None = None
 
 
 @dataclass
@@ -482,6 +576,8 @@ def build_pack(
     for row in run_rows:
         compact = row["local_date"] < detail_from
         entry = _run_entry(row, saved, laps, notes_start, compact)
+        if not compact:
+            entry.planned_workout = _planned_workout(conn, row["garmin_activity_id"])
         runs.append(entry)
         ranges = ranges_of(row)
         if ranges is not None and not compact:
@@ -497,9 +593,15 @@ def build_pack(
             duration=units.clock(row["duration_s"]),
             avg_hr=row["avg_hr"],
             distance_km=units.km(row["distance_m"]),
+            planned_workout=(
+                None
+                if row["local_date"] < detail_from
+                else _planned_workout(conn, row["garmin_activity_id"])
+            ),
         )
         for row in conn.execute(
-            "SELECT local_date, type, duration_s, avg_hr, distance_m FROM activities"
+            "SELECT garmin_activity_id, local_date, type, duration_s, avg_hr, distance_m"
+            " FROM activities"
             " WHERE is_run = 0 AND local_date BETWEEN ? AND ? ORDER BY start_time_utc",
             (start.isoformat(), today.isoformat()),
         )
@@ -583,6 +685,8 @@ def build_pack(
             note_keys,
             compact=any(week.detail == COMPACT for week in week_entries),
             history=bool(history),
+            planned=any(run.planned_workout for run in runs)
+            or any(activity.planned_workout for activity in other),
         ),
         data_notes=[*_data_notes(values, notes_start, note_keys), *extra_notes],
         missing_data=_missing_data(
@@ -741,6 +845,87 @@ def _laps(conn: sqlite3.Connection, activity_ids: list[int]) -> dict[int, list[L
             )
         )
     return result
+
+
+def _planned_workout(conn: sqlite3.Connection, activity_id: int) -> PlannedWorkoutEntry | None:
+    """The planned workout of one activity as the pack tells it, or None when it has none."""
+    workout = workouts.get_workout(conn, activity_id)
+    if workout is None:
+        return None
+    return PlannedWorkoutEntry(
+        name=workout.name,
+        sport=workout.sport,
+        compliance_score=workout.compliance,
+        steps=len(workout.planned_steps),
+        linked=workout.linked,
+        plan=[_planned_step(workout, step) for step in workout.steps],
+        laps=[_planned_lap(workout, done) for done in workout.laps] if workout.linked else [],
+        step_totals=[
+            _planned_step_total(workout, total) for total in workouts.step_totals(workout)
+        ],
+        not_reached=[step.number for step in workout.not_reached if step.number is not None],
+    )
+
+
+def _planned_step(workout: workouts.Workout, step: workouts.Step) -> PlannedStep:
+    if step.duration_type == workouts.MARKER:
+        return PlannedStep(
+            step=None,
+            name=None,
+            planned=workouts.repeat_text(workout, step),
+            target_type=None,
+            target_zone=None,
+            target_low=None,
+            target_high=None,
+        )
+    return PlannedStep(
+        step=step.number,
+        name=workouts.kind_of(step),
+        planned=workouts.plan_text(step, workout.sport),
+        target_type=None if step.target_type == "open" else step.target_type,
+        target_zone=step.target_zone,
+        target_low=step.target_low,
+        target_high=step.target_high,
+    )
+
+
+def _planned_step_total(workout: workouts.Workout, total: workouts.StepTotal) -> PlannedStepTotal:
+    shares = workouts.total_shares(total)
+    running = workout.sport == "running"
+    return PlannedStepTotal(
+        step=total.step.number or 0,  # a step that was done has a number: only markers lack one
+        name=workouts.kind_of(total.step),
+        laps=total.laps,
+        duration_s=units.whole(total.duration_s),
+        duration=units.clock(total.duration_s),
+        distance_km=units.km(total.distance_m, decimals=3),
+        pace=units.pace(total.distance_m, total.duration_s) if running else None,
+        avg_hr=total.avg_hr,
+        in_range_pct=None if shares is None else shares[0],
+        below_range_pct=None if shares is None else shares[1],
+        above_range_pct=None if shares is None else shares[2],
+    )
+
+
+def _planned_lap(workout: workouts.Workout, done: workouts.Done) -> PlannedLap:
+    shares = workouts.range_shares(done)
+    running = workout.sport == "running"
+    return PlannedLap(
+        lap=done.lap_number,
+        step=done.step.number if done.step else None,
+        name=workouts.kind_of(done.step) if done.step else None,
+        round=done.round,
+        rounds=done.rounds,
+        duration_s=units.whole(done.duration_s),
+        duration=units.clock(done.duration_s),
+        distance_km=units.km(done.distance_m, decimals=3),
+        pace=units.pace(done.distance_m, done.duration_s) if running else None,
+        avg_hr=done.avg_hr,
+        max_hr=done.max_hr,
+        in_range_pct=None if shares is None else shares[0],
+        below_range_pct=None if shares is None else shares[1],
+        above_range_pct=None if shares is None else shares[2],
+    )
 
 
 def _zone_times(seconds: list[float | None]) -> list[ZoneTime]:

@@ -42,6 +42,8 @@ MOST_RAW_FAILURES = 20
 COUNTED_TABLES = (
     "activities",
     "laps",
+    "workouts",
+    "workout_steps",
     "wellness_daily",
     "enrichment_types",
     "enrichments",

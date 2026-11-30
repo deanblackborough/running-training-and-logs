@@ -19,7 +19,7 @@ def test_init_db_creates_the_database(data_dir, capsys):
     assert main(["init-db"]) == 0
     assert (data_dir / "runlog.db").exists()
     output = capsys.readouterr().out
-    assert "Applied 8 migration(s)" in output
+    assert "Applied 9 migration(s)" in output
     assert str(data_dir / "runlog.db") in output
 
 
@@ -450,7 +450,7 @@ def test_export_max_chars_works_for_json(long_log, today_is_22_november, capsys)
     assert main(["export", "--weeks", "4", "--history", "all", "--format", "json",
                  "--max-chars", str(limit)]) == 0  # fmt: skip
     out = capsys.readouterr().out
-    assert len(out) <= limit and json.loads(out)["schema_version"] == 3
+    assert len(out) <= limit and json.loads(out)["schema_version"] == 4
 
 
 def test_export_says_how_many_characters_it_wrote(long_log, today_is_22_november, tmp_path, capsys):

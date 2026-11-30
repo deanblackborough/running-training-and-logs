@@ -26,7 +26,7 @@ A training block, in the runner's words:
 - Ratings give the average and the highest of each rating (feel, effort, back and so on) over the runs that have a value for it, and say how many that was when it isn't every run. Feel and effort use the watch's own answers where the runner saved none.
 - Wellness gives daily averages of the resting heart rate, the overnight HRV and the sleep from the watch, over the days that have a reading: 5 of 7 days means two days had none.
 - Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts only the days in this pack.
-- A week marked compact is an older week: its totals are complete, but each run is one line, and the laps, zone times and the run and walk split are left out to save space (they are not missing).
+- A week marked compact is an older week: its totals are complete, but each run is one line, and the laps, zone times, the run and walk split and any planned workout are left out to save space (they are not missing).
 - Earlier history lists the calendar months before the weeks, oldest first, as totals only. A month marked with a date counts only the days from or up to that date.
 - Notes means everything the runner adds themselves: title, notes, back, achilles. Feel and effort (feel, rpe) are not notes: they are the watch's own questions after a run, which the runner can confirm or change. The Data notes section is something else: remarks about how to read the data.
 - A value marked (watch) was recorded by the watch's own questions after the run and has not been confirmed by the runner.

@@ -34,6 +34,8 @@ class RunRow:
     chips: list[str]  # short summaries of the saved ratings, like 'feel 3'
     needs_notes: bool  # no notes yet: feel and effort from the watch don't count (plan D25)
     missing: bool = False  # Garmin stopped listing it: kept, with its notes (D16)
+    has_workout: bool = False  # done against a planned workout (plan M10): the "Workout" badge
+    workout_name: str | None = None  # that workout's name, for the badge's hover text
 
 
 @dataclass
@@ -119,7 +121,9 @@ def list_page(
     has_older = len(activities) > PAGE_SIZE
     activities = activities[:PAGE_SIZE]
 
-    saved = _saved_summaries(conn, [row["garmin_activity_id"] for row in activities])
+    ids = [row["garmin_activity_id"] for row in activities]
+    saved = _saved_summaries(conn, ids)
+    planned = _workout_names(conn, ids)
     rows = []
     for row in activities:
         found = saved.get(row["garmin_activity_id"])
@@ -145,9 +149,26 @@ def list_page(
                     start,
                 ),
                 missing=row["missing_from_garmin_at"] is not None,
+                has_workout=row["garmin_activity_id"] in planned,
+                workout_name=planned.get(row["garmin_activity_id"]),
             )
         )
     return RunPage(rows=rows, page=page, has_newer=page > 1, has_older=has_older)
+
+
+def _workout_names(conn: sqlite3.Connection, activity_ids: list[int]) -> dict[int, str | None]:
+    """The activities among these that were done against a planned workout, with its name.
+
+    One query for the whole page. An activity with no workout is not in the result, and one whose
+    workout has no name is in it with None.
+    """
+    if not activity_ids:
+        return {}
+    marks = ", ".join("?" for _ in activity_ids)
+    rows = conn.execute(
+        f"SELECT activity_id, name FROM workouts WHERE activity_id IN ({marks})", activity_ids
+    )
+    return {row["activity_id"]: row["name"] for row in rows}
 
 
 @dataclass

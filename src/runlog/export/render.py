@@ -8,6 +8,7 @@ import json
 from dataclasses import asdict
 from datetime import date
 
+from runlog import workouts
 from runlog.export.pack import (
     COMPACT,
     MIN_STANDING_S,
@@ -16,6 +17,10 @@ from runlog.export.pack import (
     MonthEntry,
     OtherActivity,
     Pack,
+    PlannedLap,
+    PlannedStep,
+    PlannedStepTotal,
+    PlannedWorkoutEntry,
     RunEntry,
     RunWalk,
     Totals,
@@ -392,7 +397,75 @@ def _other_lines(activities: list[OtherActivity]) -> list[str]:
         if activity.avg_hr is not None:
             parts.append(f"avg HR {activity.avg_hr}")
         lines.append(f"- {activity.date} ({activity.weekday}) " + ", ".join(parts))
+        if activity.planned_workout:
+            lines += _planned_lines(activity.planned_workout, indent="  ")
     return lines
+
+
+def _planned_lines(workout: PlannedWorkoutEntry, indent: str = "") -> list[str]:
+    """A planned workout: its title, the plan, then each lap beside the step it was done against."""
+    facts = [workout.sport]
+    if workout.compliance_score is not None:
+        facts.append(f"Garmin compliance score {workout.compliance_score}")
+    name = f' "{_one_line(workout.name)}"' if workout.name else ""
+    lines = [
+        f"Planned workout{name} ({', '.join(facts)})",
+        "Plan: " + " · ".join(_plan_step_text(step) for step in workout.plan),
+    ]
+    if workout.linked:
+        lines += [f"- {_planned_lap_text(lap)}" for lap in workout.laps]
+        if workout.step_totals:
+            lines.append("Steps done in more than one lap, all their laps together:")
+            lines += [f"- {_step_total_text(total)}" for total in workout.step_totals]
+        if workout.not_reached:
+            numbers = ", ".join(str(number) for number in workout.not_reached)
+            lines.append(f"Steps not reached: {numbers}")
+    else:
+        lines.append("The file doesn't say which lap was which step, so no step has a result.")
+    return [indent + line for line in lines]
+
+
+def _plan_step_text(step: PlannedStep) -> str:
+    if step.step is None:
+        return f"[{step.planned}]"
+    kind = f"{_one_line(step.name)}: " if step.name else ""
+    return f"{step.step}. {kind}{step.planned}"
+
+
+def _step_total_text(total: PlannedStepTotal) -> str:
+    """'Step 1 Interval (12 laps): 1:01:58, 11.20 km, 5:32/km, avg HR 148, in range 58%'."""
+    label = workouts.label_of(total.step, total.name and _one_line(total.name), None, None)
+    done = [total.duration] if total.duration else []
+    if total.distance_km:
+        done.append(f"{total.distance_km:.2f} km")
+    if total.pace:
+        done.append(f"{total.pace}/km")
+    if total.avg_hr is not None:
+        done.append(f"avg HR {total.avg_hr}")
+    if total.in_range_pct is not None:
+        shares = (total.in_range_pct, total.below_range_pct or 0, total.above_range_pct or 0)
+        done.append(f"in range {workouts.shares_text(*shares)}")
+    return f"Step {label} ({total.laps} laps): " + ", ".join(done)
+
+
+def _planned_lap_text(lap: PlannedLap) -> str:
+    """'Lap 3 (step 2 Interval, round 2 of 4): 4:02, 0.98 km, 4:07/km, avg HR 160, in range 80%'."""
+    if lap.step is None:
+        where = "not in the plan"
+    else:
+        label = workouts.label_of(lap.step, lap.name and _one_line(lap.name), lap.round, lap.rounds)
+        where = f"step {label}"
+    done = [lap.duration] if lap.duration else []
+    if lap.distance_km:
+        done.append(f"{lap.distance_km:.2f} km")
+    if lap.pace:
+        done.append(f"{lap.pace}/km")
+    if lap.avg_hr is not None:
+        done.append(f"avg HR {lap.avg_hr}")
+    if lap.in_range_pct is not None:
+        shares = (lap.in_range_pct, lap.below_range_pct or 0, lap.above_range_pct or 0)
+        done.append(f"in range {workouts.shares_text(*shares)}")
+    return f"Lap {lap.lap} ({where}): " + ", ".join(done)
 
 
 def _run_lines(run: RunEntry, notes_label: str, ranges: _ZoneRangesShown) -> list[str]:
@@ -433,6 +506,9 @@ def _run_lines(run: RunEntry, notes_label: str, ranges: _ZoneRangesShown) -> lis
     if run.notes_status == "not_recorded":
         # Even a run with feel and effort from the watch says its own notes are missing (D25).
         lines.append(f"{notes_label[0].upper()}{notes_label[1:]}: not recorded")
+
+    if run.planned_workout:
+        lines += _planned_lines(run.planned_workout)
 
     if run.laps:
         lines.append(

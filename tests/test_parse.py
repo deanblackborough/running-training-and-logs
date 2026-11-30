@@ -65,6 +65,7 @@ def test_the_summary_is_mapped_to_columns():
         "stand_s": None,
         "run_distance_m": None,
         "walk_distance_m": None,
+        "workout_compliance": None,
     }
 
 

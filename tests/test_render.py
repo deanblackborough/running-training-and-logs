@@ -603,7 +603,7 @@ def runs_in(data):
 
 def test_json_is_valid_and_has_a_version(pack):
     data = json.loads(render_json(pack))
-    assert data["schema_version"] == 3
+    assert data["schema_version"] == 4
     assert [run["date"] for run in runs_in(data)] == [
         "2026-11-01",
         "2026-11-12",
@@ -744,7 +744,7 @@ def test_the_json_carries_the_background_and_the_phase(conn):
         "base_building": ["Easy."],
         "training_block": ["Hard."],
     }
-    assert data["schema_version"] == 3
+    assert data["schema_version"] == 4
 
 
 def test_the_json_has_empty_values_not_missing_keys_when_nothing_is_set(conn):

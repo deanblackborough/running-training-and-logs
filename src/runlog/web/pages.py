@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from runlog import backup, dashboard, enrichment, notices, profile, runs
+from runlog import backup, dashboard, enrichment, notices, profile, runs, workouts
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.export import (
@@ -267,6 +267,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "view": view,
             "back": back or {"url": "/", "label": "← All runs"},
             "laps": runs.get_laps(conn, activity_id) if is_run else [],
+            "workout": workouts.view_of(conn, activity_id),
             "zones": zone_rows,
             "zones_have_ranges": any(zone.heart_rate for zone in zone_rows),
             "form": enrichment.build_form(conn, activity, submission),

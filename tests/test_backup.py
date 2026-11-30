@@ -42,6 +42,17 @@ def populated(conn, settings):
     return settings
 
 
+def test_the_planned_workout_tables_are_part_of_the_row_check(conn):
+    add_activity(conn, 1, is_run=0)
+    conn.execute("INSERT INTO workouts (activity_id, name, sport) VALUES (1, 'Easy', 'cycling')")
+    conn.execute(
+        "INSERT INTO workout_steps (activity_id, step_index, duration_type, target_type)"
+        " VALUES (1, 0, 'open', 'open'), (1, 1, 'open', 'open')"
+    )
+    counted = backup._row_counts(conn)
+    assert (counted["workouts"], counted["workout_steps"]) == (1, 2)
+
+
 def test_the_backup_opens_and_holds_the_same_enrichment_rows(populated, tmp_path):
     target = backup_database(populated.db_path, tmp_path / "backups", now=NOW)
     assert target.name == "runlog-20261122-093015.db"
