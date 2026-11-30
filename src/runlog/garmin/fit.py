@@ -135,6 +135,68 @@ def read_fit(fit_bytes: bytes) -> FitSummary:
     )
 
 
+@dataclass(frozen=True)
+class Band:
+    """A range a planned step asked for, over the stretch of the recording it was done in."""
+
+    start_s: float  # seconds from the first reading
+    end_s: float
+    kind: str  # "heart_rate" (beats per minute) or "speed" (metres per second)
+    low: float
+    high: float
+
+
+@dataclass(frozen=True)
+class Recording:
+    """The second-by-second readings of an activity, for drawing against time.
+
+    The three lists are as long as each other. A reading the watch didn't take (a strap that lost
+    contact, a speed with no signal) is None, never zero. No positions are kept.
+    """
+
+    seconds: list[float]  # when each reading was taken, in seconds from the first one
+    heart_rate: list[float | None]  # beats per minute
+    speed: list[float | None]  # metres per second
+    bands: list[Band]  # the ranges of the planned workout, empty without one
+
+
+def read_recording(fit_bytes: bytes) -> Recording:
+    """The readings of a FIT file against time, with the planned workout's ranges laid over them."""
+    messages = _decode(fit_bytes)
+    readings = _Readings(messages)
+    if not readings.times:
+        return Recording(seconds=[], heart_rate=[], speed=[], bands=[])
+    first = readings.times[0]
+    workout = _workout(messages)
+    steps = {step.step_index: step for step in workout.steps} if workout else {}
+    bands = []
+    for lap in messages.get("lap_mesgs") or []:
+        step = steps.get(lap.get("wkt_step_index"))
+        start = lap.get("start_time")
+        elapsed = _number(lap.get("total_elapsed_time", lap.get("total_timer_time")))
+        if step is None or not _has_range(step) or not isinstance(start, datetime):
+            continue
+        if not elapsed or elapsed <= 0:
+            continue
+        begin = (start - first).total_seconds()
+        assert step.target_low is not None and step.target_high is not None  # _has_range
+        bands.append(
+            Band(
+                start_s=max(begin, 0.0),
+                end_s=begin + elapsed,
+                kind=step.target_type,
+                low=step.target_low,
+                high=step.target_high,
+            )
+        )
+    return Recording(
+        seconds=[(moment - first).total_seconds() for moment in readings.times],
+        heart_rate=readings.heart_rate,
+        speed=readings.speed,
+        bands=bands,
+    )
+
+
 def parse_laps(fit_bytes: bytes) -> list[Lap]:
     """The laps of a FIT file, in order. An activity recorded without laps gives an empty list."""
     messages = _decode(fit_bytes)

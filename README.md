@@ -77,10 +77,11 @@ That's it. The main page shows your recent runs and the totals; open a run to ad
 
 * **Runs.** The main page lists them, newest first, with weekly and monthly totals and the Easy
   tables (how much of your running was below the top of heart rate zone 2). Open a run to see its
-  laps and zones and to add a title, notes and ratings. A run that still needs notes says so. A run
-  or ride you did against a structured workout from Garmin Connect also shows the plan beside what
-  you did, step by step, and the pack for Claude carries it too. (A workout you scheduled and never
-  started leaves nothing in Garmin's data, so it can't be shown.)
+  laps, zones, and heart rate and pace charts, and to add a title, notes and ratings. A run that
+  still needs notes says so. A run or ride you did against a structured workout from Garmin
+  Connect also shows the plan beside what you did, step by step, and the pack for Claude carries it
+  too. (A workout you scheduled and never started leaves nothing in Garmin's data, so it can't be
+  shown.)
 * **Types.** Under *Types* you decide what you rate and note (feel, effort, back, Achilles and so
   on). Add one without touching any code.
 * **Settings.** Your heart rate numbers (Garmin fills them in; anything you type is kept), and

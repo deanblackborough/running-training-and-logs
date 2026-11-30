@@ -23,6 +23,18 @@
     {% endfor %}
   </dl>
 
+  {# The pictures are drawn by the server (charts.py). A picture can't read our stylesheet, so there
+     is one for each theme and the browser picks the one that matches. #}
+  {% for chart in charts %}
+    {% set address = "/activities/" ~ view.id ~ "/charts/" ~ chart.kind ~ ".svg" %}
+    <h2>{{ chart.title }}</h2>
+    <picture class="chart">
+      <source media="(prefers-color-scheme: dark)" srcset="{{ address }}?theme=dark">
+      <img src="{{ address }}?theme=light" width="{{ chart.width }}" height="{{ chart.height }}" alt="{{ chart.alt }}">
+    </picture>
+    {% if chart.note %}<p class="hint">{{ chart.note }}</p>{% endif %}
+  {% endfor %}
+
   {% if zones %}
     <h2>Time in heart rate zones</h2>
     <div class="table-wrap">

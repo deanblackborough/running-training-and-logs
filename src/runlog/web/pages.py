@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -12,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from runlog import backup, dashboard, enrichment, notices, profile, runs, workouts
+from runlog import backup, charts, dashboard, enrichment, notices, profile, runs, workouts
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.export import (
@@ -37,6 +38,7 @@ from runlog.formatting import (
     format_type,
     format_when,
 )
+from runlog.garmin.fit import FitError, Recording, fit_from_zip, read_recording
 from runlog.raw_store import RawStore
 from runlog.sync import background, runner
 from runlog.sync.parse import apply_heart_rate_zones
@@ -45,6 +47,21 @@ TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 
 NEEDS_UPDATE = "The database needs updating after an upgrade. Run: runlog init-db"
+
+
+@lru_cache(maxsize=8)
+def read_saved_recording(path: str, modified_ns: int) -> Recording | None:
+    """The readings in one saved activity file, or None when it can't be read.
+
+    Opening a run's page asks for the file once for its charts and once more for each picture, and
+    reading it takes a fraction of a second. The file's modification time is part of the key, so a
+    file that is downloaded again is read again.
+    """
+    try:
+        return read_recording(fit_from_zip(Path(path).read_bytes()))
+    except (OSError, FitError):
+        return None
+
 
 # The list of runs behind a week, month or year takes two dates. Anything outside these years is
 # a typo, and keeps date arithmetic well away from the ends of the calendar.
@@ -133,6 +150,15 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         if activity is None:
             raise HTTPException(status_code=404, detail="No such activity")
         return activity
+
+    def recording_of(activity_id: int) -> Recording | None:
+        """The second-by-second readings of an activity, from its saved file (not the database)."""
+        path = RawStore(settings.raw_dir).activity_dir(activity_id) / "original.zip"
+        try:
+            modified = path.stat().st_mtime_ns
+        except OSError:
+            return None  # no file was saved for this activity
+        return read_saved_recording(str(path), modified)
 
     # ------------------------------------------------------------ run list
 
@@ -267,6 +293,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "view": view,
             "back": back or {"url": "/", "label": "← All runs"},
             "laps": runs.get_laps(conn, activity_id) if is_run else [],
+            "charts": charts.charts_for(recording_of(activity_id), is_run=is_run),
             "workout": workouts.view_of(conn, activity_id),
             "zones": zone_rows,
             "zones_have_ranges": any(zone.heart_rate for zone in zone_rows),
@@ -339,6 +366,18 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             return TEMPLATES.TemplateResponse(
                 request, "activity.html", activity_context(conn, activity, back=back)
             )
+
+    @app.get("/activities/{activity_id}/charts/{kind}.svg")
+    def run_chart(activity_id: int, kind: str, theme: str = "light") -> Response:
+        """One of an activity's charts as a picture, in the light or the dark theme's colours."""
+        with database() as conn:
+            activity = activity_or_404(conn, activity_id)
+        svg = None
+        if kind != charts.PACE or activity["is_run"]:  # a pace means nothing on a bike
+            svg = charts.draw(recording_of(activity_id), kind, theme)
+        if svg is None:
+            raise HTTPException(status_code=404, detail="No such chart")
+        return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
 
     @app.post("/activities/{activity_id}/enrichments", response_class=HTMLResponse)
     async def save_enrichments(request: Request, activity_id: int) -> Response:

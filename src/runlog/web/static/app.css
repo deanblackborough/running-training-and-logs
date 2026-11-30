@@ -128,6 +128,11 @@ button.secondary:disabled { opacity: 0.6; cursor: default; }
 .stats dt { font-size: 0.8rem; color: var(--muted); }
 .stats dd { margin: 0; font-weight: 600; font-size: 1.25rem; line-height: 1.3; }
 
+/* The heart rate and pace pictures, drawn by the server in the colours of the reader's theme
+   (charts.py): the card behind them is ours, the picture is see-through. */
+.chart { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.25rem; max-width: 44rem; }
+.chart img { display: block; width: 100%; height: auto; }
+
 .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
 th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
