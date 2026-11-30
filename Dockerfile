@@ -4,7 +4,10 @@ FROM python:3.12-slim
 # uv installs the locked dependencies. The version is pinned so builds are repeatable.
 RUN pip install --no-cache-dir uv==0.13.9
 
+# UV_NO_CACHE keeps uv's download cache out of the image. Nothing in the image reuses it, and left
+# in its layer it roughly doubled the size of the installed packages.
 ENV UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     PATH="/opt/venv/bin:$PATH" \

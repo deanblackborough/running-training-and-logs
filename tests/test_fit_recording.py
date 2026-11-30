@@ -1,6 +1,6 @@
 """Reading the second-by-second readings of a FIT file, for the charts. Every file here is made up."""
 
-from fit_factory import lap, make_fit, readings, repeat, step
+from fit_factory import lap, make_fit, readings, repeat, step, time_in_zone
 from runlog.garmin.fit import Band, read_recording
 
 PLAN = [
@@ -85,3 +85,45 @@ def test_a_lap_that_began_before_the_first_reading_starts_its_band_at_zero():
     records = readings([120] * 10, start_second=30)
     bands = read_recording(planned([lap(seconds=300, wkt_step_index=0)], records)).bands
     assert (bands[0].start_s, bands[0].end_s) == (0.0, 270.0)
+
+
+# ---------------------------------------------------------------- the zones on the day
+
+
+def test_the_zones_on_the_day_are_read_from_the_files_session_record():
+    fit = make_fit([lap()], records=readings([120] * 5), zone_records=[time_in_zone()])
+    assert read_recording(fit).zone_boundaries == (98, 123, 139, 151, 165, 177)
+
+
+def test_a_ride_has_its_zones_too_not_only_a_run():
+    """Only a run's are saved in the database, but any file has them: the chart reads the file."""
+    fit = make_fit(
+        [lap()], sport="cycling", records=readings([120] * 5), zone_records=[time_in_zone()]
+    )
+    assert read_recording(fit).zone_boundaries == (98, 123, 139, 151, 165, 177)
+
+
+def test_the_zones_of_a_lap_or_a_split_are_not_the_zones_of_the_day():
+    laps_zones = time_in_zone(boundaries=(90, 100, 110, 120, 130, 140), reference="lap")
+    fit = make_fit([lap()], records=readings([120] * 5), zone_records=[laps_zones])
+    assert read_recording(fit).zone_boundaries is None
+
+
+def test_a_file_with_no_zone_record_has_no_zones():
+    assert read_recording(make_fit([lap()], records=readings([120] * 5))).zone_boundaries is None
+
+
+def test_a_file_with_no_readings_still_says_nothing_about_zones():
+    assert read_recording(make_fit([lap()], zone_records=[time_in_zone()])).zone_boundaries is None
+
+
+def test_zones_that_are_not_believable_heart_rates_are_not_used():
+    absurd = time_in_zone(boundaries=(10, 20, 30, 40, 50, 60))
+    fit = make_fit([lap()], records=readings([120] * 5), zone_records=[absurd])
+    assert read_recording(fit).zone_boundaries is None
+
+
+def test_zones_that_do_not_rise_are_not_used():
+    jumbled = time_in_zone(boundaries=(98, 139, 123, 151, 165, 177))
+    fit = make_fit([lap()], records=readings([120] * 5), zone_records=[jumbled])
+    assert read_recording(fit).zone_boundaries is None

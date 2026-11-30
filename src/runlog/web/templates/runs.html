@@ -106,9 +106,12 @@
     </section>
   {% endif %}
 
-  <nav class="filters" aria-label="Which activities to show">
-    <a href="/"{% if show != 'all' %} aria-current="true"{% endif %}>Runs</a>
-    <a href="/?show=all"{% if show == 'all' %} aria-current="true"{% endif %}>All activities</a>
+  {# The links end in #filters, this bar, so that choosing lands you here and not at the top of the
+     page, which is a long way above when the totals are showing. Without it the browser starts every
+     new page at the top. #}
+  <nav class="filters" id="filters" aria-label="Which activities to show">
+    <a href="/#filters"{% if show != 'all' %} aria-current="true"{% endif %}>Runs</a>
+    <a href="/?show=all#filters"{% if show == 'all' %} aria-current="true"{% endif %}>All activities</a>
   </nav>
 
   {% if not start %}

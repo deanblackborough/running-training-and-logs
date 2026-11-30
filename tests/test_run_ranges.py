@@ -61,9 +61,9 @@ def test_it_has_a_heading_and_the_totals_of_what_it_lists(client, conn):
 def test_all_activities_is_one_click_away_and_adds_the_cycling(client, conn):
     october(conn)
     runs_only = client.get("/runs?from=2025-10-01&to=2025-10-31").text
-    assert 'href="/runs?from=2025-10-01&amp;to=2025-10-31&amp;show=all"' in runs_only
+    assert 'href="/runs?from=2025-10-01&amp;to=2025-10-31&amp;show=all#filters"' in runs_only
     assert (
-        '<a href="/runs?from=2025-10-01&amp;to=2025-10-31" aria-current="true">Runs</a>'
+        '<a href="/runs?from=2025-10-01&amp;to=2025-10-31#filters" aria-current="true">Runs</a>'
         in runs_only
     )
     everything = client.get("/runs?from=2025-10-01&to=2025-10-31&show=all").text

@@ -7,8 +7,10 @@ import pytest
 from runlog import charts
 from runlog.garmin.fit import Band, Recording
 
+ZONES = (98, 123, 139, 151, 165, 177)  # zone 1 is 98-122, zone 2 123-138, zone 3 139-150 ...
 
-def recording(heart_rate=None, speed=None, bands=(), seconds=None) -> Recording:
+
+def recording(heart_rate=None, speed=None, bands=(), seconds=None, zones=None) -> Recording:
     """A recording with a reading a second. Give either series, or both, as a list or a number."""
     length = max(len(series) for series in (heart_rate, speed) if isinstance(series, list))
     seconds = seconds if seconds is not None else [float(number) for number in range(length)]
@@ -21,6 +23,7 @@ def recording(heart_rate=None, speed=None, bands=(), seconds=None) -> Recording:
         heart_rate=full(heart_rate),
         speed=full(speed),
         bands=list(bands),
+        zone_boundaries=zones,
     )
 
 
@@ -89,11 +92,26 @@ def test_a_band_that_lies_beyond_the_recording_is_dropped():
 
 
 @pytest.mark.parametrize(
-    ("span", "step"),
-    [(20, 5), (50, 10), (80, 15), (150, 30), (300, 60), (600, 120), (1500, 300), (99999, 300)],
+    ("low", "high", "steps", "expected"),
+    [
+        (66, 151, charts.HEART_RATE_STEPS, (60, 160, 20)),
+        (100, 150, charts.HEART_RATE_STEPS, (90, 160, 10)),
+        (100, 160, charts.HEART_RATE_STEPS, (90, 170, 10)),  # data on a line still has one beyond
+        (318, 731, charts.PACE_STEPS_S, (300, 780, 60)),  # 5:00 to 13:00, a gap of a minute
+        (284, 886, charts.PACE_STEPS_S, (240, 960, 120)),  # too wide for minutes: every two
+    ],
 )
-def test_the_pace_axis_is_labelled_at_times_you_would_say_aloud(span, step):
-    assert charts._pace_step(span) == step
+def test_an_axis_has_a_labelled_line_beyond_the_highest_and_the_lowest(low, high, steps, expected):
+    assert charts._axis(low, high, steps, minimum_range=0) == expected
+
+
+def test_an_axis_is_never_zoomed_in_closer_than_the_minimum_range():
+    bottom, top, _ = charts._axis(333.3, 333.3, charts.PACE_STEPS_S, minimum_range=30)
+    assert top - bottom >= 30 and bottom < 333.3 < top
+
+
+def test_an_axis_that_cannot_fit_its_steps_uses_the_largest():
+    assert charts._axis(0, 10_000, (5, 10), minimum_range=0)[2] == 10
 
 
 def test_pace_labels_are_minutes_and_seconds():
@@ -150,7 +168,7 @@ def test_a_pace_that_varied_is_described_as_a_range():
     seconds = [float(number) for number in range(100)]
     varied = recording(heart_rate=[120.0] * 100, speed=[2.5] * 50 + [4.0] * 50, seconds=seconds)
     (_, pace) = charts.charts_for(varied, is_run=True)
-    assert pace.alt == "Pace against time over 1:39, mostly between 4:10 and 6:40 per kilometre."
+    assert pace.alt == "Pace against time over 1:39, between 4:10 and 6:40 per kilometre."
 
 
 def test_the_notes_explain_the_bands_only_when_there_are_some():
@@ -178,6 +196,60 @@ def test_the_pace_axis_has_faster_at_the_top_and_holds_the_whole_range():
     series = charts._pace_series(STEADY)
     assert series.bottom > series.top  # the slower pace is at the bottom
     assert series.top < 1000 / 3.0 < series.bottom
+
+
+def drawn(line: list[float]) -> list[float]:
+    return [value for value in line if not math.isnan(value)]
+
+
+# Run, walk, run, walk: a heart rate that goes up and down, and a pace that does the same.
+RUN_WALK = recording(
+    heart_rate=[130.0 + number % 41 for number in range(400)],
+    speed=[3.1 if (number // 50) % 2 == 0 else 1.2 for number in range(400)],
+)
+
+
+def test_the_highest_and_lowest_heart_rate_have_a_labelled_line_beyond_them():
+    """The first version stopped the axis just past the peak, so the peak had nothing to read against."""
+    series = charts._heart_rate_series(RUN_WALK)
+    line = drawn(series.y)
+    assert series.bottom < min(line) and max(line) < series.top
+    assert series.top % series.step == 0 and series.bottom % series.step == 0
+
+
+def test_the_fastest_and_slowest_pace_have_a_labelled_line_beyond_them():
+    series = charts._pace_series(RUN_WALK)
+    line = drawn(series.y)
+    assert series.top < min(line) and max(line) < series.bottom  # faster is up
+    assert series.top % series.step == 0 and series.bottom % series.step == 0
+
+
+def test_a_short_slow_stretch_is_on_the_chart_not_cut_off_the_bottom():
+    """The first version showed only the middle 96% of paces, which cut off short walking breaks.
+
+    Long enough that 2% of the readings (30) is more than the break and the readings it drags
+    down with it (24): a shorter run would have kept them by accident.
+    """
+    breaks = recording(heart_rate=[130.0] * 1500, speed=[3.0] * 700 + [1.0] * 10 + [3.0] * 790)
+    series = charts._pace_series(breaks)
+    assert max(drawn(series.y)) > 500  # the break really is slow
+    assert max(drawn(series.y)) < series.bottom
+
+
+@pytest.mark.parametrize("kind", ["heart_rate", "pace"])
+def test_the_drawn_axis_is_labelled_at_both_ends_and_at_every_step_between(kind):
+    series = (charts._heart_rate_series if kind == "heart_rate" else charts._pace_series)(RUN_WALK)
+    axes = charts._figure(series, charts.THEMES["light"]).axes[0]
+    low, high = sorted((series.bottom, series.top))
+    labelled = [tick for tick in axes.get_yticks() if low <= tick <= high]
+    assert labelled == [low + series.step * number for number in range(len(labelled))]
+    assert labelled[0] == low and labelled[-1] == high
+    assert sorted(axes.get_ylim()) == [low, high]
+
+
+def test_an_axis_that_is_a_line_of_data_still_has_room_either_side():
+    series = charts._heart_rate_series(recording(heart_rate=[120.0] * 60))
+    assert series.bottom < 120 < series.top
 
 
 def test_a_pace_band_is_drawn_between_the_pace_of_its_two_speeds():
@@ -238,3 +310,168 @@ def test_a_run_with_a_pause_in_it_still_draws():
     ]
     paused = recording(heart_rate=[130.0] * 120, speed=3.0, seconds=seconds)
     assert charts.draw(paused, charts.PACE, "light").startswith(b"<?xml")
+
+
+# ---------------------------------------------------------------- the zone lines
+
+
+def spent(*stretches: tuple[float, int]) -> Recording:
+    """A recording that spends these (heart rate, seconds) in turn, a reading a second, with zones."""
+    rates = [rate for rate, seconds in stretches for _ in range(seconds)]
+    return recording(heart_rate=rates, zones=ZONES)
+
+
+def test_a_zone_the_activity_was_in_has_a_line_at_its_top():
+    assert charts._zone_lines(spent((130.0, 100))) == [(2, 138)]  # zone 2 is 123 to 138
+
+
+def test_every_zone_it_spent_time_in_has_one_lowest_first():
+    lines = charts._zone_lines(spent((110.0, 40), (130.0, 40), (145.0, 20)))
+    assert lines == [(1, 122), (2, 138), (3, 150)]
+
+
+def test_a_brief_touch_of_a_zone_does_not_add_a_line():
+    """The user's own run: a minute in zone 4 of 46 minutes."""
+    assert charts._zone_lines(spent((130.0, 96), (155.0, 4))) == [(2, 138)]
+    assert charts._zone_lines(spent((130.0, 94), (155.0, 6))) != [(2, 138)]  # 6% is enough
+
+
+def test_the_zones_between_the_lowest_and_highest_are_drawn_even_if_it_missed_them():
+    lines = charts._zone_lines(spent((130.0, 94), (155.0, 6)))  # zone 2, then zone 4: not zone 3
+    assert [zone for zone, _ in lines] == [2, 3, 4]
+
+
+def test_time_below_zone_1_counts_towards_the_total_but_has_no_line():
+    assert charts._zone_lines(spent((80.0, 100))) == []
+    assert charts._zone_lines(spent((80.0, 50), (130.0, 50))) == [(2, 138)]
+    assert charts._zone_lines(spent((80.0, 96), (130.0, 4))) == []  # 4% of everything
+
+
+def test_above_zone_5_counts_as_zone_5():
+    assert charts._zone_lines(spent((200.0, 100))) == [(5, 177)]
+
+
+def test_a_zone_boundary_belongs_to_the_zone_it_starts():
+    assert charts._zone_lines(spent((123.0, 100))) == [(2, 138)]
+    assert charts._zone_lines(spent((122.0, 100))) == [(1, 122)]
+
+
+def test_readings_with_no_heart_rate_are_not_time_in_any_zone_or_in_the_total():
+    rates = [None] * 80 + [130.0] * 20
+    assert charts._zone_lines(recording(heart_rate=rates, zones=ZONES)) == [(2, 138)]
+
+
+def test_a_reading_followed_by_a_long_gap_counts_for_ten_seconds_at_most():
+    """200 seconds in zone 2, then a zone 4 reading and a pause: 10 s of 209 is under 5%."""
+    seconds = [float(number) for number in range(201)] + [5000.0]
+    rates = [130.0] * 200 + [155.0, 155.0]
+    lines = charts._zone_lines(recording(heart_rate=rates, seconds=seconds, zones=ZONES))
+    assert lines == [(2, 138)]
+
+
+def test_an_activity_with_no_zones_has_no_lines():
+    assert charts._zone_lines(recording(heart_rate=[130.0] * 100)) == []
+
+
+def test_zones_that_do_not_make_sense_give_no_lines():
+    jumbled = recording(heart_rate=[130.0] * 100, zones=(98, 139, 123, 151, 165, 177))
+    assert charts._zone_lines(jumbled) == []
+
+
+def test_the_axis_stretches_to_hold_the_top_of_the_highest_zone():
+    """An easy run in zone 2 at 125-135: without this its ceiling, 138, would be off the chart."""
+    series = charts._heart_rate_series(recording(heart_rate=[125.0, 135.0] * 50, zones=ZONES))
+    assert series.zone_lines == [(2, 138)]
+    assert series.bottom < 125 and 138 < series.top
+
+
+def test_every_line_is_inside_the_axis_with_room_beyond_it():
+    for stretches in (
+        [(130.0, 100)],
+        [(110.0, 40), (130.0, 40), (145.0, 20)],
+        [(100.0, 30), (160.0, 70)],
+        [(200.0, 100)],
+    ):
+        series = charts._heart_rate_series(spent(*stretches))
+        assert series.zone_lines
+        assert all(series.bottom < bpm < series.top for _, bpm in series.zone_lines)
+
+
+def test_pace_has_no_zone_lines():
+    both = recording(heart_rate=[130.0] * 100, speed=3.0, zones=ZONES)
+    assert charts._pace_series(both).zone_lines == []
+
+
+def test_the_note_names_the_zones_drawn_and_their_colours():
+    heart, _ = charts.charts_for(
+        recording(heart_rate=[110.0] * 50 + [130.0] * 50, speed=3.0, zones=ZONES), is_run=True
+    )
+    assert "top of each heart rate zone this activity spent time in" in heart.note
+    assert "as your watch had the zones set that day (Z1 grey, Z2 blue)" in heart.note
+
+
+def test_the_note_has_the_bands_and_the_zones_when_there_are_both():
+    planned = recording(
+        heart_rate=[130.0] * 100,
+        bands=[Band(0, 50, "heart_rate", 120, 140)],
+        zones=ZONES,
+    )
+    (heart,) = charts.charts_for(planned, is_run=False)
+    assert heart.note.startswith("The green bands are the heart rate each step")
+    assert "faint dashed lines" in heart.note
+
+
+def test_no_zones_means_no_zone_sentence():
+    (heart, _) = charts.charts_for(STEADY, is_run=True)
+    assert heart.note is None
+
+
+def test_each_zone_is_drawn_in_its_own_colour_and_only_when_it_has_a_line():
+    for theme in ("light", "dark"):
+        palette = charts.THEMES[theme]["zones"]
+        drawn = charts.draw(spent((130.0, 50), (145.0, 50)), charts.HEART_RATE, theme)
+        assert palette[2].encode() in drawn  # zone 3's green
+        assert palette[3].encode() not in drawn  # zone 4's orange: not a zone it was in
+        plain = charts.draw(
+            recording(heart_rate=[130.0] * 100, zones=None), charts.HEART_RATE, theme
+        )
+        assert palette[2].encode() not in plain
+
+
+def test_the_pace_chart_never_shows_the_zone_colours():
+    both = recording(heart_rate=[145.0] * 100, speed=3.0, zones=ZONES)
+    drawn = charts.draw(both, charts.PACE, "light")
+    assert charts.THEMES["light"]["zones"][2].encode() not in drawn
+
+
+def test_each_line_is_named_in_the_margin_in_its_colour():
+    series = charts._heart_rate_series(spent((130.0, 50), (145.0, 50)))
+    colours = charts.THEMES["dark"]
+    margin = charts._figure(series, colours).axes[0].child_axes[0]
+    assert [label.get_text() for label in margin.get_yticklabels()] == ["Z2", "Z3"]
+    assert [label.get_color() for label in margin.get_yticklabels()] == list(colours["zones"][1:3])
+    assert [int(tick) for tick in margin.get_yticks()] == [138, 150]
+
+
+def test_a_chart_with_no_zone_lines_has_no_margin_labels():
+    series = charts._heart_rate_series(recording(heart_rate=[130.0] * 100))
+    assert charts._figure(series, charts.THEMES["light"]).axes[0].child_axes == []
+
+
+def test_each_line_is_faint_in_its_zones_colour_at_its_height():
+    series = charts._heart_rate_series(spent((110.0, 40), (130.0, 40), (145.0, 20)))
+    colours = charts.THEMES["light"]
+    axes = charts._figure(series, colours).axes[0]
+    faint = [line for line in axes.lines if line.get_alpha() is not None]  # not the heart rate line
+    assert [(line.get_color(), line.get_ydata()[0]) for line in faint] == [
+        (colours["zones"][zone - 1], bpm) for zone, bpm in series.zone_lines
+    ]
+    assert all(0 < line.get_alpha() < 1 for line in faint)
+
+
+def test_the_heart_rate_line_is_drawn_over_the_zone_lines():
+    series = charts._heart_rate_series(spent((130.0, 100)))
+    axes = charts._figure(series, charts.THEMES["light"]).axes[0]
+    data = max(axes.lines, key=lambda line: len(line.get_xdata()))
+    zone_line = min(axes.lines, key=lambda line: len(line.get_xdata()))
+    assert data.get_zorder() > zone_line.get_zorder()

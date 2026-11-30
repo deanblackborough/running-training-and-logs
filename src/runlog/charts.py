@@ -14,7 +14,7 @@ with app.css by hand) and the page asks for the one that matches the reader's th
 import io
 import math
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import matplotlib
 from matplotlib.figure import Figure
@@ -22,7 +22,8 @@ from matplotlib.patches import Rectangle
 from matplotlib.ticker import FuncFormatter, MaxNLocator, MultipleLocator
 
 from runlog.formatting import format_duration
-from runlog.garmin.fit import Band, Recording
+from runlog.garmin.fit import MAX_READING_GAP_S, Band, Recording
+from runlog.zones import ZoneRanges, ranges_from_boundaries
 
 # One salt makes the SVG's generated ids the same every time, so the same run draws the same bytes.
 matplotlib.rcParams["svg.hashsalt"] = "runlog"
@@ -44,12 +45,23 @@ SMOOTHING_S = 15
 BREAK_S = 30
 # Slower than this (20:50 /km) means standing still, which has no pace worth drawing.
 MIN_SPEED = 0.8
-# The pace axis shows the middle of the readings, so one stray GPS jump doesn't squash the rest.
-SPREAD = (0.02, 0.98)
-MIN_PACE_RANGE_S = 30  # never zoom in further than this: a steady run would look wild
-PACE_STEPS_S = (5, 10, 15, 30, 60, 120, 300)  # the gaps between the pace axis's labels
+# The up-and-down axes show every reading, with a labelled line beyond the highest and the lowest,
+# so the extremes can be read against the scale. Each has the smallest gap between its labels, from
+# the steps below, that keeps it to MAX_GAPS gaps. The gaps are numbers you would say aloud.
+MAX_GAPS = 8
+HEART_RATE_STEPS = (1, 2, 5, 10, 20, 25, 50)  # beats per minute
+PACE_STEPS_S = (5, 10, 15, 30, 60, 120, 300)  # seconds per kilometre
+# An axis is never zoomed in further than this: a steady effort would look wild.
+MIN_HEART_RATE_RANGE = 20
+MIN_PACE_RANGE_S = 30
 
-# The same colours as app.css, per theme. `line` is --accent and `band` is --ok.
+# A zone is drawn when the activity spent at least this share of its time with a heart rate reading
+# in it, so a minute in zone 4 on a 46 minute run doesn't add a line, and an hour in it does.
+MIN_ZONE_SHARE = 0.05
+ZONE_COLOUR_NAMES = {1: "grey", 2: "blue", 3: "green", 4: "orange", 5: "red"}
+
+# The same colours as app.css, per theme. `line` is --accent, `band` is --ok, and `zones` are
+# --zone-grey (zone 1) and --zone-2 to --zone-5.
 THEMES = {
     "light": {
         "text": "#1c1917",
@@ -58,6 +70,7 @@ THEMES = {
         "line": "#1d6fb8",
         "band": "#1f7a3d",
         "band_alpha": 0.18,
+        "zones": ("#8c877f", "#1d6fb8", "#2f9e55", "#e8890c", "#d63b2f"),
     },
     "dark": {
         "text": "#ecebe8",
@@ -66,6 +79,7 @@ THEMES = {
         "line": "#5aa7ef",
         "band": "#5fcf80",
         "band_alpha": 0.22,
+        "zones": ("#8d8881", "#5aa7ef", "#5fcf80", "#f5a34a", "#ff6b5e"),
     },
 }
 
@@ -95,10 +109,12 @@ class _Series:
     bands: list[tuple[float, float, float, float]]  # x from, x to, y from, y to
     bottom: float  # the y axis's two ends. For pace the bottom is the larger number: faster is up.
     top: float
+    step: float  # the gap between the y axis's labels. Both ends are labelled.
     y_label: str
     pace_axis: bool
     alt: str
     note: str | None
+    zone_lines: list[tuple[int, int]] = field(default_factory=list)  # zone number, bpm of its top
 
 
 # ---------------------------------------------------------------- what to draw
@@ -141,8 +157,12 @@ def _heart_rate_series(recording: Recording) -> _Series | None:
     bands = _merged(
         [band for band in recording.bands if band.kind == "heart_rate"], recording.seconds[-1]
     )
+    zone_lines = _zone_lines(recording)
     shown = rates + [value for _, _, low, high in bands for value in (low, high)]
-    bottom, top = _padded(min(shown), max(shown), minimum_range=20)
+    shown += [bpm for _, bpm in zone_lines]  # the top line of the highest zone is on the chart
+    bottom, top, step = _axis(
+        min(shown), max(shown), HEART_RATE_STEPS, minimum_range=MIN_HEART_RATE_RANGE
+    )
     x, y = _line(recording.seconds, recording.heart_rate)
     low, high = round(min(rates)), round(max(rates))
     return _Series(
@@ -151,18 +171,29 @@ def _heart_rate_series(recording: Recording) -> _Series | None:
         bands=bands,
         bottom=bottom,
         top=top,
+        step=step,
         y_label="Heart rate (bpm)",
         pace_axis=False,
         alt=(
             f"Heart rate against time over {format_duration(recording.seconds[-1])}, "
             f"from {low} to {high} beats per minute."
         ),
-        note=(
-            "The green bands are the heart rate each step of the workout asked for."
-            if bands
-            else None
-        ),
+        note=_heart_rate_note(bool(bands), zone_lines),
+        zone_lines=zone_lines,
     )
+
+
+def _heart_rate_note(has_bands: bool, zone_lines: list[tuple[int, int]]) -> str | None:
+    notes = []
+    if has_bands:
+        notes.append("The green bands are the heart rate each step of the workout asked for.")
+    if zone_lines:
+        shown = ", ".join(f"Z{zone} {ZONE_COLOUR_NAMES[zone]}" for zone, _ in zone_lines)
+        notes.append(
+            "The faint dashed lines mark the top of each heart rate zone this activity spent "
+            f"time in, as your watch had the zones set that day ({shown})."
+        )
+    return " ".join(notes) or None
 
 
 def _pace_series(recording: Recording) -> _Series | None:
@@ -174,14 +205,16 @@ def _pace_series(recording: Recording) -> _Series | None:
     smooth = smoothed(recording.seconds, moving, SMOOTHING_S)
     paces = [None if speed is None else 1000 / speed for speed in smooth]
     known = [pace for pace in paces if pace is not None]
-    fastest, slowest = _spread(known)
+    fastest, slowest = min(known), max(known)
     # A speed band is a range of speeds: the faster end is the smaller number of seconds per km.
     bands = _merged(
         [band for band in recording.bands if band.kind == "speed"], recording.seconds[-1]
     )
     bands = [(start, end, 1000 / high, 1000 / low) for start, end, low, high in bands]
     shown = [fastest, slowest] + [value for _, _, fast, slow in bands for value in (fast, slow)]
-    fast_end, slow_end = _padded(min(shown), max(shown), minimum_range=MIN_PACE_RANGE_S)
+    fast_end, slow_end, step = _axis(
+        min(shown), max(shown), PACE_STEPS_S, minimum_range=MIN_PACE_RANGE_S
+    )
     x, y = _line(recording.seconds, paces)
     return _Series(
         x=x,
@@ -189,6 +222,7 @@ def _pace_series(recording: Recording) -> _Series | None:
         bands=bands,
         bottom=slow_end,  # faster is up, the way pace is usually drawn
         top=fast_end,
+        step=step,
         y_label="Pace (min/km)",
         pace_axis=True,
         alt=(
@@ -229,6 +263,46 @@ def smoothed(seconds: list[float], values: list[float | None], window: float) ->
             first += 1
         result.append(total / count if values[position] is not None and count else None)
     return result
+
+
+def _zone_lines(recording: Recording) -> list[tuple[int, int]]:
+    """The top of each heart rate zone worth drawing, as (zone, beats per minute), lowest first.
+
+    A zone is worth drawing when at least MIN_ZONE_SHARE of the time with a heart rate reading was
+    spent in it, and so is every zone between the lowest and the highest of those. The zones are the
+    ones in the activity's own file, as they were on the day: none when it has no usable record.
+    A zone ends one beat before the next starts, as on the run page ("98 to 122 bpm").
+    """
+    ranges = ranges_from_boundaries(recording.zone_boundaries or [])
+    if ranges is None:
+        return []
+    shares = _zone_shares(recording, ranges)
+    worth = [zone for zone, share in enumerate(shares, start=1) if share >= MIN_ZONE_SHARE]
+    if not worth:
+        return []
+    return [(zone, ranges.of(zone).high_bpm) for zone in range(min(worth), max(worth) + 1)]
+
+
+def _zone_shares(recording: Recording, ranges: ZoneRanges) -> list[float]:
+    """The share of the time with a heart rate reading spent in each of zones 1 to 5.
+
+    Each reading counts until the next one, but for at most MAX_READING_GAP_S, so a dropout isn't
+    counted as a long reading (as in the laps' time in range). Below zone 1 is in no zone, but it
+    is time with a reading, so it counts towards the total. Above zone 5 counts as zone 5.
+    """
+    lows = [zone.low_bpm for zone in ranges.zones]
+    seconds = [0.0] * 5
+    total = 0.0
+    times = recording.seconds
+    for position, (moment, rate) in enumerate(zip(times, recording.heart_rate, strict=True)):
+        if rate is None or position + 1 == len(times):
+            continue
+        weight = min(max(times[position + 1] - moment, 0.0), MAX_READING_GAP_S)
+        total += weight
+        zone = sum(rate >= low for low in lows)  # 0 below zone 1, else the highest zone started
+        if zone:
+            seconds[zone - 1] += weight
+    return [value / total for value in seconds] if total else [0.0] * 5
 
 
 def _line(seconds: list[float], values: list[float | None]) -> tuple[list[float], list[float]]:
@@ -277,30 +351,25 @@ def _merged(bands: list[Band], end_s: float) -> list[tuple[float, float, float, 
     return [(start / 60, end / 60, low, high) for start, end, low, high in merged]
 
 
-def _spread(values: list[float]) -> tuple[float, float]:
-    """The smallest and largest of the middle of the values, leaving out the extreme few."""
-    ordered = sorted(values)
-    last = len(ordered) - 1
-    return ordered[int(SPREAD[0] * last)], ordered[int(SPREAD[1] * last)]
+def _axis(
+    low: float, high: float, steps: tuple[int, ...], *, minimum_range: float
+) -> tuple[float, float, int]:
+    """The two ends of an axis, and the gap between its labels, for data from `low` to `high`.
 
-
-def _padded(low: float, high: float, *, minimum_range: float) -> tuple[float, float]:
-    """The ends of an axis: the range with some room round it, and never narrower than asked."""
-    span = max(high - low, minimum_range)
-    middle = (low + high) / 2
-    return middle - span / 2 - span * 0.06, middle + span / 2 + span * 0.06
-
-
-def _pace_step(span_s: float) -> int:
-    """Seconds between the pace axis's labels: the smallest round step with six labels or fewer.
-
-    Round means a time you would say aloud: 15 and 30 seconds, then whole minutes. The generic
-    tick finders would put labels at 6:40 and 8:20.
+    Both ends are labelled lines that lie strictly outside the data, so the highest and the lowest
+    reading each have a line beyond them to be read against, and the line never touches the edge.
+    The gap is the smallest of `steps` that keeps the axis to MAX_GAPS gaps. Round steps matter
+    more than snug ends: the generic tick finders would label a pace at 6:40 and 8:20.
     """
-    for step in PACE_STEPS_S:
-        if span_s / step <= 6:
-            return step
-    return PACE_STEPS_S[-1]
+    if high - low < minimum_range:
+        middle = (low + high) / 2
+        low, high = middle - minimum_range / 2, middle + minimum_range / 2
+    for step in steps:
+        bottom = (math.ceil(low / step) - 1) * step
+        top = (math.floor(high / step) + 1) * step
+        if (top - bottom) / step <= MAX_GAPS:
+            break
+    return bottom, top, step  # with no step small enough, the largest one is used
 
 
 def _pace_label(seconds_per_km: float) -> str:
@@ -309,15 +378,21 @@ def _pace_label(seconds_per_km: float) -> str:
 
 
 def _pace_words(fastest: float, slowest: float) -> str:
-    """'mostly between 5:21 and 10:02', or 'about 5:33' when the pace hardly changed."""
+    """'between 5:21 and 10:02', or 'about 5:33' when the pace hardly changed."""
     low, high = _pace_label(fastest), _pace_label(slowest)
-    return f"about {low}" if low == high else f"mostly between {low} and {high}"
+    return f"about {low}" if low == high else f"between {low} and {high}"
 
 
 # ---------------------------------------------------------------- the drawing
 
 
 def _svg(series: _Series, colours: dict) -> bytes:
+    buffer = io.BytesIO()
+    _figure(series, colours).savefig(buffer, format="svg", metadata={"Date": None})
+    return buffer.getvalue()
+
+
+def _figure(series: _Series, colours: dict) -> Figure:
     figure = Figure(figsize=_INCHES, layout="constrained")
     figure.patch.set_alpha(0)  # the page's card shows through, in either theme
     axes = figure.add_subplot()
@@ -335,16 +410,25 @@ def _svg(series: _Series, colours: dict) -> bytes:
                 linewidth=0,
             )
         )
-    axes.plot(series.x, series.y, color=colours["line"], linewidth=1.6, solid_joinstyle="round")
+    for zone, bpm in series.zone_lines:
+        axes.axhline(
+            bpm,
+            color=colours["zones"][zone - 1],
+            linewidth=1,
+            linestyle=(0, (4, 3)),
+            alpha=0.6,
+            zorder=1.5,  # over the bands, under the heart rate line
+        )
+    axes.plot(
+        series.x, series.y, color=colours["line"], linewidth=1.6, solid_joinstyle="round", zorder=2
+    )
 
     axes.set_xlim(0, max(series.x[-1], 1 / 60))
     axes.set_ylim(series.bottom, series.top)
     axes.xaxis.set_major_locator(MaxNLocator(nbins=8, steps=[1, 2, 5, 10], integer=True))
+    axes.yaxis.set_major_locator(MultipleLocator(series.step))
     if series.pace_axis:
-        axes.yaxis.set_major_locator(MultipleLocator(_pace_step(series.bottom - series.top)))
         axes.yaxis.set_major_formatter(FuncFormatter(lambda value, _: _pace_label(value)))
-    else:
-        axes.yaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 5, 10], integer=True))
 
     axes.set_xlabel("Time (minutes)", color=colours["muted"], fontsize=9)
     axes.set_ylabel(series.y_label, color=colours["muted"], fontsize=9)
@@ -355,7 +439,17 @@ def _svg(series: _Series, colours: dict) -> bytes:
         axes.spines[side].set_visible(False)
     for side in ("left", "bottom"):
         axes.spines[side].set_color(colours["border"])
+    if series.zone_lines:
+        _label_zones(axes, series.zone_lines, colours)
+    return figure
 
-    buffer = io.BytesIO()
-    figure.savefig(buffer, format="svg", metadata={"Date": None})
-    return buffer.getvalue()
+
+def _label_zones(axes, zone_lines: list[tuple[int, int]], colours: dict) -> None:
+    """Name each zone line (Z1, Z2...) in its own colour, in the margin right of the chart."""
+    margin = axes.secondary_yaxis("right")
+    margin.set_yticks([bpm for _, bpm in zone_lines])
+    margin.set_yticklabels([f"Z{zone}" for zone, _ in zone_lines])
+    margin.tick_params(length=0, labelsize=8)
+    margin.spines["right"].set_visible(False)
+    for label, (zone, _) in zip(margin.get_yticklabels(), zone_lines, strict=True):
+        label.set_color(colours["zones"][zone - 1])

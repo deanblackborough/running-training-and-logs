@@ -85,7 +85,7 @@ small, .muted, .hint { color: var(--muted); }
 button.secondary:disabled { opacity: 0.6; cursor: default; }
 
 /* ---- run list ---- */
-.filters { display: flex; gap: 0.5rem; margin: 0.5rem 0 1rem; }
+.filters { display: flex; gap: 0.5rem; margin: 0.5rem 0 1rem; scroll-margin-top: 0.75rem; }
 .filters a { padding: 0.35rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; }
 .filters a[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .note { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.8rem; color: var(--muted); }

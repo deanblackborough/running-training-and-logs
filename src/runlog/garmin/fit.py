@@ -158,6 +158,10 @@ class Recording:
     heart_rate: list[float | None]  # beats per minute
     speed: list[float | None]  # metres per second
     bands: list[Band]  # the ranges of the planned workout, empty without one
+    # The heart rate zones on the day, as the file's own session record has them: the lowest heart
+    # rate of zones 1 to 5, then the top of zone 5 (see `zones.ranges_from_boundaries`). Any kind of
+    # activity has them, not only a run. None when the file has no usable record: never today's.
+    zone_boundaries: tuple[int, ...] | None = None
 
 
 def read_recording(fit_bytes: bytes) -> Recording:
@@ -194,7 +198,15 @@ def read_recording(fit_bytes: bytes) -> Recording:
         heart_rate=readings.heart_rate,
         speed=readings.speed,
         bands=bands,
+        zone_boundaries=_plausible_zones(_zone_boundaries(messages)),
     )
+
+
+def _plausible_zones(boundaries: tuple[int, ...] | None) -> tuple[int, ...] | None:
+    """The zone boundaries if every one is a believable heart rate, as when a run's are saved."""
+    if boundaries is None or not all(MIN_BPM <= number <= MAX_BPM for number in boundaries):
+        return None
+    return boundaries
 
 
 def parse_laps(fit_bytes: bytes) -> list[Lap]:

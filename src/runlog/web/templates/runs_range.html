@@ -15,9 +15,10 @@
     </p>
   {% endif %}
 
-  <nav class="filters" aria-label="Which activities to show">
-    <a href="{{ runs_url }}"{% if show != 'all' %} aria-current="true"{% endif %}>Runs</a>
-    <a href="{{ all_url }}"{% if show == 'all' %} aria-current="true"{% endif %}>All activities</a>
+  {# The links end in #filters, this bar: see runs.html. #}
+  <nav class="filters" id="filters" aria-label="Which activities to show">
+    <a href="{{ runs_url }}#filters"{% if show != 'all' %} aria-current="true"{% endif %}>Runs</a>
+    <a href="{{ all_url }}#filters"{% if show == 'all' %} aria-current="true"{% endif %}>All activities</a>
   </nav>
 
   {% with empty_message = "Nothing in this time." %}

@@ -192,11 +192,11 @@ def test_the_list_opens_on_runs_and_all_activities_is_one_click_away(client, con
     add_run(conn, 2, "2026-11-13", type_key="walking", is_run=0, name="A walk")
     opening = client.get("/").text
     assert "A run" in opening and "A walk" not in opening
-    assert '<a href="/" aria-current="true">Runs</a>' in opening
-    assert '<a href="/?show=all">All activities</a>' in opening
+    assert '<a href="/#filters" aria-current="true">Runs</a>' in opening
+    assert '<a href="/?show=all#filters">All activities</a>' in opening
     everything = client.get("/?show=all").text
     assert "A run" in everything and "A walk" in everything
-    assert '<a href="/?show=all" aria-current="true">All activities</a>' in everything
+    assert '<a href="/?show=all#filters" aria-current="true">All activities</a>' in everything
     explicit = client.get("/?show=runs").text
     assert "A run" in explicit and "A walk" not in explicit
 

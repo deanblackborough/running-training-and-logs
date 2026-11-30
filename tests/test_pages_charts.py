@@ -6,7 +6,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from fit_factory import lap, make_fit_zip, readings, step
+from fit_factory import lap, make_fit_zip, readings, step, time_in_zone
 from runlog import charts
 from runlog.raw_store import RawStore
 from runlog.web.app import create_app
@@ -158,3 +158,44 @@ def test_a_file_that_is_downloaded_again_is_drawn_again(client, conn, settings):
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))  # not the same instant
     assert client.get("/activities/1/charts/heart-rate.svg").content != before
+
+
+# ---------------------------------------------------------------- the zone lines
+
+
+def test_a_run_with_zones_in_its_file_shows_them_on_the_heart_rate_chart(client, conn, settings):
+    add_run(conn, 7, "2026-11-10")
+    save_file(settings, 7, RATES, zone_records=[time_in_zone()])
+    page = client.get("/activities/7").text
+    assert "The faint dashed lines mark the top of each heart rate zone" in page
+    assert "(Z1 grey, Z2 blue)" in page
+    picture = client.get("/activities/7/charts/heart-rate.svg").content
+    assert charts.THEMES["light"]["zones"][1].encode() in picture
+
+
+def test_a_ride_shows_its_zones_even_though_only_runs_save_them(client, conn, settings):
+    """The zones come from the activity's own file, so any activity with them has the lines."""
+    add_run(conn, 8, "2026-11-10", type_key="indoor_cycling", is_run=0, distance=0.0)
+    store = RawStore(settings.raw_dir)
+    fit = make_fit_zip([lap()], "cycling", zone_records=[time_in_zone()], records=readings(RATES))
+    store.save_activity_file(8, fit)
+    assert "(Z1 grey, Z2 blue)" in client.get("/activities/8").text
+    picture = client.get("/activities/8/charts/heart-rate.svg?theme=dark").content
+    assert charts.THEMES["dark"]["zones"][1].encode() in picture
+
+
+def test_the_zones_in_the_database_are_not_what_the_chart_uses(client, conn, settings):
+    """A run's own file has the zones of its day. Whatever else is saved is not substituted."""
+    add_run(conn, 9, "2026-11-10", zone1_low_bpm=60, zone2_low_bpm=70, zone3_low_bpm=80,
+            zone4_low_bpm=90, zone5_low_bpm=100, zone5_high_bpm=110)  # fmt: skip
+    save_file(settings, 9, RATES)  # a file with no zone record
+    assert "faint dashed lines" not in client.get("/activities/9").text
+
+
+def test_the_pace_chart_has_no_zone_note(client, conn, settings):
+    add_run(conn, 10, "2026-11-10")
+    save_file(settings, 10, RATES, speed=3.0, zone_records=[time_in_zone()])
+    heart, pace = pictures_of(client.get("/activities/10").text)
+    page = client.get("/activities/10").text
+    assert page.count("faint dashed lines") == 1  # under the heart rate chart only
+    assert "pace.svg" in pace and "heart-rate.svg" in heart

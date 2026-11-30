@@ -1,6 +1,8 @@
 {# The list of activities and its pager. Used by the main page and by the list behind a week, month
    or year. `pager_base` is the address up to and including the "?" or "&" before page=, and
-   `activity_query` is added to each run's address so its page can link back to this list. #}
+   `activity_query` is added to each run's address so its page can link back to this list.
+   The pager's links end in #filters, the bar above the list on both pages, so that a click lands
+   at the list and not back at the top of the page, which on page 1 is a long way of totals. #}
 {% if not rows %}
   <p>{{ empty_message }}</p>
 {% else %}
@@ -25,8 +27,8 @@
   </ul>
 
   <nav class="pager" aria-label="Pages">
-    {% if result.has_newer %}<a href="{{ pager_base }}page={{ page - 1 }}&amp;show={{ show }}">← Newer</a>{% endif %}
+    {% if result.has_newer %}<a href="{{ pager_base }}page={{ page - 1 }}&amp;show={{ show }}#filters">← Newer</a>{% endif %}
     <span>Page {{ page }}</span>
-    {% if result.has_older %}<a href="{{ pager_base }}page={{ page + 1 }}&amp;show={{ show }}">Older →</a>{% endif %}
+    {% if result.has_older %}<a href="{{ pager_base }}page={{ page + 1 }}&amp;show={{ show }}#filters">Older →</a>{% endif %}
   </nav>
 {% endif %}
