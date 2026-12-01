@@ -147,7 +147,7 @@ def test_the_plan_is_in_the_json_without_any_id(log):
     )
     assert ride["planned_workout"]["name"] == "Easy 20 mins"
     assert ride["planned_workout"]["laps"][0]["in_range_pct"] == 60
-    assert data["schema_version"] == 4
+    assert data["schema_version"] == 5
     assert "garmin_activity_id" not in text and "activity_id" not in text
 
 
@@ -163,8 +163,13 @@ def test_a_ride_is_listed_with_its_plan_and_what_was_done(log):
         "  Plan: 1. Warm up: 5:00 at 100-110 bpm · 2. 3:00 at 110-115 bpm"
         " · 3. Cool down: 5:00 at 100-105 bpm\n"
     ) in markdown
-    assert "  - Lap 1 (step 1 Warm up): 5:00, avg HR 97, in range 60% · 40% below\n" in markdown
-    assert "  - Lap 2 (step 2): 3:00, avg HR 111, in range 76% · 24% below\n" in markdown
+    assert (
+        "  - Lap 1 (step 1 Warm up): 5:00, avg HR 97 (3 bpm below the range),"
+        " in range 60% · 40% below\n"
+    ) in markdown
+    assert (
+        "  - Lap 2 (step 2): 3:00, avg HR 111 (inside the range), in range 76% · 24% below\n"
+    ) in markdown
     assert "  - Lap 3 (not in the plan): 0:12, avg HR 110\n" in markdown
     assert "  Steps not reached: 3\n" in markdown
 
@@ -176,8 +181,8 @@ def test_a_run_is_listed_with_its_rounds_distance_and_pace(log):
     assert "Plan: 1. Warm up: 10:00 · 2. Interval: 1.00 km at 4:54-5:33/km" in markdown
     assert " · [repeat steps 2 to 3, 2 times] · 4. Cool down: 5:00\n" in markdown
     expected = (
-        "- Lap 2 (step 2 Interval, round 1 of 2): 4:00, 1.00 km, 4:00/km, avg HR 168,"
-        " in range 83% · 17% above\n"
+        "- Lap 2 (step 2 Interval, round 1 of 2): 4:00, 1.00 km,"
+        " 4:00/km (54 s/km faster than the range), avg HR 168, in range 83% · 17% above\n"
     )
     assert expected in markdown
     assert "Lap 5 (step 3 Recovery, round 2 of 2): 1:30, 0.24 km, 6:15/km, avg HR 152\n" in markdown
@@ -264,7 +269,7 @@ def test_a_total_is_listed_under_the_laps_in_the_markdown(log):
     markdown = render_markdown(build_pack(log, weeks=4, today=TODAY))
     assert "Steps done in more than one lap, all their laps together:\n" in markdown
     expected = (
-        "- Step 1 Interval (3 laps): 14:00, 2.50 km, 5:36/km, avg HR 148,"
+        "- Step 1 Interval (3 laps): 14:00, 2.50 km, 5:36/km (inside the range), avg HR 148,"
         " in range 57% · 1% below · 41% above\n"
     )
     assert expected in markdown
@@ -291,6 +296,7 @@ def test_the_totals_are_in_the_json(log):
         "step": 1, "name": "Interval", "laps": 3, "duration_s": 840, "duration": "14:00",
         "distance_km": 2.5, "pace": "5:36", "avg_hr": 148,
         "in_range_pct": 57, "below_range_pct": 1, "above_range_pct": 41,
+        "avg_hr_vs_range": None, "pace_vs_range": 0,
     }  # fmt: skip
 
 
@@ -311,4 +317,4 @@ def test_a_rides_total_has_a_distance_but_no_pace(log):
     (total,) = build_pack(log, weeks=4, today=TODAY).other_activities[0].planned_workout.step_totals
     assert (total.laps, total.name, total.distance_km, total.pace) == (2, None, 8.2, None)
     markdown = render_markdown(build_pack(log, weeks=4, today=TODAY))
-    assert "  - Step 1 (2 laps): 20:00, 8.20 km, avg HR 132\n" in markdown
+    assert "  - Step 1 (2 laps): 20:00, 8.20 km, avg HR 132 (inside the range)\n" in markdown

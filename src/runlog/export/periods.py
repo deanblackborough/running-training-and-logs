@@ -12,7 +12,7 @@ missing value is skipped, never counted as zero.
 
 import sqlite3
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from runlog import enrichment
@@ -46,6 +46,7 @@ class RatingStat:
     runs: int  # how many runs had a value: it can be fewer than the runs in the period
     average: float
     maximum: float | int
+    from_watch: int = 0  # how many of those values are the watch's own answers, not the runner's
 
 
 @dataclass
@@ -100,13 +101,23 @@ def is_quality_session(row: sqlite3.Row) -> bool:
 # ---------------------------------------------------------------- reading from the database
 
 
-def rating_values(conn: sqlite3.Connection, start: date, end: date) -> dict[int, dict[str, float]]:
+@dataclass
+class RatingValues:
+    """Each run's numeric ratings, and which of them are the watch's own answers."""
+
+    values: dict[int, dict[str, float]]  # by activity id, then type key
+    from_watch: dict[int, set[str]]  # by activity id: the keys whose value came from the watch
+
+
+def rating_values(conn: sqlite3.Connection, start: date, end: date) -> RatingValues:
     """Each run's numeric ratings by type key, for the runs from `start` to `end`.
 
     Scales and numbers only: text and yes/no values have no average. The watch's own answers for
-    feel and effort are used where the runner saved none, because most runs only have those.
+    feel and effort are used where the runner saved none, because most runs only have those, and
+    they are remembered as the watch's so a figure can say how many of its values they are.
     """
     values: dict[int, dict[str, float]] = {}
+    from_watch: dict[int, set[str]] = {}
     saved = conn.execute(
         "SELECT e.activity_id AS id, t.key AS key, e.value_num AS value"
         " FROM enrichments e"
@@ -118,16 +129,19 @@ def rating_values(conn: sqlite3.Connection, start: date, end: date) -> dict[int,
     )
     for row in saved:
         values.setdefault(row["id"], {})[row["key"]] = row["value"]
-    from_watch = conn.execute(
+    watch_rows = conn.execute(
         "SELECT garmin_activity_id AS id, watch_feel, watch_rpe FROM activities"
         " WHERE is_run = 1 AND local_date BETWEEN ? AND ?"
         " AND (watch_feel IS NOT NULL OR watch_rpe IS NOT NULL)",
         (start.isoformat(), end.isoformat()),
     )
-    for row in from_watch:
+    for row in watch_rows:
         for key, value in enrichment.watch_suggestions(row).items():
-            values.setdefault(row["id"], {}).setdefault(key, value)  # never over a saved value
-    return values
+            ratings = values.setdefault(row["id"], {})
+            if key not in ratings:  # never over a saved value
+                ratings[key] = value
+                from_watch.setdefault(row["id"], set()).add(key)
+    return RatingValues(values=values, from_watch=from_watch)
 
 
 def rating_order(types: Iterable[EnrichmentType]) -> list[str]:
@@ -135,17 +149,34 @@ def rating_order(types: Iterable[EnrichmentType]) -> list[str]:
     return [t.key for t in types if t.value_kind in ("scale", "number")]
 
 
-def runs_with_notes(conn: sqlite3.Connection, start: date, end: date) -> set[int]:
-    """The runs from `start` to `end` with something the runner wrote (D25: not feel or effort)."""
+@dataclass
+class NotedRuns:
+    """The runs with something the runner wrote (D25: not feel or effort), split two ways.
+
+    Ratings are the numbers among the notes (back, achilles) and text is the words (title, notes).
+    A run with both is in both sets, and in `any` once.
+    """
+
+    any: set[int]
+    ratings: set[int]
+    text: set[int]
+
+
+def noted_runs(conn: sqlite3.Connection, start: date, end: date) -> NotedRuns:
+    """The runs from `start` to `end` with notes, and which of them have ratings and which text."""
     watch = ", ".join("?" for _ in enrichment.WATCH_KEYS)
     rows = conn.execute(
-        "SELECT DISTINCT e.activity_id AS id FROM enrichments e"
+        "SELECT e.activity_id AS id, t.value_kind AS kind FROM enrichments e"
         " JOIN enrichment_types t ON t.id = e.type_id"
         " JOIN activities a ON a.garmin_activity_id = e.activity_id"
         f" WHERE a.is_run = 1 AND a.local_date BETWEEN ? AND ? AND t.key NOT IN ({watch})",
         (start.isoformat(), end.isoformat(), *enrichment.WATCH_KEYS),
     )
-    return {row["id"] for row in rows}
+    noted = NotedRuns(any=set(), ratings=set(), text=set())
+    for row in rows:
+        noted.any.add(row["id"])
+        (noted.text if row["kind"] == "text" else noted.ratings).add(row["id"])
+    return noted
 
 
 def load_wellness(conn: sqlite3.Connection, start: date, end: date) -> dict[str, sqlite3.Row]:
@@ -168,6 +199,7 @@ class PeriodContext:
     ratings: dict[int, dict[str, float]]  # by activity id
     order: list[str]  # the rating keys that get statistics, in order
     wellness: dict[str, sqlite3.Row]  # by date
+    from_watch: dict[int, set[str]] = field(default_factory=dict)  # ratings that are the watch's
 
     def highlights(self, period: PeriodTotals, run_rows: Sequence[sqlite3.Row]) -> Highlights:
         """The figures for one period. `run_rows` are its runs (activities rows), oldest first."""
@@ -228,6 +260,11 @@ def rating_stats(activity_ids: Sequence[int], context: PeriodContext) -> list[Ra
                     runs=len(found),
                     average=round(sum(found) / len(found), 1),
                     maximum=units.plain_number(max(found)),
+                    from_watch=sum(
+                        1
+                        for activity_id in activity_ids
+                        if key in context.from_watch.get(activity_id, set())
+                    ),
                 )
             )
     return stats

@@ -35,7 +35,10 @@ from runlog.zones import (
     run_zone_times_of,
 )
 
-SCHEMA_VERSION = 4  # 4: planned workouts (M10). 3: months of history, zone sets, easy... (M8)
+# 5: review fixes (M11): notes split into ratings and text, the watch's share of a rating, a lap's
+# average against its step's range, what is not recorded, the easy ceiling. 4: planned workouts
+# (M10). 3: months of history, zone sets, easy... (M8).
+SCHEMA_VERSION = 5
 MAX_WEEKS = 104
 MAX_RUNS = 500  # the most `last` can ask for: 104 weeks at 4 runs a week, rounded up
 MAX_HISTORY_MONTHS = 240  # twenty years: more than any history there will be
@@ -43,8 +46,36 @@ DEFAULT_DETAIL_WEEKS = 12  # how many of the newest weeks are shown in full
 
 # The leftover final lap of a run is left out when it is shorter than this: a few metres.
 MIN_LEFTOVER_LAP_M = 100
+# It is marked + (not comparable with the full laps) only when it is shorter than this. A longer
+# one is a real stretch of running, so it is shown as a lap of its own, with its distance and time.
+MAX_MARKED_LEFTOVER_M = 750
+
+# What the app has no place to record, or does not put in the pack. The pack says so, because a
+# reader can't tell "nothing happened" from "nothing is recorded". An item is dropped when the
+# runner has set up a type with one of its keys: then it is recorded, run by run.
+NOT_RECORDED = (
+    ("shoes", ("shoes", "shoe", "gear")),
+    ("the route (coordinates are left out on purpose)", ("route",)),
+    ("fuel and drink", ("fuel", "nutrition", "drink")),
+    ("the weather and temperature", ("weather", "conditions", "temperature")),
+    (
+        "stretching, mobility and strength work the watch did not record "
+        "(what it did record is under Other activities)",
+        ("stretching", "mobility", "strength", "physio"),
+    ),
+    ("time spent sitting or driving", ("sitting", "driving")),
+    ("daily steps and other all-day movement (the app holds steps but leaves them out)", ()),
+)
 
 FULL, COMPACT = "full", "compact"  # how much a week or a run shows
+
+# The key in the pack's athlete details for the top of zone 2 today: where easy running ends.
+EASY_CEILING = "easy_ceiling_bpm"
+
+# The rolling totals count back from today, whatever the pack covers: these many days, each its
+# own figure, and the calendar weeks back to this many weeks ago (this week included).
+ROLLING_DAYS = (7, 28)
+ROLLING_WEEKS = 8
 
 # A week or month rarely holds more than two moves of the heart rate zones, and each is told in
 # full. A long list is summed up instead.
@@ -57,8 +88,13 @@ def reading_guide(
     compact: bool = False,
     history: bool = False,
     planned: bool = False,
+    easy_ceiling: bool = False,
 ) -> list[str]:
-    """How to read the pack. It names the types that count as notes, so a type you add appears."""
+    """How to read the pack. It names the types that count as notes, so a type you add appears.
+
+    `easy_ceiling` says the Athlete section gives today's top of zone 2, so the guide can point
+    at it.
+    """
     notes = ", ".join(note_keys) if note_keys else "none set up"
     guide = [
         "This pack comes from a runner's own training log: numbers recorded by a Garmin watch, "
@@ -68,35 +104,48 @@ def reading_guide(
         "Pace is minutes per kilometre. Laps show each lap's pace, then in brackets its average "
         "heart rate and the metres climbed (for example 5:41 (149, ↑12 m)). A lap that is not a "
         "whole kilometre also gives its distance and time before its pace (for example "
-        "0.40 km in 1:30 = 3:45/km). A lap marked + is the shorter leftover at the end of the run, "
-        "after the last full lap. It can include a slow cool-down or walking, so its pace can be "
-        "much slower than the rest and is not comparable with the full laps.",
+        "0.40 km in 1:30 = 3:45/km). A lap marked + is the shorter leftover at the end of the run "
+        f"(under {MAX_MARKED_LEFTOVER_M / 1000:.2f} km), after the last full lap. It can include "
+        "a slow cool-down or walking, so its pace can be much slower than the rest and is not "
+        "comparable with the full laps. A longer leftover is not marked: it is a lap of its own.",
         "Running, walking and standing are the watch's own split of a run's time. The pace beside "
         "the running time leaves the walking out, so it is faster than the run's average pace. "
         f"Standing is only listed when it is {MIN_STANDING_S} seconds or more.",
         "Zones (Z1 to Z5) shows the time spent in each of the watch's five heart rate zones. The "
-        "heart rates each zone covers are given once, in a line starting Zone ranges, above the "
-        "first run they apply to, and again only when they change: a run without such a line "
-        "has the same ranges as the one before it. The watch sets them for each run's day, and "
-        "the limits move a few beats over time, so keep that in mind when comparing zone times "
-        "between runs. A run with no zone ranges has none saved. The zone boundaries under "
+        "heart rates each zone covers are given in a line starting Zone ranges, above the first "
+        "run they apply to. A later run with the same ranges says so and names the run that "
+        'gave them ("Zone ranges: same as 2026-11-03"), and a run with none saved says that. '
+        "The watch sets them for each run's day, and the limits move a few beats over time, so "
+        "keep that in mind when comparing zone times between runs. The zone boundaries under "
         "Athlete are today's. Below Z1 is the time under the lowest heart rate of zone 1. Time "
         "with no heart rate reading at all (a strap that lost contact) is in no zone, and is "
         "listed apart where a run has any.",
-        "Easy means everything below the top of zone 2: below zone 1, zone 1 and zone 2. Mix "
-        "gives the share of the time with a heart rate reading that was easy, in zone 3, and in "
-        "zones 4 and 5. It describes how the time was spent: easy is not a target, and zone 3 "
-        "is useful base work too. A mix only covers the runs that have zone times.",
+        "Easy means everything below the top of zone 2: below zone 1, zone 1 and zone 2"
+        + (" (today's top of zone 2 is under Athlete)" if easy_ceiling else "")
+        + ". Mix gives the share of the time with a heart rate reading that was easy, in zone 3, "
+        "and in zones 4 and 5. It describes how the time was spent: easy is not a target, and "
+        "zone 3 is useful base work too. A mix only covers the runs that have zone times.",
         f"A quality session is a run with at least {periods.QUALITY_MIN_S // 60} minutes in zones "
         "4 and 5 together that make up at least a third of its time with a heart rate reading. "
         "It is a rule of thumb from the heart rate data, not a label from the watch.",
         "Ratings give the average and the highest of each rating (feel, effort, back and so on) "
         "over the runs that have a value for it, and say how many that was when it isn't every "
-        "run. Feel and effort use the watch's own answers where the runner saved none.",
+        "run. Feel and effort use the watch's own answers where the runner saved none, and the "
+        "figure says how many of its values those are.",
+        "Training effect (aerobic and anaerobic, 0 to 5) and load, on a run's Also line, are "
+        "Garmin's own estimates for the activity. Training effect says how much the session "
+        "worked the aerobic and the anaerobic system. Load says how much it taxed the body: "
+        "higher is harder. Garmin "
+        "does not publish how either is worked out, and both depend on the runner's own fitness "
+        "profile, so compare them with the runner's other runs, not with anyone else's.",
         "Wellness gives daily averages of the resting heart rate, the overnight HRV and the sleep "
         "from the watch, over the days that have a reading: 5 of 7 days means two days had none.",
         "Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts "
         "only the days in this pack.",
+        "Rolling totals count back from the day the pack was made, whatever the pack covers: the "
+        "last 7 and 28 days, then whole Monday-to-Sunday weeks for the weeks before the pack's "
+        "window and for any week the window cuts short (the pack's own week totals count only "
+        "the days inside it). They are the recent load, so use them rather than a cut week.",
     ]
     if compact:
         guide.append(
@@ -109,9 +158,14 @@ def reading_guide(
             "A planned workout is a structured session (for example made in Garmin Connect) that "
             "the runner started on the watch. The pack gives the plan, then each lap beside the "
             "step it was done against: its time (and for a run its distance and pace), its average "
-            "heart rate, and, for a step with a heart rate or pace range, the share of the lap's "
-            "time with a reading that was inside the range, with any share below or above it. "
-            "Heart rate trails effort, so the start of a step often reads below its range. A "
+            "heart rate, and, for a step with a heart rate or pace range, how far the lap's "
+            "average was from the range (for example 10 bpm above the range) and the share of the "
+            "lap's time with a reading that was inside the range, with any share below or above "
+            "it. Heart rate trails effort in both directions: after a step up the first minute or "
+            "more reads below the range, after a step down it reads above it, and after a big drop "
+            "it can take several minutes to settle. The average against the range is the fairer "
+            "reading for a short step or one that follows a big change, where the share in range "
+            "is harsh. A "
             "repeat is listed once in the plan, and its steps appear again for each round. A step "
             "that was done in more than one lap (a long step run as kilometre laps, or a repeated "
             "one) is also given a total for all its laps. Steps not reached are ones the workout "
@@ -126,7 +180,9 @@ def reading_guide(
             "only. A month marked with a date counts only the days from or up to that date."
         )
     guide += [
-        f"Notes means everything the runner adds themselves: {notes}. Feel and effort "
+        f"Notes means everything the runner adds themselves: {notes}. The pack counts the runs "
+        "that have notes in two ways: ratings are the numbers among them (such as back and "
+        "achilles) and text is the words (such as the title and notes). Feel and effort "
         f"({', '.join(enrichment.WATCH_KEYS)}) are not notes: they are the watch's own questions "
         "after a run, which the runner can confirm or change. The Data notes section is something "
         "else: remarks about how to read the data.",
@@ -151,7 +207,8 @@ class LapLine:
     pace: str | None  # minutes per kilometre, like "5:59"
     avg_hr: int | None
     climb_m: int | None  # metres climbed during the lap
-    partial: bool  # the leftover final lap
+    # The short leftover final lap, under MAX_MARKED_LEFTOVER_M: its pace is not comparable.
+    partial: bool
 
 
 @dataclass
@@ -189,6 +246,11 @@ class PlannedLap:
     in_range_pct: int | None
     below_range_pct: int | None
     above_range_pct: int | None
+    # How far the lap's average was from the step's range: 0 inside it, above 0 over it, below 0
+    # under it. Beats per minute for a heart rate range, seconds per kilometre slower (above 0)
+    # or faster (below 0) for a pace range. None when the step had no such range.
+    avg_hr_vs_range: int | None = None
+    pace_vs_range: int | None = None
 
 
 @dataclass
@@ -206,6 +268,8 @@ class PlannedStepTotal:
     in_range_pct: int | None
     below_range_pct: int | None
     above_range_pct: int | None
+    avg_hr_vs_range: int | None = None  # as on PlannedLap
+    pace_vs_range: int | None = None
 
 
 @dataclass
@@ -363,7 +427,7 @@ class Totals:
     run_walk_runs: int  # how many runs that was
     zones: list[ZoneTime]  # only over the runs that have zone times
     zones_runs: int
-    runs_with_notes: int
+    runs_with_notes: int  # anything the runner wrote: ratings, text, or both (D25)
     other_activities: int
     other_duration_s: int
     other_duration: str
@@ -372,6 +436,46 @@ class Totals:
     quality_sessions: list[str] = field(default_factory=list)  # dates, oldest first
     ratings: list[periods.RatingStat] = field(default_factory=list)
     wellness: periods.WellnessStats | None = None
+    # Of the runs with notes: those with numbers (back, achilles) and those with words (title,
+    # notes). A run with both is in both. "Notes on 4 of 5 runs" can mean four scores and no text.
+    runs_with_ratings: int = 0
+    runs_with_text: int = 0
+
+
+@dataclass
+class NoteCounts:
+    """How many runs have notes, and of those how many have ratings and how many have text."""
+
+    any: int
+    ratings: int
+    text: int
+
+
+@dataclass
+class RollingTotal:
+    """Added-up figures for a stretch of days, counted from the database and not from the pack."""
+
+    label: str  # "Last 7 days (Wed 2026-11-25 to Tue 2026-12-01)", "Week of Mon 2026-11-16"
+    first_day: str  # the days it counts
+    last_day: str
+    runs: int
+    distance_km: float
+    duration_s: float
+    duration: str
+    easy_pct: float | None  # the share of the time with a reading that was easy. None: no zones
+    zones_runs: int  # how many of the runs the easy share is over
+    longest_run_km: float | None
+    km_per_week: float | None  # only where the stretch is a few weeks long
+    note: str | None  # says so where the pack counts only part of the stretch
+
+
+@dataclass
+class RollingTotals:
+    """The recent load, whatever window the pack was asked for (M11)."""
+
+    as_of: str  # the day they are counted back from: the day the pack was made
+    days: list[RollingTotal]  # the last 7 days and the last 28
+    weeks: list[RollingTotal]  # whole weeks the pack doesn't give in full, oldest first
 
 
 @dataclass
@@ -434,6 +538,7 @@ class Pack:
     reading_guide: list[str]
     data_notes: list[str]
     missing_data: list[str]  # what the pack can't say, worked out from the data (M8)
+    not_recorded: list[str]  # what the app never records or leaves out, whatever the data (M11)
     notes_types: list[str]  # the keys that count as notes: everything but feel and effort (D25)
     legend: list[LegendItem]
     totals: Totals
@@ -441,6 +546,7 @@ class Pack:
     history: list[MonthEntry]  # the months before the window, oldest first. Empty: none asked for
     zone_sets: list[ZoneSet]  # the zone ranges the runs in full had, each kept once
     weeks: list[WeekEntry]
+    rolling: RollingTotals
     schema_version: int = SCHEMA_VERSION
 
     @property
@@ -611,10 +717,12 @@ def build_pack(
     history_start = _history_start(start, history_months, first_run)
     span_start = history_start or start
     breaks = dashboard.series_breaks(conn)
+    rated = periods.rating_values(conn, span_start, today)
     context = PeriodContext(
-        ratings=periods.rating_values(conn, span_start, today),
+        ratings=rated.values,
         order=periods.rating_order(types),
         wellness=periods.load_wellness(conn, span_start, today),
+        from_watch=rated.from_watch,
     )
 
     week_entries = []
@@ -630,7 +738,7 @@ def build_pack(
                 partial=_partial_note(period),
                 totals=_totals(
                     period,
-                    sum(1 for run in week_runs if run.notes_status == "recorded"),
+                    _note_counts(week_runs),
                     context.highlights(period, _run_rows_in(rows, period)),
                 ),
                 runs=week_runs,
@@ -643,7 +751,7 @@ def build_pack(
     whole = rollups.totals(rows, start, today)
     totals = _totals(
         whole,
-        sum(1 for run in runs if run.notes_status == "recorded"),
+        _note_counts(runs),
         context.highlights(whole, _run_rows_in(rows, whole)),
     )
 
@@ -652,7 +760,7 @@ def build_pack(
     if history_start is not None:
         history_end = start - timedelta(days=1)
         history_rows = rollups.load_activities(conn, history_start, history_end)
-        noted = periods.runs_with_notes(conn, history_start, history_end)
+        noted = periods.noted_runs(conn, history_start, history_end)
         for period in rollups.months(history_rows, history_start, history_end):
             month_runs = _run_rows_in(history_rows, period)
             history.append(
@@ -665,7 +773,11 @@ def build_pack(
                     partial=_partial_note(period, through_today=False),
                     totals=_totals(
                         period,
-                        sum(1 for row in month_runs if row["garmin_activity_id"] in noted),
+                        NoteCounts(
+                            any=_count_in(month_runs, noted.any),
+                            ratings=_count_in(month_runs, noted.ratings),
+                            text=_count_in(month_runs, noted.text),
+                        ),
                         context.highlights(period, month_runs),
                     ),
                     zone_note=_zone_note(breaks, period),
@@ -673,6 +785,7 @@ def build_pack(
             )
 
     used_type_keys = {entry.key for run in runs for entry in run.entries}
+    athlete = _athlete(values)
     return Pack(
         generated_on=today.isoformat(),
         window_start=start.isoformat(),
@@ -680,13 +793,14 @@ def build_pack(
         selection=selection,
         about_runner=_typed_lines(values.get(profile.ABOUT_ME, "")),
         training_phase=_training_phase(values),
-        athlete=_athlete(values),
+        athlete=athlete,
         reading_guide=reading_guide(
             note_keys,
             compact=any(week.detail == COMPACT for week in week_entries),
             history=bool(history),
             planned=any(run.planned_workout for run in runs)
             or any(activity.planned_workout for activity in other),
+            easy_ceiling=EASY_CEILING in athlete,
         ),
         data_notes=[*_data_notes(values, notes_start, note_keys), *extra_notes],
         missing_data=_missing_data(
@@ -698,6 +812,7 @@ def build_pack(
             today=today,
             first_run_reached=first_run if history_start == first_run else None,
         ),
+        not_recorded=_not_recorded(types),
         notes_types=note_keys,
         legend=_legend(types, used_type_keys),
         totals=totals,
@@ -705,6 +820,16 @@ def build_pack(
         history=history,
         zone_sets=zone_sets,
         weeks=week_entries,
+        rolling=_rolling_totals(
+            conn,
+            today=today,
+            window_start=start,
+            first_run=first_run,
+            # A week the pack gives in full from its first day needs no second line.
+            shown_whole={
+                week.week_start for week in week_entries if week.counted_from == week.week_start
+            },
+        ),
     )
 
 
@@ -841,7 +966,9 @@ def _laps(conn: sqlite3.Connection, activity_ids: list[int]) -> dict[int, list[L
                 pace=units.pace(row["distance_m"], row["duration_s"]),
                 avg_hr=row["avg_hr"],
                 climb_m=units.whole(row["elev_gain_m"]),
-                partial=bool(row["is_partial"]),
+                # The leftover is only marked when it is short: a long one is a real stretch.
+                partial=bool(row["is_partial"])
+                and (row["distance_m"] or 0) < MAX_MARKED_LEFTOVER_M,
             )
         )
     return result
@@ -904,6 +1031,10 @@ def _planned_step_total(workout: workouts.Workout, total: workouts.StepTotal) ->
         in_range_pct=None if shares is None else shares[0],
         below_range_pct=None if shares is None else shares[1],
         above_range_pct=None if shares is None else shares[2],
+        avg_hr_vs_range=workouts.hr_vs_range(total.step, total.avg_hr),
+        pace_vs_range=workouts.pace_vs_range(
+            total.step, workout.sport, total.distance_m, total.duration_s
+        ),
     )
 
 
@@ -925,6 +1056,10 @@ def _planned_lap(workout: workouts.Workout, done: workouts.Done) -> PlannedLap:
         in_range_pct=None if shares is None else shares[0],
         below_range_pct=None if shares is None else shares[1],
         above_range_pct=None if shares is None else shares[2],
+        avg_hr_vs_range=workouts.hr_vs_range(done.step, done.avg_hr),
+        pace_vs_range=workouts.pace_vs_range(
+            done.step, workout.sport, done.distance_m, done.duration_s
+        ),
     )
 
 
@@ -976,7 +1111,7 @@ def _run_walk(row: sqlite3.Row | PeriodTotals) -> RunWalk | None:
     )
 
 
-def _totals(period: PeriodTotals, runs_with_notes: int, highlights: Highlights) -> Totals:
+def _totals(period: PeriodTotals, notes: NoteCounts, highlights: Highlights) -> Totals:
     return Totals(
         runs=period.runs,
         distance_km=round(period.distance_m / 1000, 1),
@@ -989,7 +1124,9 @@ def _totals(period: PeriodTotals, runs_with_notes: int, highlights: Highlights) 
         run_walk_runs=period.split_runs,
         zones=_zone_times(list(period.zone_s)) if period.has_zones else [],
         zones_runs=period.zone_runs,
-        runs_with_notes=runs_with_notes,
+        runs_with_notes=notes.any,
+        runs_with_ratings=notes.ratings,
+        runs_with_text=notes.text,
         other_activities=period.other_activities,
         other_duration_s=round(period.other_duration_s),
         other_duration=units.clock(period.other_duration_s),
@@ -1020,6 +1157,79 @@ def _history_start(window_start: date, history_months: int, first_run: date | No
         return None
     earliest = dashboard.months_back(history_end.replace(day=1), history_months - 1)
     return max(first_run, earliest)
+
+
+def _rolling_totals(
+    conn: sqlite3.Connection,
+    *,
+    today: date,
+    window_start: date,
+    first_run: date | None,
+    shown_whole: set[str],
+) -> RollingTotals:
+    """The recent load, counted from the database and so the same whatever window was asked for.
+
+    The last 7 and 28 days end today. Then come whole Monday-to-Sunday weeks, back to
+    ROLLING_WEEKS weeks ago, but only the ones the pack does not already give from their first day:
+    the weeks before its window, and a week the window starts part-way through (which the pack
+    counts from the window's first day only). Weeks before the first run are left out.
+    """
+    first_monday = rollups.monday_of(today) - timedelta(weeks=ROLLING_WEEKS - 1)
+    earliest = min(first_monday, today - timedelta(days=max(ROLLING_DAYS) - 1))
+    rows = rollups.load_activities(conn, earliest, today)
+
+    days = []
+    for number in ROLLING_DAYS:
+        first = today - timedelta(days=number - 1)
+        label = f"Last {number} days ({_day(first)} to {_day(today)})"
+        inside = [row for row in rows if first.isoformat() <= row["local_date"]]  # none is later
+        days.append(
+            _rolling_total(label, rollups.totals(inside, first, today), inside, days_counted=number)
+        )
+
+    weeks = []
+    for period in rollups.weeks(rows, first_monday, today):
+        if period.first_day.isoformat() in shown_whole:
+            continue
+        if first_run is None or period.last_day < first_run:
+            continue  # before the first run there was nothing to count
+        label = f"Week of {_day(period.first_day)}" + (" (so far)" if period.cut_end else "")
+        note = None
+        if period.first_day < window_start <= period.last_day:
+            note = f"this pack's weeks count only from {_day(window_start)}"
+        weeks.append(_rolling_total(label, period, rows, note=note))
+    return RollingTotals(as_of=today.isoformat(), days=days, weeks=weeks)
+
+
+def _rolling_total(
+    label: str,
+    period: PeriodTotals,
+    rows: list[sqlite3.Row],
+    *,
+    days_counted: int | None = None,
+    note: str | None = None,
+) -> RollingTotal:
+    mix = periods.easy_mix(period)
+    longest = periods.longest_run(_run_rows_in(rows, period))
+    long_enough = days_counted is not None and days_counted >= 14  # a weekly figure needs weeks
+    return RollingTotal(
+        label=label,
+        first_day=period.counted_from.isoformat(),
+        last_day=period.counted_to.isoformat(),
+        runs=period.runs,
+        distance_km=round(period.distance_m / 1000, 1),
+        duration_s=period.duration_s,
+        duration=units.clock(period.duration_s),
+        easy_pct=None if mix is None else mix.easy_pct,
+        zones_runs=period.zone_runs,
+        longest_run_km=None if longest is None else longest.distance_km,
+        km_per_week=(
+            round(period.distance_m / 1000 / (days_counted / 7), 1)
+            if long_enough and days_counted
+            else None
+        ),
+        note=note,
+    )
 
 
 def _partial_note(period: PeriodTotals, *, through_today: bool = True) -> str | None:
@@ -1128,6 +1338,37 @@ def _wellness_gaps(
     return notes
 
 
+def _not_recorded(types: list[EnrichmentType]) -> list[str]:
+    """What the app has no place for, minus anything the runner has since set up a type for."""
+    active = {t.key for t in types if t.active}
+    return [text for text, keys in NOT_RECORDED if not active.intersection(keys)]
+
+
+def _note_counts(runs: list[RunEntry]) -> NoteCounts:
+    """The note counts for runs listed in the pack: the title is text, the rest go by their kind."""
+
+    def has_ratings(run: RunEntry) -> bool:
+        return any(
+            entry.kind != "text" and enrichment.is_note_key(entry.key) for entry in run.entries
+        )
+
+    def has_text(run: RunEntry) -> bool:
+        return bool(run.title) or any(
+            entry.kind == "text" and enrichment.is_note_key(entry.key) for entry in run.entries
+        )
+
+    return NoteCounts(
+        any=sum(1 for run in runs if run.notes_status == "recorded"),
+        ratings=sum(1 for run in runs if has_ratings(run)),
+        text=sum(1 for run in runs if has_text(run)),
+    )
+
+
+def _count_in(rows: list[sqlite3.Row], activity_ids: set[int]) -> int:
+    """How many of the rows (activities) are among the ids."""
+    return sum(1 for row in rows if row["garmin_activity_id"] in activity_ids)
+
+
 def _notes_status(has_notes: bool, local_date: str, notes_start: date | None) -> str:
     if has_notes:
         return "recorded"
@@ -1168,6 +1409,9 @@ def _athlete(values: dict[str, str]) -> dict[str, Any]:
         athlete["heart_rate_zones"] = zones
         if values.get(profile.HR_ZONE_METHOD):
             athlete["heart_rate_zone_method"] = values[profile.HR_ZONE_METHOD]
+    if "hr_zone3_floor" in values:
+        # Easy is everything below the top of zone 2, which is one beat below where zone 3 starts.
+        athlete[EASY_CEILING] = int(values["hr_zone3_floor"]) - 1
     return athlete
 
 

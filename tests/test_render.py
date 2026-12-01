@@ -47,6 +47,7 @@ def test_the_sections_come_in_a_sensible_order(markdown):
         "## What is missing from the data",
         "## Athlete",
         "## What each note and rating means",
+        "## Rolling totals",
         "## Totals",
         "## Week of Mon 2026-10-26",
         "## Week of Mon 2026-11-02",
@@ -158,9 +159,10 @@ def test_the_legend_words_for_other_kinds_of_value(conn):
 def test_the_totals_line(markdown):
     assert (
         "4 runs · 30.2 km · 2:57:35 · 5:53/km · climb 55 m · avg HR 143"
-        " · notes (title, notes, back, achilles) on 1 of 4 runs\n"
+        " · notes (title, notes, back, achilles) on 1 of 4 runs (ratings on 1, text on 1)\n"
         "Highlights: longest run 10.00 km (Sun 2026-11-01, 1:00:00)\n"
-        "Ratings: feel avg 3, max 3 (2 of 4 runs) · rpe avg 5, max 6 (2 of 4 runs)"
+        "Ratings: feel avg 3, max 3 (2 of 4 runs, 1 from the watch)"
+        " · rpe avg 5, max 6 (2 of 4 runs, 1 from the watch)"
         " · back avg 4, max 4 (1 of 4 runs) · achilles avg 0, max 0 (1 of 4 runs)\n"
         "Other activities: 1, 16:51 in total\n"
     ) in markdown
@@ -171,9 +173,9 @@ def test_the_totals_line_for_a_single_run_and_no_other_activities(conn):
     text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
     assert (
         "1 run · 8.0 km · 45:00 · 5:38/km · avg HR 150"
-        " · notes (title, notes, back, achilles) on 0 of 1 run\n"
+        " · notes (title, notes, back, achilles) on 0 of 1 run (ratings on 0, text on 0)\n"
     ) in text
-    assert "Other activities" not in text
+    assert "\nOther activities:" not in text and "## Other activities" not in text
 
 
 # ---------------------------------------------------------------- a run
@@ -282,13 +284,43 @@ def test_intervals_show_their_distance_and_time(conn):
     )
 
 
+def laps_line(conn):
+    text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
+    return next(line for line in text.splitlines() if line.startswith("Laps"))
+
+
 def test_a_leftover_lap_shows_its_own_pace_not_just_its_time(conn):
-    """The reported problem: '+0.99 km 7:55' read like a pace. Its real pace is 8:02/km."""
+    """The reported problem: '+0.46 km 2:58' read like a pace. Its real pace is 6:27/km."""
+    add_run(conn, 1, "2026-11-20")
+    add_laps(conn, 1, (1000.0, 371.0, 140, False), (460.0, 178.0, 138, True, 10.0))
+    assert laps_line(conn).endswith("6:11 (140) · +0.46 km in 2:58 = 6:27/km (138, ↑10 m)")
+    assert "+0.46 km 2:58" not in laps_line(conn)
+
+
+def test_a_leftover_of_nearly_a_kilometre_is_an_ordinary_lap_not_a_marked_stub(conn):
+    """22 Nov: the 0.99 km at the end, with 37 m of climb, was flagged as a cool-down stub."""
     add_run(conn, 1, "2026-11-20")
     add_laps(conn, 1, (1000.0, 371.0, 140, False), (990.0, 475.0, 134, True, 37.0))
-    text = render_markdown(build_pack(conn, weeks=4, today=TODAY))
-    assert "6:11 (140) · +0.99 km in 7:55 = 8:00/km (134, ↑37 m)" in text
-    assert "+0.99 km 7:55" not in text
+    assert laps_line(conn).endswith("6:11 (140) · 8:00 (134, ↑37 m)")
+    assert "+" not in laps_line(conn)
+
+
+@pytest.mark.parametrize(
+    ("metres", "marked"),
+    [(100.0, True), (460.0, True), (749.0, True), (750.0, False), (800.0, False)],
+)
+def test_the_leftover_is_marked_only_under_three_quarters_of_a_kilometre(conn, metres, marked):
+    add_run(conn, 1, "2026-11-20")
+    add_laps(conn, 1, (1000.0, 371.0, 140, False), (metres, metres * 0.4, 135, True))
+    leftover = laps_line(conn).split(" · ")[-1]
+    assert leftover.startswith("+") is marked
+    assert f"{metres / 1000:.2f} km in" in leftover  # a lap that is not a kilometre says so
+
+
+def test_a_stub_under_the_floor_is_still_left_out_altogether(conn):
+    add_run(conn, 1, "2026-11-20")
+    add_laps(conn, 1, (1000.0, 371.0, 140, False), (9.0, 4.0, 135, True))
+    assert laps_line(conn).endswith("6:11 (140)")
 
 
 def test_every_kind_of_lap_token(conn):
@@ -404,7 +436,8 @@ def test_the_other_activities_of_a_week_are_listed_under_it(busy_week):
 def test_the_reading_guide_explains_zones_walking_weeks_and_climb(busy_week):
     assert "(for example 5:41 (149, ↑12 m))" in busy_week
     assert "(for example 0.40 km in 1:30 = 3:45/km)" in busy_week
-    assert "given once, in a line starting Zone ranges" in busy_week
+    assert "given in a line starting Zone ranges" in busy_week
+    assert '("Zone ranges: same as 2026-11-03")' in busy_week
     assert "The watch sets them for each run's day" in busy_week
     assert "The zone boundaries under Athlete are today's" in busy_week
     assert "leaves the walking out" in busy_week
@@ -603,7 +636,7 @@ def runs_in(data):
 
 def test_json_is_valid_and_has_a_version(pack):
     data = json.loads(render_json(pack))
-    assert data["schema_version"] == 4
+    assert data["schema_version"] == 5
     assert [run["date"] for run in runs_in(data)] == [
         "2026-11-01",
         "2026-11-12",
@@ -744,7 +777,7 @@ def test_the_json_carries_the_background_and_the_phase(conn):
         "base_building": ["Easy."],
         "training_block": ["Hard."],
     }
-    assert data["schema_version"] == 4
+    assert data["schema_version"] == 5
 
 
 def test_the_json_has_empty_values_not_missing_keys_when_nothing_is_set(conn):

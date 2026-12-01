@@ -353,6 +353,64 @@ def shares_text(inside: int, below: int, above: int) -> str:
     return " · ".join(parts)
 
 
+def hr_vs_range(step: Step | None, avg_hr: float | None) -> int | None:
+    """How far an average heart rate was from the step's range, in beats per minute.
+
+    0 when it was inside the range, above 0 when over the top of it, below 0 when under the
+    bottom. None when the step has no heart rate range of its own (no step, a zone target, or no
+    target) or there is no average. The range is compared as it is shown, in whole beats.
+    """
+    if avg_hr is None or step is None or not _has_range(step, "heart_rate"):
+        return None
+    low, high = round(step.target_low or 0), round(step.target_high or 0)
+    if avg_hr > high:
+        return round(avg_hr) - high
+    if avg_hr < low:
+        return round(avg_hr) - low
+    return 0
+
+
+def pace_vs_range(
+    step: Step | None, sport: str, distance_m: float | None, duration_s: float | None
+) -> int | None:
+    """How far a run's average pace was from the step's pace range, in seconds per kilometre.
+
+    0 when inside, above 0 when slower than the slow end of the range, below 0 when faster than
+    the fast end. None unless this is a run, the step has a pace range of its own, and the lap
+    has a distance and a time. Compared as the paces are shown, to the second.
+    """
+    if sport != "running" or step is None or not _has_range(step, "speed"):
+        return None
+    if not distance_m or not duration_s or not step.target_low or not step.target_high:
+        return None
+    pace = round(duration_s / distance_m * 1000)
+    slowest, fastest = round(1000 / step.target_low), round(1000 / step.target_high)
+    if pace > slowest:
+        return pace - slowest
+    if pace < fastest:
+        return pace - fastest
+    return 0
+
+
+def vs_range_text(amount: int, *, pace: bool = False) -> str:
+    """'10 bpm above the range', '8 s/km slower than the range' or 'inside the range'."""
+    if amount == 0:
+        return "inside the range"
+    if pace:
+        return f"{abs(amount)} s/km {'slower' if amount > 0 else 'faster'} than the range"
+    return f"{abs(amount)} bpm {'above' if amount > 0 else 'below'} the range"
+
+
+def _has_range(step: Step, kind: str) -> bool:
+    """Does the step have a range of its own of this kind (not a zone, which has no numbers)?"""
+    return (
+        step.target_type == kind
+        and step.target_zone is None
+        and step.target_low is not None
+        and step.target_high is not None
+    )
+
+
 def _pace(metres_per_second: float) -> str:
     seconds = round(1000 / metres_per_second)
     return f"{seconds // 60}:{seconds % 60:02d}"

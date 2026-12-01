@@ -1,5 +1,6 @@
 """Months of earlier history, compact older weeks, zone sets and what is missing (M8)."""
 
+import re
 from datetime import date
 
 import pytest
@@ -155,7 +156,7 @@ def test_history_is_in_the_json(log):
     assert [month["month"] for month in data["history"]] == ["2026-09", "2026-10"]
     assert data["history"][0]["totals"]["runs"] == 3
     assert "runs" not in data["history"][0]  # totals only: no single runs
-    assert data["schema_version"] == 4
+    assert data["schema_version"] == 5
 
 
 # ---------------------------------------------------------------- compact older weeks
@@ -296,18 +297,36 @@ def test_a_run_with_no_saved_ranges_has_no_set_and_is_never_given_one(log):
     assert (run.zones, run.zone_set) == ([], None)  # it has no zone times either
 
 
-def test_the_ranges_are_printed_before_the_first_run_and_again_only_when_they_change(log):
+def ranges_said_by_each_run(text):
+    """The Zone ranges line of every run in the Markdown, by date. None: it has no such line."""
+    runs = re.finditer(r"(?ms)^### (\d{4}-\d\d-\d\d)(.*?)(?=^#|\Z)", text)
+    return {
+        run[1]: next((x for x in run[2].splitlines() if x.startswith("Zone ranges")), None)
+        for run in runs
+    }
+
+
+def test_the_ranges_are_printed_in_full_once_and_every_later_run_says_which_it_had(log):
     text = render_markdown(long_pack(log))
-    lines = [line for line in text.splitlines() if line.startswith("Zone ranges")]
-    assert lines == [
+    first = (
         "Zone ranges (bpm): Z1 103-127 · Z2 128-143 · Z3 144-155 · Z4 156-169 · Z5 170-182"
-        " · below Z1 under 103",
+        " · below Z1 under 103"
+    )
+    second = (
         "Zone ranges (bpm): Z1 98-122 · Z2 123-138 · Z3 139-150 · Z4 151-164 · Z5 165-177"
-        " · below Z1 under 98",
-        "Zone ranges (bpm): Z1 103-127 · Z2 128-143 · Z3 144-155 · Z4 156-169 · Z5 170-182"
-        " · below Z1 under 103",
-    ]
-    assert text.count("\nEasy: ") == 6  # but every run with zone times keeps its own
+        " · below Z1 under 98"
+    )
+    same_as_first = "Zone ranges: same as 2026-10-27"
+    assert ranges_said_by_each_run(text) == {
+        "2026-10-27": first,
+        "2026-11-03": same_as_first,
+        "2026-11-10": same_as_first,
+        "2026-11-14": same_as_first,
+        "2026-11-17": None,  # no zone times at all, so no ranges to say
+        "2026-11-21": second,
+        "2026-11-22": first,  # the first set is back, so it is printed again, not "same as"
+    }
+    assert text.count("\nEasy: ") == 6  # and every run with zone times keeps its own
 
 
 def test_a_run_with_zone_times_but_no_ranges_says_so_and_the_next_run_repeats_them(conn):
@@ -433,7 +452,7 @@ def test_missing_data_has_its_own_section_when_there_is_something_to_say(log):
     assert "## What is missing from the data" in render_markdown(long_pack(log))
 
 
-def test_a_complete_log_has_no_missing_data_section(conn):
+def test_a_complete_log_still_has_the_section_and_says_no_gaps_were_found(conn):
     add_run(conn, 1, "2026-11-20", run_s=2400.0, walk_s=300.0, stand_s=0.0,
             run_distance_m=7500.0, walk_distance_m=500.0,
             **in_zones(300, 1500, 800, 100, 0, **ZONES_A))  # fmt: skip
@@ -443,4 +462,6 @@ def test_a_complete_log_has_no_missing_data_section(conn):
             "INSERT INTO wellness_daily (date, resting_hr) VALUES (?, 50)", (f"2026-11-{day}",)
         )
     text = render_markdown(build_pack(conn, today=TODAY, weeks=1))
-    assert "## What is missing from the data" not in text
+    section = text.split("## What is missing from the data\n")[1].split("\n\n")[0]
+    assert section.splitlines()[0].startswith("- No gaps found in what the app holds")
+    assert "shoes" in section and "time spent sitting or driving" in section

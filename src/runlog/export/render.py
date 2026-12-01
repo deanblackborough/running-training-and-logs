@@ -11,6 +11,7 @@ from datetime import date
 from runlog import workouts
 from runlog.export.pack import (
     COMPACT,
+    EASY_CEILING,
     MIN_STANDING_S,
     WEEKDAYS,
     LapLine,
@@ -21,6 +22,8 @@ from runlog.export.pack import (
     PlannedStep,
     PlannedStepTotal,
     PlannedWorkoutEntry,
+    RollingTotal,
+    RollingTotals,
     RunEntry,
     RunWalk,
     Totals,
@@ -41,6 +44,17 @@ MIN_RUNS_FOR_HIGHLIGHTS = 2
 
 # The dates of the quality sessions are listed up to this many, then only counted.
 MOST_QUALITY_DATES_LISTED = 6
+
+# What the "missing from the data" section says when its checks found no gap, and how it
+# introduces the things the app never records.
+NO_GAPS_FOUND = (
+    "No gaps found in what the app holds for these runs (zone times, the run and walk split, "
+    "laps and wellness figures are all there)."
+)
+NOT_RECORDED_INTRO = (
+    "Not recorded, or not in this pack, whatever the runs look like, so nothing here says "
+    "whether they changed: "
+)
 
 
 def render_json(pack: Pack) -> str:
@@ -76,10 +90,12 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
     add("## Data notes")
     lines += [f"- {note}" for note in pack.data_notes]
     add("")
-    if pack.missing_data:
-        add("## What is missing from the data")
-        lines += [f"- {note}" for note in pack.missing_data]
-        add("")
+    # Always printed: the prompt says to read it first, and "nothing found" is worth knowing.
+    add("## What is missing from the data")
+    lines += [f"- {note}" for note in pack.missing_data] or [f"- {NO_GAPS_FOUND}"]
+    if pack.not_recorded:
+        lines.append(f"- {NOT_RECORDED_INTRO}{_list_in_words(pack.not_recorded)}.")
+    add("")
 
     if pack.athlete:
         add("## Athlete")
@@ -90,6 +106,10 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
         add("## What each note and rating means")
         lines += [_legend_line(item) for item in pack.legend]
         add("")
+
+    add("## Rolling totals")
+    lines += _rolling_lines(pack.rolling)
+    add("")
 
     if pack.history:
         add("## Earlier history, month by month")
@@ -165,6 +185,11 @@ def _athlete_lines(pack: Pack) -> list[str]:
         lines.append(
             f"- Heart rate zones today (bpm): {zones}" + (f" ({method})" if method else "")
         )
+    if EASY_CEILING in athlete:
+        lines.append(
+            f"- Easy is up to {athlete[EASY_CEILING]} bpm today, the top of zone 2 "
+            "(the limits move a few beats over time)"
+        )
     return lines
 
 
@@ -179,16 +204,25 @@ def _legend_line(item) -> str:
     return f"- {item.key}: {item.label}, {meaning}{hint}{watch}{retired}"
 
 
-class _ZoneRangesShown:
-    """Remembers which zone ranges were last printed, so a run only repeats them when they change.
+def _list_in_words(items: list[str]) -> str:
+    """'a', or 'a; b; and c'. Semicolons, because the items themselves may have commas."""
+    if len(items) <= 1:
+        return "".join(items)
+    return "; ".join(items[:-1]) + "; and " + items[-1]
 
-    The ranges of each set are in the pack once. Runs are read oldest first, and the line is
-    printed before the first run of each stretch with the same ranges.
+
+class _ZoneRangesShown:
+    """Remembers which zone ranges were last printed, so each run can say which ones it had.
+
+    The ranges of each set are in the pack once, in full, before the first run that had them.
+    Every later run with zones says either "same as <date>" (the run that gave them) or that
+    none were saved, so a missing line never has to be read as either.
     """
 
     def __init__(self, pack: Pack) -> None:
         self.pack = pack
         self.shown: int | None = None
+        self.shown_on: str | None = None  # the date of the run that printed the set in `shown`
 
     def lines_for(self, run: RunEntry) -> list[str]:
         if not run.zones:
@@ -197,8 +231,9 @@ class _ZoneRangesShown:
             self.shown = None  # the next run with ranges must say what they are
             return ["Zone ranges: not saved for this run"]
         if run.zone_set == self.shown:
-            return []
+            return [f"Zone ranges: same as {self.shown_on}"]
         self.shown = run.zone_set
+        self.shown_on = run.date
         zone_set = self.pack.zone_set(run.zone_set)
         assert zone_set is not None
         bands = " · ".join(
@@ -249,6 +284,37 @@ def _month_lines(month: MonthEntry) -> list[str]:
     return lines
 
 
+def _rolling_lines(rolling: RollingTotals) -> list[str]:
+    """The last 7 and 28 days, then whole weeks: counted from today, whatever the pack covers."""
+    lines = [f"Counted back from {rolling.as_of}, whatever this pack covers."]
+    lines += [_rolling_line(total) for total in rolling.days]
+    if rolling.weeks:
+        lines.append(
+            "Whole Monday-to-Sunday weeks from before this pack's window, or that it cuts short, "
+            "oldest first:"
+        )
+        lines += [_rolling_line(total) for total in rolling.weeks]
+    return lines
+
+
+def _rolling_line(total: RollingTotal) -> str:
+    """'- Week of Mon 2026-11-16: 4 runs · 38.9 km · 4:15:49 · easy 56% · longest run 18.00 km'."""
+    parts = [_count(total.runs, "run")]
+    if total.runs:
+        parts += [f"{total.distance_km:.1f} km", total.duration or "0:00"]
+        if total.easy_pct is not None:
+            easy = f"easy {total.easy_pct:.0f}%"
+            if total.zones_runs < total.runs:
+                easy += f" (zone times for {total.zones_runs} of {total.runs} runs)"
+            parts.append(easy)
+        if total.longest_run_km is not None:
+            parts.append(f"longest run {total.longest_run_km:.2f} km")
+        if total.km_per_week is not None:
+            parts.append(f"{total.km_per_week:.1f} km a week")
+    note = f" ({total.note})" if total.note else ""
+    return f"- {total.label}: {' · '.join(parts)}{note}"
+
+
 def _notes_label(note_keys: list[str]) -> str:
     """The word "notes", with what it covers spelled out: notes (title, notes, back, achilles)."""
     return f"notes ({', '.join(note_keys)})" if note_keys else "notes"
@@ -281,7 +347,10 @@ def _totals_lines(
         if totals.avg_hr is not None:
             parts.append(f"avg HR {totals.avg_hr}")
     if notes_label:
-        parts.append(f"{notes_label} on {totals.runs_with_notes} of {_count(totals.runs, 'run')}")
+        parts.append(
+            f"{notes_label} on {totals.runs_with_notes} of {_count(totals.runs, 'run')}"
+            f" (ratings on {totals.runs_with_ratings}, text on {totals.runs_with_text})"
+        )
     lines = [prefix + " · ".join(parts)]
     covered = (
         f" (for {totals.zones_runs} of {totals.runs} runs)"
@@ -351,8 +420,18 @@ def _quality_text(totals: Totals) -> str:
 
 
 def _rating_stat_text(stat: RatingStat, runs: int) -> str:
+    """'feel avg 3.2, max 4 (4 of 5 runs, 1 from the watch)': what the figure rests on."""
     text = f"{stat.key} avg {stat.average:g}, max {stat.maximum:g}"
-    return text + (f" ({stat.runs} of {runs} runs)" if stat.runs < runs else "")
+    basis = []
+    if stat.runs < runs:
+        basis.append(f"{stat.runs} of {runs} runs")
+    if stat.from_watch:
+        basis.append(
+            "all from the watch"
+            if stat.from_watch == stat.runs
+            else f"{stat.from_watch} from the watch"
+        )
+    return text + (f" ({', '.join(basis)})" if basis else "")
 
 
 def _wellness_text(wellness: WellnessStats) -> str:
@@ -439,9 +518,9 @@ def _step_total_text(total: PlannedStepTotal) -> str:
     if total.distance_km:
         done.append(f"{total.distance_km:.2f} km")
     if total.pace:
-        done.append(f"{total.pace}/km")
+        done.append(_with_range(f"{total.pace}/km", total.pace_vs_range, pace=True))
     if total.avg_hr is not None:
-        done.append(f"avg HR {total.avg_hr}")
+        done.append(_with_range(f"avg HR {total.avg_hr}", total.avg_hr_vs_range))
     if total.in_range_pct is not None:
         shares = (total.in_range_pct, total.below_range_pct or 0, total.above_range_pct or 0)
         done.append(f"in range {workouts.shares_text(*shares)}")
@@ -459,13 +538,20 @@ def _planned_lap_text(lap: PlannedLap) -> str:
     if lap.distance_km:
         done.append(f"{lap.distance_km:.2f} km")
     if lap.pace:
-        done.append(f"{lap.pace}/km")
+        done.append(_with_range(f"{lap.pace}/km", lap.pace_vs_range, pace=True))
     if lap.avg_hr is not None:
-        done.append(f"avg HR {lap.avg_hr}")
+        done.append(_with_range(f"avg HR {lap.avg_hr}", lap.avg_hr_vs_range))
     if lap.in_range_pct is not None:
         shares = (lap.in_range_pct, lap.below_range_pct or 0, lap.above_range_pct or 0)
         done.append(f"in range {workouts.shares_text(*shares)}")
     return f"Lap {lap.lap} ({where}): " + ", ".join(done)
+
+
+def _with_range(text: str, amount: int | None, *, pace: bool = False) -> str:
+    """'avg HR 115 (10 bpm above the range)', or the text alone when the step has no such range."""
+    if amount is None:
+        return text
+    return f"{text} ({workouts.vs_range_text(amount, pace=pace)})"
 
 
 def _run_lines(run: RunEntry, notes_label: str, ranges: _ZoneRangesShown) -> list[str]:

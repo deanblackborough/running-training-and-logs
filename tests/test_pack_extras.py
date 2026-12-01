@@ -278,7 +278,7 @@ def test_the_new_figures_are_in_the_json(conn):
     assert totals["easy_mix"].keys() == {
         "easy_s", "easy", "easy_pct", "zone3_pct", "zone4_up_pct",
     }  # fmt: skip
-    assert totals["ratings"][0].keys() == {"key", "runs", "average", "maximum"}
+    assert totals["ratings"][0].keys() == {"key", "runs", "average", "maximum", "from_watch"}
     assert totals["wellness"].keys() >= {"days", "days_in_period", "resting_hr", "hrv_ms", "sleep"}
 
 

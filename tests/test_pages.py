@@ -1766,7 +1766,7 @@ def test_the_request_for_claude_can_be_left_out(client, conn):
 def test_the_export_page_can_show_json(client, conn):
     seeded_run(conn, 1, recent_day())
     data = json.loads(textarea_text(client.get("/export?format=json").text))
-    assert data["schema_version"] == 4
+    assert data["schema_version"] == 5
     assert sum(len(week["runs"]) for week in data["weeks"]) == 1
 
 
@@ -1810,7 +1810,8 @@ def test_the_export_page_opens_on_the_last_two_runs(client, conn):
     page = client.get("/export?prompt=none").text
     text = textarea_text(page)
     assert "(last 2 runs)" in text.splitlines()[0]
-    assert "1.00 km" in text and "2.00 km" in text and "3.00 km" not in text
+    runs = text.split("\n## Totals\n", 1)[1]  # the rolling totals look outside the choice
+    assert "1.00 km" in runs and "2.00 km" in runs and "3.00 km" not in runs
     assert re.search(r'id="by-last" name="by" value="last" checked', page)
     assert 'name="last" inputmode="numeric" value="2"' in page
 
@@ -1820,7 +1821,8 @@ def test_the_last_run_can_be_chosen(client, conn):
     seeded.add_run(conn, 2, recent_day(5), distance=4000.0)
     text = textarea_text(client.get("/export?by=last&last=1&prompt=none").text)
     assert "(last run)" in text.splitlines()[0]
-    assert "7.00 km" in text and "4.00 km" not in text
+    runs = text.split("\n## Totals\n", 1)[1]  # the rolling totals look outside the choice
+    assert "7.00 km" in runs and "4.00 km" not in runs
 
 
 def test_everything_since_a_date_can_be_chosen_and_the_page_remembers_it(client, conn):
@@ -1830,7 +1832,8 @@ def test_everything_since_a_date_can_be_chosen_and_the_page_remembers_it(client,
     page = client.get(f"/export?by=since&since={since}&prompt=none").text
     text = textarea_text(page)
     assert f"(since {since})" in text.splitlines()[0]
-    assert "7.00 km" in text and "4.00 km" not in text
+    runs = text.split("\n## Totals\n", 1)[1]  # the rolling totals look outside the choice
+    assert "7.00 km" in runs and "4.00 km" not in runs
     assert re.search(r'id="by-since" name="by" value="since" checked', page)
     assert f'name="since" value="{since}"' in page
     assert 'id="by-last" name="by" value="last" checked' not in page
@@ -1896,7 +1899,7 @@ def test_the_pack_can_be_downloaded_as_a_file(client, conn):
     assert js.headers["content-type"].startswith("application/json") and js.headers[
         "content-disposition"
     ].endswith('.json"')
-    assert json.loads(js.text)["schema_version"] == 4
+    assert json.loads(js.text)["schema_version"] == 5
 
 
 def test_a_bad_download_request_is_a_readable_400(client, conn):

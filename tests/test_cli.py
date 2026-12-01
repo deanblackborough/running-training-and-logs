@@ -229,7 +229,8 @@ def test_export_can_give_just_the_last_run(logged, capsys):
     assert main(["export", "--last", "1"]) == 0
     out = capsys.readouterr().out
     assert "(last run)" in out.splitlines()[0]
-    assert "8.00 km" in out and "5.00 km" not in out  # only the most recent run
+    runs = out.split("\n## Totals\n", 1)[1]  # the rolling totals look outside the choice
+    assert "8.00 km" in runs and "5.00 km" not in runs  # only the most recent run
 
 
 def test_export_can_give_the_last_few_runs(logged, capsys):
@@ -240,7 +241,8 @@ def test_export_can_give_the_last_few_runs(logged, capsys):
     assert main(["export", "--last", "2"]) == 0
     out = capsys.readouterr().out
     assert "(last 2 runs)" in out.splitlines()[0]
-    assert "8.00 km" in out and "5.00 km" in out and "6.00 km" not in out
+    runs = out.split("\n## Totals\n", 1)[1]  # the rolling totals look outside the choice
+    assert "8.00 km" in runs and "5.00 km" in runs and "6.00 km" not in runs
 
 
 def test_export_can_give_everything_since_a_date(logged, capsys):
@@ -250,7 +252,8 @@ def test_export_can_give_everything_since_a_date(logged, capsys):
     assert main(["export", "--since", recent(10)]) == 0
     out = capsys.readouterr().out
     assert f"(since {recent(10)})" in out.splitlines()[0]
-    assert "8.00 km" in out and "5.00 km" not in out
+    runs = out.split("\n## Totals\n", 1)[1]  # the rolling totals look outside the choice
+    assert "8.00 km" in runs and "5.00 km" not in runs
 
 
 def test_export_can_put_a_request_in_front(logged, capsys):
@@ -450,7 +453,7 @@ def test_export_max_chars_works_for_json(long_log, today_is_22_november, capsys)
     assert main(["export", "--weeks", "4", "--history", "all", "--format", "json",
                  "--max-chars", str(limit)]) == 0  # fmt: skip
     out = capsys.readouterr().out
-    assert len(out) <= limit and json.loads(out)["schema_version"] == 4
+    assert len(out) <= limit and json.loads(out)["schema_version"] == 5
 
 
 def test_export_says_how_many_characters_it_wrote(long_log, today_is_22_november, tmp_path, capsys):
