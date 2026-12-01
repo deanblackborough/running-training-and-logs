@@ -1,0 +1,11 @@
+-- Garmin's own label for each activity (plan M11, D54), for example AEROBIC_BASE or TEMPO.
+--
+-- It is already in the raw JSON that is stored (`trainingEffectLabel`, in the list entry and in the
+-- detail), so `parse` fills it in for every activity with no new request to Garmin. It is Garmin's
+-- classification of the session from its training effect, kept as Garmin spells it (upper case
+-- letters, digits and underscores only: nothing else is ever stored), and shown as Garmin's, not
+-- as the runner's and not as a target.
+--
+-- NULL means Garmin gave none: the value is missing, or it is UNKNOWN (131 of the 876 activities in
+-- the real history, mostly rides and walks). It is never filled in with a guess.
+ALTER TABLE activities ADD COLUMN training_effect_label TEXT;

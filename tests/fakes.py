@@ -64,6 +64,7 @@ def make_full_summary(activity_id: int, type_key: str = "running", **overrides) 
         "aerobicTrainingEffect": 3.1,
         "anaerobicTrainingEffect": 0.4,
         "activityTrainingLoad": 120.0,
+        "trainingEffectLabel": "AEROBIC_BASE",
     }
     summary.update(overrides)
     return summary

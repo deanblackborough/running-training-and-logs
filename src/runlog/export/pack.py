@@ -149,7 +149,10 @@ def reading_guide(
         "worked the aerobic and the anaerobic system. Load says how much it taxed the body: "
         "higher is harder. Garmin "
         "does not publish how either is worked out, and both depend on the runner's own fitness "
-        "profile, so compare them with the runner's other runs, not with anyone else's.",
+        "profile, so compare them with the runner's other runs, not with anyone else's. A run "
+        "may also carry Garmin's label for it (Aerobic base, Tempo, Recovery and so on): that is "
+        "Garmin's classification of the session, not the runner's, it is not a target, and it "
+        "can disagree with the runner's own zones and ratings.",
         "Wellness gives daily averages of the resting heart rate, the overnight HRV and the sleep "
         "from the watch, over the days that have a reading: 5 of 7 days means two days had none.",
         "Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts "
@@ -394,6 +397,9 @@ class RunEntry:
     aerobic_training_effect: float | None
     anaerobic_training_effect: float | None
     training_load: float | None
+    # Garmin's own label for the run, as it spells it ("AEROBIC_BASE", "TEMPO"). None: it gave none,
+    # or this is a compact run (the training figures are left out of those)
+    training_label: str | None
     run_walk: RunWalk | None  # None when the watch gave no split for this run
     zones: list[ZoneTime]  # empty when the watch gave no zone times
     zone_set: int | None  # the number of the ZoneSet this run had. None: no saved ranges
@@ -741,7 +747,8 @@ def build_pack(
     run_rows = conn.execute(
         "SELECT garmin_activity_id, local_date, distance_m, duration_s, avg_hr, max_hr,"
         " avg_cadence, elev_gain_m, aerobic_training_effect, anaerobic_training_effect,"
-        " training_load, watch_feel, watch_rpe, zone1_s, zone2_s, zone3_s, zone4_s, zone5_s,"
+        " training_load, training_effect_label, watch_feel, watch_rpe,"
+        " zone1_s, zone2_s, zone3_s, zone4_s, zone5_s,"
         " below_zone1_s,"
         " run_s, walk_s, stand_s, run_distance_m, walk_distance_m,"
         f" {', '.join(BOUNDARY_COLUMNS)}"
@@ -965,6 +972,7 @@ def _run_entry(
             None if compact else units.one_decimal(row["anaerobic_training_effect"])
         ),
         training_load=None if compact else units.whole(row["training_load"]),
+        training_label=None if compact else row["training_effect_label"],
         run_walk=None if compact else _run_walk(row),
         zones=[] if compact else _zone_times([row[f"zone{number}_s"] for number in range(1, 6)]),
         zone_set=None,  # filled in once every run's ranges are known

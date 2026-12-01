@@ -50,6 +50,22 @@ def format_type(type_key: str) -> str:
     return type_key.replace("_", " ").capitalize()
 
 
+# How Garmin's labels read. Others it may add are spelled out from their key.
+TRAINING_LABELS = {
+    "AEROBIC_BASE": "Aerobic base",
+    "ANAEROBIC_CAPACITY": "Anaerobic capacity",
+    "LACTATE_THRESHOLD": "Lactate threshold",
+    "RECOVERY": "Recovery",
+    "TEMPO": "Tempo",
+    "VO2MAX": "VO2 max",
+}
+
+
+def format_training_label(key: str) -> str:
+    """'AEROBIC_BASE' -> 'Aerobic base', 'VO2MAX' -> 'VO2 max'. An unknown key is spelled out."""
+    return TRAINING_LABELS.get(key) or key.replace("_", " ").capitalize()
+
+
 def format_number(value: float | None, decimals: int = 0) -> str:
     """A dash for a missing value, otherwise the number with a fixed number of decimals."""
     return "–" if value is None else f"{value:.{decimals}f}"

@@ -36,7 +36,7 @@ from runlog.export.pack import (
     ZoneTime,
 )
 from runlog.export.periods import EasyMix, RatingStat, WellnessStats
-from runlog.formatting import format_type
+from runlog.formatting import format_training_label, format_type
 
 # A lap this close to a kilometre is shown by its pace alone. Anything else, such as an interval
 # or the leftover at the end of a run, shows its distance and time too.
@@ -712,6 +712,8 @@ def _run_lines(run: RunEntry, notes_label: str, ranges: _ZoneRangesShown) -> lis
             f"training effect {run.aerobic_training_effect} aerobic"
             + (f", {anaerobic} anaerobic" if anaerobic is not None else "")
         )
+    if run.training_label:
+        extras.append(f"Garmin's label {format_training_label(run.training_label)}")
     if run.training_load is not None:
         extras.append(f"load {run.training_load}")
     if extras:

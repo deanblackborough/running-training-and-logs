@@ -43,6 +43,7 @@ ACTIVITY_COLUMNS = (
     "aerobic_training_effect",
     "anaerobic_training_effect",
     "training_load",
+    "training_effect_label",
     "watch_feel",
     "watch_rpe",
     "zone1_s",
@@ -160,6 +161,7 @@ def activity_row(summary: dict[str, Any], detail: dict[str, Any] | None = None) 
         "aerobic_training_effect": _number(pick("aerobicTrainingEffect", "trainingEffect")),
         "anaerobic_training_effect": _number(pick("anaerobicTrainingEffect")),
         "training_load": _number(pick("activityTrainingLoad")),
+        "training_effect_label": _training_label(pick("trainingEffectLabel")),
         # The watch's own self evaluation. Only the detail JSON has it, and only for runs
         # recorded after the setting was turned on and answered.
         "watch_feel": _whole(pick("directWorkoutFeel")),
@@ -170,6 +172,23 @@ def activity_row(summary: dict[str, Any], detail: dict[str, Any] | None = None) 
         **_zone_times(summary, inner),
         **_run_walk_split(detail),
     }
+
+
+_LABEL_SHAPE = re.compile(r"[A-Z0-9_]{1,40}")
+
+
+def _training_label(value: Any) -> str | None:
+    """Garmin's label for an activity, like AEROBIC_BASE or TEMPO, or None.
+
+    None when Garmin gave none or said UNKNOWN. Only upper case letters, digits and underscores
+    are kept: this goes into the export pack, so nothing that looks like free text can get in.
+    """
+    if not isinstance(value, str):
+        return None
+    label = value.strip()
+    if label == "UNKNOWN" or not _LABEL_SHAPE.fullmatch(label):
+        return None
+    return label
 
 
 def _compliance(value: Any) -> int | None:

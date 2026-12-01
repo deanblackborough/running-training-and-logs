@@ -35,6 +35,7 @@ from runlog.formatting import (
     format_km,
     format_number,
     format_pace,
+    format_training_label,
     format_type,
     format_when,
 )
@@ -334,6 +335,10 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                     f"{format_number(activity['aerobic_training_effect'], 1)} aerobic, "
                     f"{format_number(activity['anaerobic_training_effect'], 1)} anaerobic",
                 )
+            )
+        if activity["training_effect_label"]:
+            stats.append(
+                ("Garmin's label", format_training_label(activity["training_effect_label"]))
             )
         if activity["training_load"] is not None:
             stats.append(("Training load", format_number(activity["training_load"])))

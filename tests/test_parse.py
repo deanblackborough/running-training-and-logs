@@ -52,6 +52,7 @@ def test_the_summary_is_mapped_to_columns():
         "aerobic_training_effect": 3.1,
         "anaerobic_training_effect": 0.4,
         "training_load": 120.0,
+        "training_effect_label": "AEROBIC_BASE",
         "watch_feel": None,  # the list entry never has the watch's self evaluation
         "watch_rpe": None,
         # No zone times or run/walk split in this made-up entry: not recorded.
