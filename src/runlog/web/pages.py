@@ -609,7 +609,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
     @app.post("/settings/limits", response_class=HTMLResponse)
     async def save_limits(request: Request) -> Response:
         """Save "Limits and fixed points": the runner's own caps and what to plan around."""
-        form: Mapping[str, str] = await request.form()
+        form = {key: str(value) for key, value in (await request.form()).items()}
         with database() as conn:
             try:
                 profile.save_plan(conn, form)

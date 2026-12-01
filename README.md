@@ -87,7 +87,10 @@ That's it. The main page shows your recent runs and the totals; open a run to ad
 * **Settings.** Your heart rate numbers (Garmin fills them in; anything you type is kept), and
   *About you and your training*: your goals, what base building and a training block look like for
   you, and which one you are in. That goes into the pack, so Claude knows who it is planning for.
-  It is stored in the database, not in a file, so it never ends up in git.
+  *Limits and fixed points* hold your own caps (a most you will run in a week, say) and what you
+  have to plan around: start a line with a date (`2026-12-03`, or `2026-12-03 to 2026-12-05`) and
+  it drops out of the pack once the date has passed, and a line with no date always goes in.
+  All of it is stored in the database, not in a file, so it never ends up in git.
 * **Export.** The *Export* page builds the pack you paste into Claude: the last few runs, some
   weeks, or everything since a date, optionally with months of earlier history as totals, and
   optionally with a request in front (an analysis, or a training plan). Read it through before you
