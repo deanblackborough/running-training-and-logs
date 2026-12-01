@@ -90,7 +90,7 @@ def test_a_cut_never_claims_to_cut_what_was_not_cut(log):
     assert fitted.trimmed and "weeks are shown in full" not in fitted.trimmed
 
 
-@pytest.mark.parametrize("shortfall", [1, 400, 900, 1400])  # the least it can be is 11,325
+@pytest.mark.parametrize("shortfall", [1, 400, 900, 1400])  # the least it can be is 12,822
 def test_a_fitted_pack_is_never_over_the_limit(log, shortfall):
     limit = size(log) - shortfall
     fitted = within(log, limit)
@@ -98,7 +98,7 @@ def test_a_fitted_pack_is_never_over_the_limit(log, shortfall):
 
 
 def test_a_smaller_limit_never_gives_a_bigger_pack_or_more_history(log):
-    results = [within(log, limit) for limit in range(size(log), 11400, -200)]
+    results = [within(log, limit) for limit in range(size(log), 12900, -200)]
     assert [len(r.pack.history) for r in results] == sorted(
         (len(r.pack.history) for r in results), reverse=True
     )

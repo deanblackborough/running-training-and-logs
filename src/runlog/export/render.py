@@ -14,6 +14,10 @@ from runlog.export.pack import (
     EASY_CEILING,
     MIN_STANDING_S,
     WEEKDAYS,
+    DayActivity,
+    DayByDay,
+    DayEntry,
+    FixedPointEntry,
     LapLine,
     MonthEntry,
     OtherActivity,
@@ -84,6 +88,14 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
         add("## Training phase")
         lines += _phase_lines(pack.training_phase)
         add("")
+    if pack.limits:
+        add("## Limits the runner has set")
+        lines += [f"- {line}" for line in pack.limits]
+        add("")
+    if pack.fixed_points:
+        add("## Fixed points to plan around")
+        lines += [_fixed_point_line(point) for point in pack.fixed_points]
+        add("")
     add("## How to read this pack")
     lines += [f"- {item}" for item in pack.reading_guide]
     add("")
@@ -109,6 +121,10 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
 
     add("## Rolling totals")
     lines += _rolling_lines(pack.rolling)
+    add("")
+
+    add("## Day by day")
+    lines += _day_by_day_lines(pack.daily)
     add("")
 
     if pack.history:
@@ -163,6 +179,16 @@ def _phase_lines(phase: TrainingPhase) -> list[str]:
         else:
             lines.append(f"{name}: the runner has not described it.")
     return lines
+
+
+def _fixed_point_line(point: FixedPointEntry) -> str:
+    """'- Thu 2026-12-03: Dentist', '- Thu 2026-12-03 to Fri 2026-12-04: Away', or the bare text."""
+    if point.first_day is None or point.last_day is None:
+        return f"- {point.text}"
+    when = _spoken_day(point.first_day)
+    if point.last_day != point.first_day:
+        when += f" to {_spoken_day(point.last_day)}"
+    return f"- {when}: {point.text}"
 
 
 def _athlete_lines(pack: Pack) -> list[str]:
@@ -295,6 +321,79 @@ def _rolling_lines(rolling: RollingTotals) -> list[str]:
         )
         lines += [_rolling_line(total) for total in rolling.weeks]
     return lines
+
+
+def _day_by_day_lines(daily: DayByDay) -> list[str]:
+    """The last days one by one, then how many were empty and how long the quietest stretch was."""
+    if not daily.days:
+        return ["Nothing is held yet, so there is no day to list."]
+    lines = [
+        f"The last {len(daily.days)} days, counted back from {daily.as_of}, whatever this pack "
+        'covers. "Nothing recorded": the watch synced that day and there was no activity on it. '
+        '"No data held": the app has nothing at all for the day, so a rest day can\'t be told '
+        "from a missing export."
+    ]
+    lines += [_day_line(day, daily.as_of) for day in daily.days]
+    counted = [f"{daily.nothing_recorded_days} of {len(daily.days)} days have nothing recorded"]
+    if daily.no_data_days:
+        counted.append(f"{daily.no_data_days} have no data held")
+    lines.append(", ".join(counted) + ".")
+    lines.append(_idle_text(daily))
+    lines.append(_last_run_text(daily))
+    return lines
+
+
+def _day_line(day: DayEntry, as_of: str) -> str:
+    """'- Sun 2026-11-29: nothing recorded · 7,351 steps'. Today's steps are the count so far."""
+    today = day.date == as_of
+    if day.activities:
+        what = ", ".join(_day_activity_text(activity) for activity in day.activities)
+    elif day.status == "nothing_recorded":
+        what = "nothing recorded yet" if today else "nothing recorded"
+    else:
+        what = "no data held"
+    steps = ""
+    if day.steps is not None:
+        steps = f" · {day.steps:,} steps" + (" so far" if today else "")
+    return f"- {day.weekday} {day.date}: {what}{steps}"
+
+
+def _day_activity_text(activity: DayActivity) -> str:
+    """'running 7.52 km' for a run, 'indoor cycling 20:07' for anything else."""
+    name = format_type(activity.type).lower()
+    if activity.is_run and activity.distance_km:
+        return f"{name} {activity.distance_km:.2f} km"
+    return f"{name} {activity.duration}".rstrip()
+
+
+def _idle_text(daily: DayByDay) -> str:
+    """How long the longest stretch with no activity of any kind was, and when."""
+    period = f"in the last {daily.idle_lookback_days} days"
+    stretch = daily.longest_idle
+    if stretch is None:
+        return f"No day without some activity {period}."
+    first, last = _spoken_day(stretch.first_day), _spoken_day(stretch.last_day)
+    when = first if first == last else f"{first} to {last}"
+    ongoing = ", still going" if stretch.ongoing else ""
+    return (
+        f"Longest stretch with no activity of any kind {period}: "
+        f"{_count(stretch.days, 'day')} ({when}{ongoing})."
+    )
+
+
+def _last_run_text(daily: DayByDay) -> str:
+    if daily.last_run is None or daily.days_since_last_run is None:
+        return "No run is held."
+    if daily.days_since_last_run == 0:
+        return "Days since the last run: 0 (a run today)."
+    return (
+        f"Days since the last run: {daily.days_since_last_run} "
+        f"(last run {_spoken_day(daily.last_run)})."
+    )
+
+
+def _spoken_day(iso_date: str) -> str:
+    return f"{WEEKDAYS[date.fromisoformat(iso_date).weekday()]} {iso_date}"
 
 
 def _rolling_line(total: RollingTotal) -> str:

@@ -85,7 +85,7 @@ def test_what_the_app_never_records_is_named(conn):
         "the weather and temperature",
         "stretching, mobility and strength work",
         "time spent sitting or driving",
-        "daily steps",
+        "all-day measures other than steps",
     ):
         assert item in line
     assert "coordinates are left out on purpose" in line

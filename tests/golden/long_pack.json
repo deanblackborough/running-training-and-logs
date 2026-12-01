@@ -20,6 +20,27 @@
       "Two hard sessions a week."
     ]
   },
+  "limits": [
+    "A made-up limit on the week.",
+    "A made-up limit on one run."
+  ],
+  "fixed_points": [
+    {
+      "first_day": "2026-11-24",
+      "last_day": "2026-11-24",
+      "text": "A made-up appointment"
+    },
+    {
+      "first_day": "2026-11-26",
+      "last_day": "2026-11-27",
+      "text": "A made-up trip"
+    },
+    {
+      "first_day": null,
+      "last_day": null,
+      "text": "A made-up standing routine"
+    }
+  ],
   "athlete": {
     "max_hr_bpm": 182,
     "lactate_threshold_hr_bpm": 160,
@@ -62,8 +83,11 @@
     "Wellness gives daily averages of the resting heart rate, the overnight HRV and the sleep from the watch, over the days that have a reading: 5 of 7 days means two days had none.",
     "Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts only the days in this pack.",
     "Rolling totals count back from the day the pack was made, whatever the pack covers: the last 7 and 28 days, then whole Monday-to-Sunday weeks for the weeks before the pack's window and for any week the window cuts short (the pack's own week totals count only the days inside it). They are the recent load, so use them rather than a cut week.",
+    "Day by day lists each of the last 14 days, counted back from the day the pack was made, with what was recorded and the watch's steps for the day. Nothing recorded means the watch synced that day and there was no activity on it. No data held means the app has nothing at all for the day, so a rest day can't be told from a missing export. Steps are the watch's daily count: they show how much a day without a run was spent on its feet, not what the movement was (sitting and driving are not recorded).",
     "A week marked compact is an older week: its totals are complete, but each run is one line, and the laps, zone times, the run and walk split and any planned workout are left out to save space (they are not missing).",
     "Earlier history lists the calendar months before the weeks, oldest first, as totals only. A month marked with a date counts only the days from or up to that date.",
+    "Limits are the runner's own caps on their training, exactly as they typed them. A week or a run that reaches one is worth noting, and a plan should stay inside them.",
+    "Fixed points are days and routines the runner has to plan around, exactly as they typed them. A line with a date is only here until that date has passed, and a line with no date is standing and always here. A day with a fixed point may leave no room for a run, whatever the data from earlier weeks says.",
     "Notes means everything the runner adds themselves: title, notes, back, achilles. The pack counts the runs that have notes in two ways: ratings are the numbers among them (such as back and achilles) and text is the words (such as the title and notes). Feel and effort (feel, rpe) are not notes: they are the watch's own questions after a run, which the runner can confirm or change. The Data notes section is something else: remarks about how to read the data.",
     "A value marked (watch) was recorded by the watch's own questions after the run and has not been confirmed by the runner.",
     "A run that says \"Notes ...: not recorded\" has no notes although it should have. A run from before the runner started recording notes says nothing about them (see the data notes).",
@@ -88,7 +112,7 @@
     "the weather and temperature",
     "stretching, mobility and strength work the watch did not record (what it did record is under Other activities)",
     "time spent sitting or driving",
-    "daily steps and other all-day movement (the app holds steps but leaves them out)"
+    "all-day measures other than steps, such as stress and body battery (the app holds them but leaves them out)"
   ],
   "notes_types": [
     "title",
@@ -1364,6 +1388,162 @@
         "note": null
       }
     ]
+  },
+  "daily": {
+    "as_of": "2026-11-22",
+    "days": [
+      {
+        "date": "2026-11-09",
+        "weekday": "Mon",
+        "status": "nothing_recorded",
+        "activities": [],
+        "steps": null
+      },
+      {
+        "date": "2026-11-10",
+        "weekday": "Tue",
+        "status": "activity",
+        "activities": [
+          {
+            "type": "running",
+            "is_run": true,
+            "duration": "35:00",
+            "distance_km": 6.5
+          }
+        ],
+        "steps": null
+      },
+      {
+        "date": "2026-11-11",
+        "weekday": "Wed",
+        "status": "nothing_recorded",
+        "activities": [],
+        "steps": null
+      },
+      {
+        "date": "2026-11-12",
+        "weekday": "Thu",
+        "status": "no_data_held",
+        "activities": [],
+        "steps": null
+      },
+      {
+        "date": "2026-11-13",
+        "weekday": "Fri",
+        "status": "no_data_held",
+        "activities": [],
+        "steps": null
+      },
+      {
+        "date": "2026-11-14",
+        "weekday": "Sat",
+        "status": "activity",
+        "activities": [
+          {
+            "type": "running",
+            "is_run": true,
+            "duration": "58:20",
+            "distance_km": 10.0
+          }
+        ],
+        "steps": null
+      },
+      {
+        "date": "2026-11-15",
+        "weekday": "Sun",
+        "status": "nothing_recorded",
+        "activities": [],
+        "steps": null
+      },
+      {
+        "date": "2026-11-16",
+        "weekday": "Mon",
+        "status": "nothing_recorded",
+        "activities": [],
+        "steps": null
+      },
+      {
+        "date": "2026-11-17",
+        "weekday": "Tue",
+        "status": "activity",
+        "activities": [
+          {
+            "type": "running",
+            "is_run": true,
+            "duration": "28:20",
+            "distance_km": 5.0
+          }
+        ],
+        "steps": null
+      },
+      {
+        "date": "2026-11-18",
+        "weekday": "Wed",
+        "status": "activity",
+        "activities": [
+          {
+            "type": "indoor_cycling",
+            "is_run": false,
+            "duration": "50:00",
+            "distance_km": null
+          }
+        ],
+        "steps": null
+      },
+      {
+        "date": "2026-11-19",
+        "weekday": "Thu",
+        "status": "nothing_recorded",
+        "activities": [],
+        "steps": null
+      },
+      {
+        "date": "2026-11-20",
+        "weekday": "Fri",
+        "status": "nothing_recorded",
+        "activities": [],
+        "steps": null
+      },
+      {
+        "date": "2026-11-21",
+        "weekday": "Sat",
+        "status": "activity",
+        "activities": [
+          {
+            "type": "running",
+            "is_run": true,
+            "duration": "1:23:20",
+            "distance_km": 14.0
+          }
+        ],
+        "steps": null
+      },
+      {
+        "date": "2026-11-22",
+        "weekday": "Sun",
+        "status": "activity",
+        "activities": [
+          {
+            "type": "running",
+            "is_run": true,
+            "duration": "27:30",
+            "distance_km": 5.0
+          }
+        ],
+        "steps": null
+      }
+    ],
+    "nothing_recorded_days": 6,
+    "no_data_days": 2,
+    "idle_lookback_days": 28,
+    "longest_idle": {
+      "first_day": "2026-10-28",
+      "last_day": "2026-11-02",
+      "days": 6,
+      "ongoing": false
+    },
+    "last_run": "2026-11-22",
+    "days_since_last_run": 0
   },
   "schema_version": 5
 }

@@ -4,6 +4,8 @@ I'm sharing a data pack from my own running log, below. Please write me a traini
 
 My background, my goals and what base building and a training block each look like for me are in the pack, under "About the runner" and "Training phase". Plan for the phase I'm in right now. If you think a different phase would suit me better, say so and say why, but still give the plan for the phase I'm in.
 
+If the pack has "Limits the runner has set", those are my own caps: keep the plan inside them. If it has "Fixed points to plan around", those are days and routines I can't move: plan around them.
+
 ## Anything else for this plan
 
 [Days I can't run, events I'm aiming at, anything else that should shape the plan. Delete this line if there is nothing.]

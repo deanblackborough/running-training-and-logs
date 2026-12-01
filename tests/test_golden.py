@@ -38,6 +38,13 @@ def long_log(conn):
         phase_base="Mostly easy running, one longer run a week.",
         phase_block="Two hard sessions a week.",
         data_notes="A made-up remark about the data.",
+        limits="A made-up limit on the week.\nA made-up limit on one run.",
+        fixed_points=(
+            "2026-11-20 A made-up date that has passed\n"
+            "2026-11-26 to 2026-11-27 A made-up trip\n"
+            "2026-11-24 A made-up appointment\n"
+            "A made-up standing routine"
+        ),
     )  # fmt: skip
     return conn
 

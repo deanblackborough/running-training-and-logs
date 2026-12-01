@@ -4,6 +4,8 @@ I'm sharing a data pack from my own running log, below. Please analyse my recent
 
 My background, my goals and what base building and a training block each look like for me are in the pack, under "About the runner" and "Training phase". The phase I'm in right now matters when you plan: compare what I'm actually doing with what that phase should look like for me, and plan for that phase.
 
+If the pack has "Limits the runner has set", those are my own caps: tell me when my recent weeks are close to or over one, and keep any plan inside them. If it has "Fixed points to plan around", those are days and routines I can't move: plan around them.
+
 ## How to read the pack
 
 - It covers my most recent training, which can be just the last run or two or several weeks, oldest run first. When it spans more than one week, each week (Monday to Sunday) starts with its total. Each run shows the watch's numbers, then my own ratings and notes in my own words.

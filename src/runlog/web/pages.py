@@ -538,6 +538,17 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "phase_is_set": values.get(profile.CURRENT_PHASE) in (profile.BASE, profile.BLOCK),
             "about_error": None,
             "max_about_length": profile.MAX_DATA_NOTES_LENGTH,
+            # Limits and fixed points: two texts, and how many dated lines are already past.
+            "limits": values.get(profile.LIMITS, ""),
+            "fixed_points": values.get(profile.FIXED_POINTS, ""),
+            "past_fixed_points": sum(
+                1
+                for point in profile.parse_fixed_points(
+                    values.get(profile.FIXED_POINTS, ""), strict=False
+                )
+                if point.is_past(date.today())
+            ),
+            "plan_error": None,
             "has_user_values": any(field["source"] == "user" for field in fields),
             **extra,
         }
@@ -594,6 +605,21 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 context["in_block"] = form.get("in_block", "") in ("1", "on", "true", "yes")
                 return TEMPLATES.TemplateResponse(request, "settings.html", context)
         return RedirectResponse("/settings?saved=about", status_code=303)
+
+    @app.post("/settings/limits", response_class=HTMLResponse)
+    async def save_limits(request: Request) -> Response:
+        """Save "Limits and fixed points": the runner's own caps and what to plan around."""
+        form: Mapping[str, str] = await request.form()
+        with database() as conn:
+            try:
+                profile.save_plan(conn, form)
+            except profile.ProfileError as error:
+                # Show the page again with what was typed, not what was saved.
+                context = settings_context(conn, plan_error=str(error))
+                for key in (profile.LIMITS, profile.FIXED_POINTS):
+                    context[key] = form.get(key, "")
+                return TEMPLATES.TemplateResponse(request, "settings.html", context)
+        return RedirectResponse("/settings?saved=limits", status_code=303)
 
     @app.post("/settings/profile/reset", response_class=HTMLResponse)
     def reset_profile() -> Response:

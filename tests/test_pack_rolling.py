@@ -235,12 +235,13 @@ def test_the_block_reads_like_this(conn):
     )
 
 
-def test_the_block_sits_after_what_each_rating_means_and_before_the_totals(conn):
+def test_the_block_sits_after_what_each_rating_means_and_before_the_day_by_day(conn):
     a_busy_month(conn)
     headings = [
         line for line in render_markdown(pack_of(conn)).splitlines() if line.startswith("## ")
     ]
-    assert headings.index("## Rolling totals") == headings.index("## Totals") - 1
+    assert headings.index("## Rolling totals") == headings.index("## Day by day") - 1
+    assert headings.index("## Day by day") == headings.index("## Totals") - 1
 
 
 def test_the_guide_explains_the_block(conn):

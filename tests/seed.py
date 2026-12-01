@@ -107,11 +107,11 @@ def in_zones(z1, z2, z3, z4, z5, below=0, **ranges):
             "below_zone1_s": below, **ranges}  # fmt: skip
 
 
-def add_wellness(conn, day, *, resting_hr=50, hrv=60, sleep_s=26000, sleep_score=75):
+def add_wellness(conn, day, *, resting_hr=50, hrv=60, sleep_s=26000, sleep_score=75, steps=None):
     conn.execute(
         "INSERT INTO wellness_daily (date, resting_hr, hrv_last_night, sleep_duration_s,"
-        " sleep_score) VALUES (?, ?, ?, ?, ?)",
-        (day, resting_hr, hrv, sleep_s, sleep_score),
+        " sleep_score, steps) VALUES (?, ?, ?, ?, ?, ?)",
+        (day, resting_hr, hrv, sleep_s, sleep_score, steps),
     )
     conn.commit()
 

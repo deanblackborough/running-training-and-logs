@@ -1859,9 +1859,11 @@ def test_the_download_follows_the_choice(client, conn):
     seeded.add_run(conn, 1, recent_day(3), distance=7000.0)
     seeded.add_run(conn, 2, recent_day(5), distance=4000.0)
     text = client.get("/export/download?by=last&last=1&prompt=none").text
-    assert "(last run)" in text.splitlines()[0] and "4.00 km" not in text
+    assert "(last run)" in text.splitlines()[0]
+    assert "4.00 km" not in text.split("\n## Totals\n", 1)[1]  # the rolling blocks look wider
     text = client.get(f"/export/download?by=since&since={recent_day(4)}&prompt=none").text
-    assert "7.00 km" in text and "4.00 km" not in text
+    runs = text.split("\n## Totals\n", 1)[1]
+    assert "7.00 km" in runs and "4.00 km" not in runs
 
 
 @pytest.mark.parametrize("query", ["by=last&last=0", "by=since&since=nope", "by=other"])

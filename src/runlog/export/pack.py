@@ -64,7 +64,11 @@ NOT_RECORDED = (
         ("stretching", "mobility", "strength", "physio"),
     ),
     ("time spent sitting or driving", ("sitting", "driving")),
-    ("daily steps and other all-day movement (the app holds steps but leaves them out)", ()),
+    (
+        "all-day measures other than steps, such as stress and body battery "
+        "(the app holds them but leaves them out)",
+        (),
+    ),
 )
 
 FULL, COMPACT = "full", "compact"  # how much a week or a run shows
@@ -76,6 +80,12 @@ EASY_CEILING = "easy_ceiling_bpm"
 # own figure, and the calendar weeks back to this many weeks ago (this week included).
 ROLLING_DAYS = (7, 28)
 ROLLING_WEEKS = 8
+
+# The day-by-day list also counts back from today: this many days are listed one by one, and the
+# longest stretch with no activity at all is looked for over this many.
+DAY_LINES = 14
+IDLE_LOOKBACK = 28
+WATCH_DAY_COLUMNS = ("steps", "resting_hr", "hrv_last_night", "sleep_duration_s")
 
 # A week or month rarely holds more than two moves of the heart rate zones, and each is told in
 # full. A long list is summed up instead.
@@ -89,11 +99,13 @@ def reading_guide(
     history: bool = False,
     planned: bool = False,
     easy_ceiling: bool = False,
+    limits: bool = False,
+    fixed_points: bool = False,
 ) -> list[str]:
     """How to read the pack. It names the types that count as notes, so a type you add appears.
 
     `easy_ceiling` says the Athlete section gives today's top of zone 2, so the guide can point
-    at it.
+    at it. `limits` and `fixed_points` say the runner has typed some, so the guide explains them.
     """
     notes = ", ".join(note_keys) if note_keys else "none set up"
     guide = [
@@ -146,6 +158,12 @@ def reading_guide(
         "last 7 and 28 days, then whole Monday-to-Sunday weeks for the weeks before the pack's "
         "window and for any week the window cuts short (the pack's own week totals count only "
         "the days inside it). They are the recent load, so use them rather than a cut week.",
+        f"Day by day lists each of the last {DAY_LINES} days, counted back from the day the pack "
+        "was made, with what was recorded and the watch's steps for the day. Nothing recorded "
+        "means the watch synced that day and there was no activity on it. No data held means "
+        "the app has nothing at all for the day, so a rest day can't be told from a missing "
+        "export. Steps are the watch's daily count: they show how much a day without a run was "
+        "spent on its feet, not what the movement was (sitting and driving are not recorded).",
     ]
     if compact:
         guide.append(
@@ -178,6 +196,18 @@ def reading_guide(
         guide.append(
             "Earlier history lists the calendar months before the weeks, oldest first, as totals "
             "only. A month marked with a date counts only the days from or up to that date."
+        )
+    if limits:
+        guide.append(
+            "Limits are the runner's own caps on their training, exactly as they typed them. A "
+            "week or a run that reaches one is worth noting, and a plan should stay inside them."
+        )
+    if fixed_points:
+        guide.append(
+            "Fixed points are days and routines the runner has to plan around, exactly as they "
+            "typed them. A line with a date is only here until that date has passed, and a line "
+            "with no date is standing and always here. A day with a fixed point may leave no "
+            "room for a run, whatever the data from earlier weeks says."
         )
     guide += [
         f"Notes means everything the runner adds themselves: {notes}. The pack counts the runs "
@@ -479,6 +509,53 @@ class RollingTotals:
 
 
 @dataclass
+class DayActivity:
+    """One activity on a day: a run, or anything else the watch recorded."""
+
+    type: str  # Garmin's type key, like "running" or "indoor_cycling"
+    is_run: bool
+    duration: str
+    distance_km: float | None
+
+
+@dataclass
+class DayEntry:
+    """One day of the day-by-day list."""
+
+    date: str
+    weekday: str
+    # "activity": something was recorded. "nothing_recorded": the watch synced that day and
+    # there was no activity on it. "no_data_held": the app has nothing for the day at all.
+    status: str
+    activities: list[DayActivity]
+    steps: int | None  # the watch's count for the day (so far, for today). None: not held
+
+
+@dataclass
+class IdleStretch:
+    """A run of days in a row with no activity of any kind."""
+
+    first_day: str
+    last_day: str
+    days: int
+    ongoing: bool  # it reaches today, so it may still end
+
+
+@dataclass
+class DayByDay:
+    """The last days one by one, and how long the quietest stretch was (M11)."""
+
+    as_of: str  # the day it is counted back from: the day the pack was made
+    days: list[DayEntry]  # oldest first. Days before the app held anything are not listed
+    nothing_recorded_days: int
+    no_data_days: int
+    idle_lookback_days: int  # how many days the longest stretch was looked for over
+    longest_idle: IdleStretch | None  # None: every day in that time had an activity
+    last_run: str | None  # the date of the latest run held. None: no run at all
+    days_since_last_run: int | None
+
+
+@dataclass
 class WeekEntry:
     """One Monday-to-Sunday week of the pack, with its own totals."""
 
@@ -519,6 +596,15 @@ class TrainingPhase:
 
 
 @dataclass
+class FixedPointEntry:
+    """Something the runner has to plan around: on a date or dates, or standing (no dates)."""
+
+    first_day: str | None  # None: a standing line, such as a weekly routine
+    last_day: str | None  # the same as first_day for a single day
+    text: str  # as the runner typed it
+
+
+@dataclass
 class Selection:
     """What was asked for: the last N runs, the last N weeks, or everything since a date."""
 
@@ -534,6 +620,8 @@ class Pack:
     selection: Selection
     about_runner: list[str]  # what the runner wrote about themselves and their goals, per line
     training_phase: TrainingPhase | None  # None until the runner has said which phase they are in
+    limits: list[str]  # the runner's own caps, one entry per line they typed. Empty: none
+    fixed_points: list[FixedPointEntry]  # dated ones not yet past, soonest first, then standing
     athlete: dict[str, Any]
     reading_guide: list[str]
     data_notes: list[str]
@@ -547,6 +635,7 @@ class Pack:
     zone_sets: list[ZoneSet]  # the zone ranges the runs in full had, each kept once
     weeks: list[WeekEntry]
     rolling: RollingTotals
+    daily: DayByDay
     schema_version: int = SCHEMA_VERSION
 
     @property
@@ -786,6 +875,8 @@ def build_pack(
 
     used_type_keys = {entry.key for run in runs for entry in run.entries}
     athlete = _athlete(values)
+    limit_lines = _typed_lines(values.get(profile.LIMITS, ""))
+    fixed_point_entries = _fixed_points(values, today)
     return Pack(
         generated_on=today.isoformat(),
         window_start=start.isoformat(),
@@ -793,6 +884,8 @@ def build_pack(
         selection=selection,
         about_runner=_typed_lines(values.get(profile.ABOUT_ME, "")),
         training_phase=_training_phase(values),
+        limits=limit_lines,
+        fixed_points=fixed_point_entries,
         athlete=athlete,
         reading_guide=reading_guide(
             note_keys,
@@ -801,6 +894,8 @@ def build_pack(
             planned=any(run.planned_workout for run in runs)
             or any(activity.planned_workout for activity in other),
             easy_ceiling=EASY_CEILING in athlete,
+            limits=bool(limit_lines),
+            fixed_points=bool(fixed_point_entries),
         ),
         data_notes=[*_data_notes(values, notes_start, note_keys), *extra_notes],
         missing_data=_missing_data(
@@ -830,6 +925,7 @@ def build_pack(
                 week.week_start for week in week_entries if week.counted_from == week.week_start
             },
         ),
+        daily=_day_by_day(conn, today=today),
     )
 
 
@@ -1201,6 +1297,120 @@ def _rolling_totals(
     return RollingTotals(as_of=today.isoformat(), days=days, weeks=weeks)
 
 
+def _day_by_day(conn: sqlite3.Connection, *, today: date) -> DayByDay:
+    """The last DAY_LINES days one by one, and the longest stretch with no activity at all.
+
+    A day with an activity says what it was. A day without one is "nothing recorded" when the
+    watch has data for it (it synced, and there was nothing to sync), and "no data held" when the
+    app has nothing for the day at all, because then a rest day and a missing export look alike.
+    Days before the app held anything are left out.
+    """
+    earliest = today - timedelta(days=IDLE_LOOKBACK - 1)
+    by_day: dict[str, list[sqlite3.Row]] = {}
+    for row in conn.execute(
+        "SELECT local_date, type, is_run, distance_m, duration_s FROM activities"
+        " WHERE local_date BETWEEN ? AND ? ORDER BY start_time_utc",
+        (earliest.isoformat(), today.isoformat()),
+    ):
+        by_day.setdefault(row["local_date"], []).append(row)
+    watch = {
+        row["date"]: row
+        for row in conn.execute(
+            f"SELECT date, {', '.join(WATCH_DAY_COLUMNS)} FROM wellness_daily"
+            " WHERE date BETWEEN ? AND ?",
+            (earliest.isoformat(), today.isoformat()),
+        )
+    }
+    starts = [
+        day
+        for day in (
+            conn.execute("SELECT MIN(local_date) FROM activities").fetchone()[0],
+            conn.execute("SELECT MIN(date) FROM wellness_daily").fetchone()[0],
+        )
+        if day
+    ]
+    data_start = date.fromisoformat(min(starts)) if starts else None
+
+    days: list[DayEntry] = []
+    idle: list[date] = []  # the days with no activity, over the whole look back
+    for number in range(IDLE_LOOKBACK):
+        day = earliest + timedelta(days=number)
+        if data_start is None or day < data_start:
+            continue
+        iso = day.isoformat()
+        if iso not in by_day:
+            idle.append(day)
+        if day < today - timedelta(days=DAY_LINES - 1):
+            continue
+        activities = [
+            DayActivity(
+                type=row["type"],
+                is_run=bool(row["is_run"]),
+                duration=units.clock(row["duration_s"]),
+                distance_km=units.km(row["distance_m"]),
+            )
+            for row in by_day.get(iso, [])
+        ]
+        figures = watch.get(iso)
+        has_watch_data = figures is not None and any(
+            figures[column] is not None for column in WATCH_DAY_COLUMNS
+        )
+        days.append(
+            DayEntry(
+                date=iso,
+                weekday=units.weekday(iso),
+                status=(
+                    "activity"
+                    if activities
+                    else ("nothing_recorded" if has_watch_data else "no_data_held")
+                ),
+                activities=activities,
+                steps=None if figures is None else figures["steps"],
+            )
+        )
+
+    last_run = conn.execute(
+        "SELECT MAX(local_date) FROM activities WHERE is_run = 1 AND local_date <= ?",
+        (today.isoformat(),),
+    ).fetchone()[0]
+    return DayByDay(
+        as_of=today.isoformat(),
+        days=days,
+        nothing_recorded_days=sum(1 for day in days if day.status == "nothing_recorded"),
+        no_data_days=sum(1 for day in days if day.status == "no_data_held"),
+        idle_lookback_days=0
+        if data_start is None
+        else (today - max(earliest, data_start)).days + 1,
+        longest_idle=_longest_stretch(idle, today),
+        last_run=last_run,
+        days_since_last_run=None
+        if last_run is None
+        else (today - date.fromisoformat(last_run)).days,
+    )
+
+
+def _longest_stretch(idle_days: list[date], today: date) -> IdleStretch | None:
+    """The longest run of days in a row among `idle_days`. With a tie, the latest one."""
+    best: tuple[date, date] | None = None
+    start = end = None
+    for day in idle_days:
+        if end is not None and day == end + timedelta(days=1):
+            end = day
+        else:
+            start = end = day
+        assert start is not None and end is not None
+        if best is None or (end - start) >= (best[1] - best[0]):
+            best = (start, end)
+    if best is None:
+        return None
+    return IdleStretch(
+        first_day=best[0].isoformat(),
+        last_day=best[1].isoformat(),
+        days=(best[1] - best[0]).days + 1,
+        ongoing=best[1] == today,
+    )
+
+
 def _rolling_total(
     label: str,
     period: PeriodTotals,
@@ -1418,6 +1628,18 @@ def _athlete(values: dict[str, str]) -> dict[str, Any]:
 def _typed_lines(text: str) -> list[str]:
     """Text the runner typed, as one entry per line: line breaks and runs of spaces are squeezed."""
     return [" ".join(line.split()) for line in text.splitlines() if line.strip()]
+
+
+def _fixed_points(values: dict[str, str], today: date) -> list[FixedPointEntry]:
+    """The runner's fixed points that still matter today: dated ones not yet past, then standing."""
+    return [
+        FixedPointEntry(
+            first_day=point.first_day.isoformat() if point.first_day else None,
+            last_day=point.last_day.isoformat() if point.last_day else None,
+            text=point.text,
+        )
+        for point in profile.current_fixed_points(values.get(profile.FIXED_POINTS, ""), today)
+    ]
 
 
 def _training_phase(values: dict[str, str]) -> TrainingPhase | None:

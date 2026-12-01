@@ -15,6 +15,15 @@ Base building, in the runner's words:
 A training block, in the runner's words:
 - Two hard sessions a week.
 
+## Limits the runner has set
+- A made-up limit on the week.
+- A made-up limit on one run.
+
+## Fixed points to plan around
+- Tue 2026-11-24: A made-up appointment
+- Thu 2026-11-26 to Fri 2026-11-27: A made-up trip
+- A made-up standing routine
+
 ## How to read this pack
 - This pack comes from a runner's own training log: numbers recorded by a Garmin watch, plus notes the runner added in their own words (what counts as notes is explained below).
 - A missing value means "not recorded". It never means zero. A recorded 0 is a real answer (for example 0 = no pain).
@@ -28,8 +37,11 @@ A training block, in the runner's words:
 - Wellness gives daily averages of the resting heart rate, the overnight HRV and the sleep from the watch, over the days that have a reading: 5 of 7 days means two days had none.
 - Weeks run Monday to Sunday. A week marked so far, or that starts part-way through, counts only the days in this pack.
 - Rolling totals count back from the day the pack was made, whatever the pack covers: the last 7 and 28 days, then whole Monday-to-Sunday weeks for the weeks before the pack's window and for any week the window cuts short (the pack's own week totals count only the days inside it). They are the recent load, so use them rather than a cut week.
+- Day by day lists each of the last 14 days, counted back from the day the pack was made, with what was recorded and the watch's steps for the day. Nothing recorded means the watch synced that day and there was no activity on it. No data held means the app has nothing at all for the day, so a rest day can't be told from a missing export. Steps are the watch's daily count: they show how much a day without a run was spent on its feet, not what the movement was (sitting and driving are not recorded).
 - A week marked compact is an older week: its totals are complete, but each run is one line, and the laps, zone times, the run and walk split and any planned workout are left out to save space (they are not missing).
 - Earlier history lists the calendar months before the weeks, oldest first, as totals only. A month marked with a date counts only the days from or up to that date.
+- Limits are the runner's own caps on their training, exactly as they typed them. A week or a run that reaches one is worth noting, and a plan should stay inside them.
+- Fixed points are days and routines the runner has to plan around, exactly as they typed them. A line with a date is only here until that date has passed, and a line with no date is standing and always here. A day with a fixed point may leave no room for a run, whatever the data from earlier weeks says.
 - Notes means everything the runner adds themselves: title, notes, back, achilles. The pack counts the runs that have notes in two ways: ratings are the numbers among them (such as back and achilles) and text is the words (such as the title and notes). Feel and effort (feel, rpe) are not notes: they are the watch's own questions after a run, which the runner can confirm or change. The Data notes section is something else: remarks about how to read the data.
 - A value marked (watch) was recorded by the watch's own questions after the run and has not been confirmed by the runner.
 - A run that says "Notes ...: not recorded" has no notes although it should have. A run from before the runner started recording notes says nothing about them (see the data notes).
@@ -46,7 +58,7 @@ A training block, in the runner's words:
 - Wellness data (resting heart rate, HRV and sleep) is only held from 2026-10-18. Anything earlier has none.
 - Wellness has no figures for 6 of the 36 days from 2026-10-18 to 2026-11-22.
 - The first run in the log is on 2026-09-02. The history starts there: nothing earlier is held.
-- Not recorded, or not in this pack, whatever the runs look like, so nothing here says whether they changed: shoes; the route (coordinates are left out on purpose); fuel and drink; the weather and temperature; stretching, mobility and strength work the watch did not record (what it did record is under Other activities); time spent sitting or driving; and daily steps and other all-day movement (the app holds steps but leaves them out).
+- Not recorded, or not in this pack, whatever the runs look like, so nothing here says whether they changed: shoes; the route (coordinates are left out on purpose); fuel and drink; the weather and temperature; stretching, mobility and strength work the watch did not record (what it did record is under Other activities); time spent sitting or driving; and all-day measures other than steps, such as stress and body battery (the app holds them but leaves them out).
 
 ## Athlete
 - max heart rate 182 bpm · lactate threshold heart rate 160 bpm · resting heart rate 48 bpm
@@ -69,6 +81,26 @@ Whole Monday-to-Sunday weeks from before this pack's window, or that it cuts sho
 - Week of Mon 2026-10-05: 0 runs
 - Week of Mon 2026-10-12: 1 run · 12.0 km · 1:10:00 · easy 50% · longest run 12.00 km
 - Week of Mon 2026-10-19: 0 runs
+
+## Day by day
+The last 14 days, counted back from 2026-11-22, whatever this pack covers. "Nothing recorded": the watch synced that day and there was no activity on it. "No data held": the app has nothing at all for the day, so a rest day can't be told from a missing export.
+- Mon 2026-11-09: nothing recorded
+- Tue 2026-11-10: running 6.50 km
+- Wed 2026-11-11: nothing recorded
+- Thu 2026-11-12: no data held
+- Fri 2026-11-13: no data held
+- Sat 2026-11-14: running 10.00 km
+- Sun 2026-11-15: nothing recorded
+- Mon 2026-11-16: nothing recorded
+- Tue 2026-11-17: running 5.00 km
+- Wed 2026-11-18: indoor cycling 50:00
+- Thu 2026-11-19: nothing recorded
+- Fri 2026-11-20: nothing recorded
+- Sat 2026-11-21: running 14.00 km
+- Sun 2026-11-22: running 5.00 km
+6 of 14 days have nothing recorded, 2 have no data held.
+Longest stretch with no activity of any kind in the last 28 days: 6 days (Wed 2026-10-28 to Mon 2026-11-02).
+Days since the last run: 0 (a run today).
 
 ## Earlier history, month by month
 

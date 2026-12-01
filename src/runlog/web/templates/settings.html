@@ -81,6 +81,31 @@
     <button type="submit" class="primary">Save</button>
   </form>
 
+  <h2>Limits and fixed points</h2>
+  <p class="lead">These go into the export pack, under "Limits the runner has set" and "Fixed points", so
+    Claude plans within your limits and around what you can't move. Like the texts above, they are kept in
+    your database and appear in the pack exactly as you type them.</p>
+  {% if plan_error %}<p class="status error" role="alert">{{ plan_error }}</p>{% endif %}
+
+  <form method="post" action="/settings/limits" class="type-form">
+    <label>My limits
+      <textarea name="limits" rows="4" maxlength="{{ max_about_length }}">{{ limits }}</textarea>
+      <small>One per line, in your own words. For example "Weekly volume: up to 30 km" or "Long run: up to 14 km".</small>
+    </label>
+    <label>Fixed points
+      <textarea name="fixed_points" rows="6" maxlength="{{ max_about_length }}">{{ fixed_points }}</textarea>
+      <small>One per line. Start a line with a date (2026-12-03, or 2026-12-03 to 2026-12-05) for something
+        that happens once: it drops out of the pack when the date has passed. A line with no date is
+        standing and always goes in, for example "Office days are Monday and Wednesday".</small>
+    </label>
+    {% if past_fixed_points %}
+      <p class="hint">{{ past_fixed_points }} dated line{{ '' if past_fixed_points == 1 else 's' }} above
+        {{ 'is' if past_fixed_points == 1 else 'are' }} in the past, so {{ 'it is' if past_fixed_points == 1 else 'they are' }}
+        no longer in the pack. Delete {{ 'it' if past_fixed_points == 1 else 'them' }} when you like.</p>
+    {% endif %}
+    <button type="submit" class="primary">Save</button>
+  </form>
+
   <h2>Athlete profile</h2>
   <p class="lead">These go into the export pack, so Claude can judge your runs against your own zones.
     Garmin fills them in whenever you fetch. Type over a value to use your own instead.</p>

@@ -1,7 +1,9 @@
 """Small settings stored in the database's `profile` table (key, value, where it came from)."""
 
+import re
 import sqlite3
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date
 
 ENRICHMENT_START_DATE = "enrichment_start_date"
@@ -34,6 +36,16 @@ ABOUT_FIELDS = (
     (ABOUT_ME, "About me and my goals"),
     (PHASE_BASE, "Base building"),
     (PHASE_BLOCK, "A training block"),
+)
+
+
+# The runner's own limits and the things they have to plan around (plan decision D53). Both are
+# typed in Settings and go into the pack exactly as typed, like the About texts above.
+LIMITS = "limits"  # their own caps, for example a most they will run in a week
+FIXED_POINTS = "fixed_points"  # days and routines to plan around, some with a date
+PLAN_FIELDS = (
+    (LIMITS, "My limits"),
+    (FIXED_POINTS, "Fixed points"),
 )
 
 
@@ -167,6 +179,106 @@ def save_athlete(conn: sqlite3.Connection, form: Mapping[str, str]) -> None:
                 set_value(conn, DATA_NOTES, notes, "user")
             else:
                 delete_value(conn, DATA_NOTES)
+
+
+@dataclass(frozen=True)
+class FixedPoint:
+    """One line of the fixed points: something to plan around, on a date or standing."""
+
+    first_day: date | None  # None: a standing line with no date, such as a weekly routine
+    last_day: date | None  # the same day as first_day for a single day
+    text: str
+
+    def is_past(self, today: date) -> bool:
+        """A dated line whose last day is before today. A standing line is never past."""
+        return self.last_day is not None and self.last_day < today
+
+
+# A line starts with a date when it starts with year-month-day. LOOKS_LIKE_A_DATE is looser, so a
+# date typed as 2026-12-3 is told to be written in full and not quietly taken for a standing line.
+_LOOKS_LIKE_A_DATE = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}")
+_DATE_OR_RANGE = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2})(?:\s+to\s+([0-9]{4}-[0-9]{2}-[0-9]{2}))?", re.I
+)
+_BETWEEN_DATE_AND_TEXT = " :-\u2013\u2014,"
+
+
+def parse_fixed_points(text: str, *, strict: bool = True) -> list[FixedPoint]:
+    """Read the fixed points, one per line: `2026-12-03 Dentist`, `2026-12-03 to 2026-12-05 Away`
+    or a standing line with no date at all.
+
+    Strict (the form): a line that starts like a date but can't be read is an error that names the
+    line. Not strict (the export): such a line is kept as a standing one, so a value that was
+    edited by hand can never stop a pack being made.
+    """
+    points = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        try:
+            points.append(_parse_fixed_point(line, number))
+        except ProfileError:
+            if strict:
+                raise
+            points.append(FixedPoint(None, None, line))
+    return points
+
+
+def _parse_fixed_point(line: str, number: int) -> FixedPoint:
+    if not _LOOKS_LIKE_A_DATE.match(line):
+        return FixedPoint(None, None, line)
+    found = _DATE_OR_RANGE.match(line)
+    if found is None:
+        raise ProfileError(f"line {number}: write the date in full, like 2026-12-03.")
+    days = []
+    for given in (found[1], found[2] or found[1]):
+        try:
+            days.append(date.fromisoformat(given))
+        except ValueError:
+            raise ProfileError(f"line {number}: {given} isn't a real date.") from None
+    if days[1] < days[0]:
+        raise ProfileError(f"line {number}: the last day is before the first.")
+    text = line[found.end() :].lstrip(_BETWEEN_DATE_AND_TEXT)
+    if not text:
+        raise ProfileError(f"line {number}: say what is on {found[0]}.")
+    return FixedPoint(days[0], days[1], text)
+
+
+def current_fixed_points(text: str, today: date) -> list[FixedPoint]:
+    """The fixed points that still matter: dated ones not yet past, soonest first, then the
+    standing ones in the order they were typed."""
+    points = parse_fixed_points(text, strict=False)
+    dated = [point for point in points if point.first_day and not point.is_past(today)]
+    dated.sort(key=lambda point: (point.first_day, point.last_day))
+    return dated + [point for point in points if point.first_day is None]
+
+
+def save_plan(conn: sqlite3.Connection, form: Mapping[str, str]) -> None:
+    """Check and save the "Limits and fixed points" form (plan decision D53).
+
+    Two texts, each as long as the data notes may be. A blank text clears that value. Fixed
+    points are checked line by line, so a date that can't be read is refused with its line number
+    instead of being shown to Claude as a standing line. Everything is checked before anything is
+    saved.
+    """
+    texts: dict[str, str] = {}
+    for key, label in PLAN_FIELDS:
+        text = form.get(key, "").replace("\r\n", "\n").strip()
+        if len(text) > MAX_DATA_NOTES_LENGTH:
+            raise ProfileError(f"{label}: keep it under {MAX_DATA_NOTES_LENGTH} characters.")
+        texts[key] = text
+    try:
+        parse_fixed_points(texts[FIXED_POINTS])
+    except ProfileError as error:
+        raise ProfileError(f"Fixed points, {error}") from None
+
+    with conn:
+        for key, text in texts.items():
+            if text:
+                set_value(conn, key, text, "user")
+            else:
+                delete_value(conn, key)
 
 
 def save_about(conn: sqlite3.Connection, form: Mapping[str, str]) -> None:

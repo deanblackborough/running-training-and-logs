@@ -48,6 +48,7 @@ def test_the_sections_come_in_a_sensible_order(markdown):
         "## Athlete",
         "## What each note and rating means",
         "## Rolling totals",
+        "## Day by day",
         "## Totals",
         "## Week of Mon 2026-10-26",
         "## Week of Mon 2026-11-02",
@@ -598,7 +599,8 @@ def test_the_analysis_prompt_is_a_generic_template_that_points_at_the_pack():
     section = text.split("## About me and my goals")[1].split("## How to read the pack")[0]
     assert 'under "About the runner" and "Training phase"' in section
     assert "The phase I'm in right now matters when you plan" in section
-    assert len(section.split()) < 80  # one short paragraph, not the runner's own story
+    assert "Limits the runner has set" in section and "Fixed points to plan around" in section
+    assert len(section.split()) < 120  # two short paragraphs, not the runner's own story
     assert '"Not recorded" means I didn\'t enter a value' in text
     assert "Data notes" in text
     assert "[Replace this" not in text and not re.search(r"\[[^\]]{20,}\]", text)
