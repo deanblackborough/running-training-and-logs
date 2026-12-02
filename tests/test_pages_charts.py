@@ -116,7 +116,7 @@ def test_a_chart_is_served_as_an_svg_picture_with_the_security_headers(client, c
     response = client.get("/activities/1/charts/heart-rate.svg?theme=light")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/svg+xml"
-    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["cache-control"] == "no-store"
     assert "img-src 'self'" in response.headers["content-security-policy"]
     assert response.content.startswith(b"<?xml") and b"<script" not in response.content
 
@@ -221,7 +221,7 @@ def test_the_hover_numbers_are_served_as_json_with_the_security_headers(client, 
     response = client.get("/activities/1/charts/heart-rate.json")
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/json"
-    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["cache-control"] == "no-store"
     assert "default-src 'self'" in response.headers["content-security-policy"]  # fetch is allowed
     assert set(response.json()) == {"kind", "plot", "axis", "minutes", "points", "zones"}
     assert client.get("/activities/1/charts/pace.json").json()["kind"] == "pace"

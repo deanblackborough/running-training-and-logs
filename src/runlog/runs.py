@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from runlog import enrichment, zones
+from runlog.db.connection import is_row_id
 from runlog.formatting import (
     format_date,
     format_duration,
@@ -16,6 +17,7 @@ from runlog.formatting import (
 from runlog.rollups import MIN_STANDING_S
 
 PAGE_SIZE = 40
+MAX_PAGE = 1_000_000  # far past any real log; keeps the OFFSET a number SQLite can hold
 
 
 @dataclass
@@ -103,7 +105,7 @@ def list_page(
     With `first` and `last` only the activities on those local dates are listed, both days
     included: the list behind a week, month or year on the main page.
     """
-    page = max(1, page)
+    page = min(max(1, page), MAX_PAGE)
     conditions, arguments = [], []
     if runs_only:
         conditions.append("a.is_run = 1")
@@ -213,6 +215,8 @@ def _saved_summaries(conn: sqlite3.Connection, activity_ids: list[int]) -> dict[
 
 
 def get_activity(conn: sqlite3.Connection, activity_id: int) -> sqlite3.Row | None:
+    if not is_row_id(activity_id):
+        return None
     return conn.execute(
         "SELECT * FROM activities WHERE garmin_activity_id = ?", (activity_id,)
     ).fetchone()

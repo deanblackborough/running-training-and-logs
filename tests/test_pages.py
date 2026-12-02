@@ -2037,7 +2037,7 @@ def test_static_files_are_always_revalidated_so_upgrades_show_up(client, conn):
         assert (
             client.get(path, headers={"If-None-Match": response.headers["etag"]}).status_code == 304
         )
-    assert "cache-control" not in client.get("/").headers  # pages are not affected
+    assert client.get("/").headers["cache-control"] == "no-store"  # health data is never kept
 
 
 # ---------------------------------------------------------------- the tables say Easy, not Zone 2

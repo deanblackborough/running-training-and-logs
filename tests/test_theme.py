@@ -10,6 +10,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from runlog.config import load_settings
 from runlog.web.app import STATIC_DIR, create_app
 from runlog.web.pages import checked_next
 
@@ -112,6 +113,38 @@ def test_choosing_dark_keeps_a_cookie_and_goes_back_to_the_page(client):
     assert cookie.startswith("theme=dark;")
     assert "httponly" in cookie and "samesite=lax" in cookie and "path=/" in cookie
     assert "max-age=31536000" in cookie  # kept for a year, not just for this visit
+
+
+def cookie_attributes(reply) -> list[str]:
+    return [part.strip().lower() for part in reply.headers["set-cookie"].split(";")]
+
+
+def test_the_cookie_is_not_marked_secure_on_plain_http(client):
+    reply = client.post("/theme", data={"theme": "dark", "next": "/"}, follow_redirects=False)
+    assert "secure" not in cookie_attributes(reply)
+
+
+def test_the_cookie_is_secure_when_the_browser_came_over_https_through_a_proxy(settings, conn):
+    behind = TestClient(
+        create_app(
+            load_settings(
+                {
+                    "RUNLOG_DATA_DIR": str(settings.data_dir),
+                    "RUNLOG_TRUSTED_ORIGINS": "https://nas.example.ts.net",
+                }
+            )
+        ),
+        base_url="http://127.0.0.1:8000",  # the proxy talks plain http to the app
+    )
+    https = {"Origin": "https://nas.example.ts.net"}
+    chosen = behind.post(
+        "/theme", data={"theme": "dark", "next": "/"}, headers=https, follow_redirects=False
+    )
+    assert "secure" in cookie_attributes(chosen)
+    cleared = behind.post(
+        "/theme", data={"theme": "auto", "next": "/"}, headers=https, follow_redirects=False
+    )
+    assert "secure" in cookie_attributes(cleared)  # Auto removes the cookie, in the same way
 
 
 def test_the_choice_lasts_on_the_pages_that_follow(client):

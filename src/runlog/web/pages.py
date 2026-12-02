@@ -330,11 +330,22 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         if choice not in (*THEME_CHOICES, "auto"):
             raise HTTPException(status_code=400, detail="Choose Auto, Light or Dark.")
         response = RedirectResponse(checked_next(str(form.get("next", "/"))), status_code=303)
+        # Behind a proxy that adds https (tailscale serve) the app itself sees plain http, but the
+        # browser's Origin, which the origin check has already vetted, says https.
+        secure = request.url.scheme == "https" or (
+            request.headers.get("origin", "").lower().startswith("https://")
+        )
         if choice == "auto":
-            response.delete_cookie(THEME_COOKIE, path="/")
+            response.delete_cookie(THEME_COOKIE, path="/", secure=secure)
         else:
             response.set_cookie(
-                THEME_COOKIE, choice, max_age=ONE_YEAR_S, path="/", samesite="lax", httponly=True
+                THEME_COOKIE,
+                choice,
+                max_age=ONE_YEAR_S,
+                path="/",
+                samesite="lax",
+                httponly=True,
+                secure=secure,
             )
         return response
 
@@ -499,7 +510,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             svg = charts.draw(recording_of(activity_id), kind, theme)
         if svg is None:
             raise HTTPException(status_code=404, detail="No such chart")
-        return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
+        return Response(svg, media_type="image/svg+xml")
 
     @app.get("/activities/{activity_id}/charts/{kind}.json")
     def run_chart_hover(activity_id: int, kind: str) -> Response:
@@ -511,7 +522,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             data = charts.hover_data(recording_of(activity_id), kind)
         if data is None:
             raise HTTPException(status_code=404, detail="No such chart")
-        return JSONResponse(data, headers={"Cache-Control": "no-cache"})
+        return JSONResponse(data)
 
     @app.post("/activities/{activity_id}/enrichments", response_class=HTMLResponse)
     async def save_enrichments(request: Request, activity_id: int) -> Response:

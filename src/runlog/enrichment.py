@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from runlog import profile
+from runlog.db.connection import is_row_id
 
 KINDS = ("scale", "number", "text", "bool")
 MAX_TEXT_LENGTH = 2000
@@ -83,6 +84,8 @@ def list_types(conn: sqlite3.Connection, *, active_only: bool = False) -> list[E
 
 
 def get_type(conn: sqlite3.Connection, type_id: int) -> EnrichmentType | None:
+    if not is_row_id(type_id):
+        return None
     row = conn.execute("SELECT * FROM enrichment_types WHERE id = ?", (type_id,)).fetchone()
     return _type_from_row(row) if row else None
 

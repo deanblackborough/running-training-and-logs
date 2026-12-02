@@ -43,6 +43,33 @@ def test_requests_for_other_hostnames_are_refused(client):
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize(
+    "path", ["/", "/healthz", "/settings", "/export/download", "/no-such-page"]
+)
+def test_nothing_but_the_static_files_may_be_kept_by_a_browser_or_a_proxy(client, path):
+    assert client.get(path).headers["cache-control"] == "no-store"
+
+
+def test_a_refused_change_is_not_kept_either(client):
+    refused = client.post(
+        "/theme", data={"theme": "dark"}, headers={"Origin": "http://evil.example"}
+    )
+    assert refused.status_code == 403
+    assert refused.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("path", ["/", "/healthz", "/no-such-page", "/static/app.css"])
+def test_every_response_carries_the_browser_restrictions(client, path):
+    headers = client.get(path).headers
+    assert (
+        headers["permissions-policy"]
+        == "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    )
+    assert headers["cross-origin-opener-policy"] == "same-origin"
+    assert headers["cross-origin-resource-policy"] == "same-origin"
+    assert "default-src 'self'" in headers["content-security-policy"]
+
+
 def test_the_interactive_api_docs_are_switched_off(client):
     assert client.get("/docs").status_code == 404
     assert client.get("/openapi.json").status_code == 404

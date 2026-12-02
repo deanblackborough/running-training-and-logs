@@ -29,6 +29,11 @@ SECURITY_HEADERS = {
     # Not "no-referrer": with that, browsers send "Origin: null" on ordinary same-site form posts,
     # which the origin check below (rightly) refuses. "same-origin" sends nothing to other sites.
     "Referrer-Policy": "same-origin",
+    # Nothing here uses the camera, the microphone, the location or payments, so no page may ask.
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    # No other site may keep a handle on a window of this app, or embed one of its pictures.
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
 }
 
 
@@ -69,4 +74,8 @@ def add_security(app: FastAPI, trusted_origins: Collection[str] = ()) -> None:
             # Always check with the server (a cheap 304 if nothing changed), so that after an
             # upgrade the browser picks up the new stylesheet and scripts straight away.
             response.headers["Cache-Control"] = "no-cache"
+        else:
+            # Everything else is the owner's health data: a page, a chart, an export. Neither the
+            # browser nor a proxy on the way may keep a copy.
+            response.headers["Cache-Control"] = "no-store"
         return response
