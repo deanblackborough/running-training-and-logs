@@ -25,7 +25,8 @@ git clone <this repository's address> running-training-and-logs
 cd running-training-and-logs
 cp .env.example .env
 chmod 600 .env       # your Garmin key is in it: only you should read it
-mkdir -m 700 data  # your health data goes here: only you should read it
+mkdir -m 700 data    # your health data goes here: only you should read it
+mkdir -m 700 data/backup-copy   # Docker makes a missing one as root on Linux
 ```
 
 **2. Make a Garmin key.** Sign in to Garmin Connect and open
@@ -184,7 +185,7 @@ git clone <this repository's address> running-training-and-logs     # if it is a
 cd running-training-and-logs
 cp .env.example .env     # and put your key and RUNLOG_BACKUP_COPY_HOST_DIR back in
 chmod 600 .env
-mkdir -m 700 data
+mkdir -m 700 data data/backup-copy
 docker compose build
 docker compose run --rm app runlog restore --from /backup-copy
 docker compose run --rm app runlog init-db
@@ -237,6 +238,10 @@ you set one).
 * On a NAS, keep the project folder out of any shared folder that other accounts, SMB, a sync
   service (Drive, Photos) or a cloud backup can see, unless that backup is encrypted. Put the
   second backup folder under the same rule.
+* The container is locked down too: an ordinary user, no Linux capabilities, no way to gain
+  privileges, and every file read-only except `data/`, the second backup folder and a small
+  `/tmp` (see `compose.yaml`). Code that writes anywhere else fails with "Read-only file
+  system".
 * Anyone who can run Docker commands on the machine can read the key from the container's
   environment (`docker inspect`). Keep that to yourself too.
 

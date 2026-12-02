@@ -17,6 +17,18 @@ services:
     # Docker Desktop (a Mac) 1000 just works. On Linux or a NAS, set RUNLOG_UID and RUNLOG_GID in
     # .env to the owner of ./data (`id -u` and `id -g`), and never make the folder world-writable.
     user: "${RUNLOG_UID:-1000}:${RUNLOG_GID:-1000}"
+    # Hardening. The app writes only to /data and /backup-copy (mounted below) and /tmp, so the rest
+    # of the container is read-only. It needs no Linux capabilities and can't gain any. `init`
+    # reaps stray processes and passes the stop signal on.
+    read_only: true
+    tmpfs:
+      # Temporary files, and matplotlib's font cache (MPLCONFIGDIR in the Dockerfile).
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
     environment:
       RUNLOG_DATA_DIR: /data
       # A second place for the backups, with a copy of data/raw/, is on when RUNLOG_BACKUP_COPY_HOST_DIR
