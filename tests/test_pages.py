@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 import seed as seeded
 from runlog import dashboard, profile
 from runlog.export import build_pack
+from runlog.formatting import format_long_date
 from runlog.web.app import create_app
 
 HTMX = {"HX-Request": "true"}
@@ -95,7 +96,7 @@ def test_an_empty_list_says_how_to_load_data(client):
 def test_runs_are_listed_newest_first_with_their_numbers(client, conn):
     add_run(conn, 1, "2026-11-10", name="Older run")
     add_run(conn, 2, "2026-11-12", name="Newer run", distance=8000.0, duration=2700.0, avg_hr=151)
-    text = client.get("/").text
+    text = client.get("/runs").text
     assert re.findall(r'<span class="run-title">([^<]+)</span>', text) == ["Newer run", "Older run"]
     assert "8.00 km · 45:00 · 5:38 /km · HR 151" in text
     assert "Thu 12 Nov 2026" in text
@@ -104,7 +105,7 @@ def test_runs_are_listed_newest_first_with_their_numbers(client, conn):
 def test_other_activities_are_muted_and_never_get_a_pace_or_a_badge(client, conn):
     set_start_date(conn)
     add_run(conn, 1, "2026-11-12", type_key="walking", is_run=0, name="Evening walk")
-    text = client.get("/?show=all").text
+    text = client.get("/runs?show=all").text
     assert 'class="run other"' in text
     assert "/km" not in text
     assert "Needs notes" not in text
@@ -118,7 +119,7 @@ def test_the_needs_notes_badge_follows_the_start_date_and_saved_values(client, c
     add_run(conn, 4, "2026-11-12", type_key="walking", is_run=0, name="A walk")
     save_form(client, conn, 3, back="3")
 
-    html = client.get("/?show=all").text
+    html = client.get("/runs?show=all").text
     items = {
         m.group(1): m.group(0)
         for m in re.finditer(
@@ -143,7 +144,7 @@ def test_feel_and_effort_from_the_watch_do_not_count_as_notes(client, conn):
     save_form(client, conn, 3, notes="felt good")
     save_form(client, conn, 4, back="2")
 
-    html = client.get("/").text
+    html = client.get("/runs").text
     items = {
         m.group(1): m.group(0)
         for m in re.finditer(
@@ -169,7 +170,7 @@ def test_a_type_added_later_counts_as_a_note(client, conn):
 
 def test_nothing_is_flagged_before_the_form_has_been_used(client, conn):
     add_run(conn, 1, "2026-11-12")
-    text = client.get("/").text
+    text = client.get("/runs").text
     assert "Needs notes" not in text
     assert "No run is flagged as needing notes yet" in text
 
@@ -179,7 +180,7 @@ def test_a_title_replaces_the_garmin_name_and_ratings_show_as_chips(client, conn
     save_form(
         client, conn, 1, title="Hill reps by the canal", feel="3", rpe="6", notes="stiff", back="0"
     )
-    text = client.get("/").text
+    text = client.get("/runs").text
     assert '<span class="run-title">Hill reps by the canal</span>' in text
     assert "Garmin&#39;s name" in text  # still shown, in smaller text
     for chip in ("feel 3", "rpe 6", "back 0", ">notes<"):
@@ -190,29 +191,29 @@ def test_a_title_replaces_the_garmin_name_and_ratings_show_as_chips(client, conn
 def test_the_list_opens_on_runs_and_all_activities_is_one_click_away(client, conn):
     add_run(conn, 1, "2026-11-12", name="A run")
     add_run(conn, 2, "2026-11-13", type_key="walking", is_run=0, name="A walk")
-    opening = client.get("/").text
+    opening = client.get("/runs").text
     assert "A run" in opening and "A walk" not in opening
-    assert '<a href="/#filters" aria-current="true">Runs</a>' in opening
-    assert '<a href="/?show=all#filters">All activities</a>' in opening
-    everything = client.get("/?show=all").text
+    assert '<a href="/runs#filters" aria-current="true">Runs</a>' in opening
+    assert '<a href="/runs?show=all#filters">All activities</a>' in opening
+    everything = client.get("/runs?show=all").text
     assert "A run" in everything and "A walk" in everything
-    assert '<a href="/?show=all#filters" aria-current="true">All activities</a>' in everything
-    explicit = client.get("/?show=runs").text
+    assert '<a href="/runs?show=all#filters" aria-current="true">All activities</a>' in everything
+    explicit = client.get("/runs?show=runs").text
     assert "A run" in explicit and "A walk" not in explicit
 
 
 def test_anything_but_all_means_runs(client, conn):
     add_run(conn, 1, "2026-11-12", name="A run")
     add_run(conn, 2, "2026-11-13", type_key="walking", is_run=0, name="A walk")
-    assert "A walk" not in client.get("/?show=nonsense").text
+    assert "A walk" not in client.get("/runs?show=nonsense").text
 
 
 def test_the_pager_keeps_the_choice_of_activities(client, conn):
     first = date(2026, 1, 1)
     for number in range(45):
         add_run(conn, number + 1, (first + timedelta(days=number)).isoformat())
-    assert "/?page=2&amp;show=runs" in client.get("/").text
-    assert "/?page=2&amp;show=all" in client.get("/?show=all").text
+    assert "/runs?page=2&amp;show=runs" in client.get("/runs").text
+    assert "/runs?page=2&amp;show=all" in client.get("/runs?show=all").text
 
 
 def week_of(today):
@@ -223,7 +224,7 @@ def test_the_main_page_shows_this_and_last_week_and_month(client, conn):
     today = date.today()
     add_run(conn, 1, today.isoformat(), distance=8000.0, duration=2700.0)
     add_run(conn, 2, (week_of(today) - timedelta(days=3)).isoformat(), distance=5000.0)
-    text = client.get("/").text
+    text = client.get("/totals").text
     for heading in ("This week", "Last week", "This month", "Last month", "This year", "Last year"):
         assert heading in text, heading
     assert "8.0 km" in text  # today's run, this week
@@ -241,7 +242,7 @@ def test_the_main_page_shows_this_and_last_week_and_month(client, conn):
 
 def test_the_easy_tables_come_below_the_weeks_and_months_tables_and_line_up_with_them(client, conn):
     add_run(conn, 1, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
-    text = client.get("/").text
+    text = client.get("/totals").text
     summaries = re.findall(r"<summary>([^<]+)</summary>", text)
     assert summaries == [
         "Weeks",
@@ -297,7 +298,7 @@ def segments(cell):
 def test_each_easy_row_shows_runs_distance_run_time_time_easy_and_the_mix(client, conn):
     add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)  # the data starts long ago
     add_run(conn, 1, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
-    text = client.get("/").text
+    text = client.get("/totals").text
     assert re.search(
         r"<th>Week</th><th>Runs</th><th>Distance</th><th>Run time</th>"
         r'<th title="Everything below the top of zone 2[^"]*">Easy</th>'
@@ -315,7 +316,7 @@ def test_each_easy_row_shows_runs_distance_run_time_time_easy_and_the_mix(client
     # 80 s below zone 1, 130 s in zone 1 and 860 s in zone 2 make 17:50, 38% of the run.
     assert [plain(c) for c in this_week[1:5]] == ["1", "8.0 km", "47:10", "17:50 (38%)"]
     assert [plain(c) for c in this_week[6:8]] == ["43%", "20%"]  # zone 3, zones 4 and up
-    # One bar split into grey, blue, green and orange, each part starting where the last one ended.
+    # One bar split into grey, blue, green and amber, each part starting where the last one ended.
     parts = segments(this_week[5])
     assert [tone for tone, _, _ in parts] == ["zone-1", "zone-2", "zone-3", "zone-4"]
     assert parts[0][1] == 0 and all(
@@ -332,7 +333,7 @@ def test_a_week_where_only_some_runs_have_zone_times_says_so_beside_its_name(cli
     add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)
     add_run(conn, 1, date.today().isoformat(), duration=2830.0, **ZONES)
     add_run(conn, 2, date.today().isoformat(), duration=3000.0)
-    row = easy_rows(client.get("/").text)[0]
+    row = easy_rows(client.get("/totals").text)[0]
     assert "(1 of 2 runs)" in plain(row[0])
     assert plain(row[4]) == "17:50 (38%)"  # the share is of the run that has zone times
 
@@ -340,7 +341,7 @@ def test_a_week_where_only_some_runs_have_zone_times_says_so_beside_its_name(cli
 def test_a_week_with_no_data_looks_different_from_a_week_with_no_runs(client, conn):
     first = date.today() - timedelta(days=30)
     add_run(conn, 1, first.isoformat())
-    text = client.get("/").text
+    text = client.get("/totals").text
     rows = easy_rows(text)
     weeks = [(plain(r[0]), plain(r[1]), plain(r[2])) for r in rows]
     no_data = [w for w in weeks if "no data" in w[0]]
@@ -356,7 +357,7 @@ def test_a_week_with_no_data_looks_different_from_a_week_with_no_runs(client, co
 def test_the_weeks_and_months_tables_mark_no_data_in_their_own_rows(client, conn):
     first = date.today() - timedelta(days=30)
     add_run(conn, 1, first.isoformat())
-    text = client.get("/").text
+    text = client.get("/totals").text
     plain_rows = re.findall(
         r'<tr class="no-data">\s*<td class="label">(.*?)</td>\s*<td>(.*?)</td>\s*<td>(.*?)</td>',
         text,
@@ -371,7 +372,7 @@ def test_the_weeks_and_months_tables_mark_no_data_in_their_own_rows(client, conn
 def test_every_no_data_row_is_muted_in_every_table_and_no_other_row_is(client, conn):
     first = date.today() - timedelta(days=30)
     add_run(conn, 1, first.isoformat())
-    text = client.get("/").text
+    text = client.get("/totals").text
     tables = re.findall(r"<table(?: [^>]*)?>.*?</table>", text, re.S)
     assert len(tables) == 5
     for table in tables:
@@ -400,7 +401,7 @@ def test_a_retest_shows_a_marker_row_under_the_period_it_happened_in(client, con
     add_run(
         conn, 2, (date.today() - timedelta(days=2)).isoformat(), duration=2830.0, **ZONES, **new
     )
-    text = client.get("/").text
+    text = client.get("/totals").text
     markers = re.findall(r'<tr class="series-break"><td colspan="8">(.*?)</td></tr>', text, re.S)
     assert markers, "no marker row"
     assert all("easy ran up to 138 bpm, now up to 145 bpm" in plain(m) for m in markers)
@@ -420,12 +421,12 @@ def test_a_retest_shows_a_marker_row_under_the_period_it_happened_in(client, con
 def test_no_marker_when_the_zones_have_not_moved(client, conn):
     add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)
     add_run(conn, 1, date.today().isoformat(), duration=2830.0, **ZONES)
-    assert 'class="series-break"' not in client.get("/").text
+    assert 'class="series-break"' not in client.get("/totals").text
 
 
 def test_the_page_says_zone_2_is_not_a_target(client, conn):
     add_run(conn, 1, date.today().isoformat(), **ZONES)
-    text = client.get("/").text
+    text = client.get("/totals").text
     assert "Zone 3 is useful base work too, so a high share of easy is not a target." in text
     assert "Easy is everything below the top of zone 2: below zone 1, zone 1 and zone 2." in text
     assert "cycling and other activities left out" in text
@@ -434,7 +435,7 @@ def test_the_page_says_zone_2_is_not_a_target(client, conn):
 def test_the_main_page_has_six_distance_tiles_then_easy_and_climb(client, conn):
     today = date.today()
     add_run(conn, 1, today.isoformat(), distance=8000.0, duration=2830.0, elev_gain_m=52.0, **ZONES)
-    text = client.get("/").text
+    text = client.get("/totals").text
     tiles = re.findall(
         r'<div class="tile">\s*<h2>(.*?)</h2>\s*<p class="big">(.*?)</p>', text, re.S
     )
@@ -459,7 +460,7 @@ def test_the_main_page_has_six_distance_tiles_then_easy_and_climb(client, conn):
 
 def test_the_tables_share_a_row_and_a_small_script_closes_the_months_on_a_phone(client, conn):
     add_run(conn, 1, date.today().isoformat())
-    text = client.get("/").text
+    text = client.get("/totals").text
     assert '<div class="totals-tables">' in text
     assert '<script src="/static/totals-layout.js" defer></script>' in text
     script = client.get("/static/totals-layout.js")
@@ -470,32 +471,41 @@ def test_the_tables_share_a_row_and_a_small_script_closes_the_months_on_a_phone(
 
 def test_the_main_pages_use_the_wide_layout_and_form_pages_keep_a_column(client, conn):
     add_run(conn, 1, date.today().isoformat())
-    for path in ("/", "/activities/1", "/export"):
+    for path in ("/", "/totals", "/runs", "/export"):
         assert "<main>" in client.get(path).text, path
+    assert '<main class="narrow entry">' in client.get("/activities/1").text  # the diary page
     for path in ("/settings", "/types", f"/types/{type_ids(conn)['feel']}", "/missing"):
         assert '<main class="narrow">' in client.get(path).text, path
     css = client.get("/static/app.css").text
     assert "main { max-width: 80rem;" in css and "main.narrow { max-width: 44rem; }" in css
 
 
-def test_the_run_page_puts_the_notes_form_beside_the_numbers_on_a_laptop(client, conn):
+def test_the_run_page_reads_from_the_top_down_and_keeps_the_rest_in_a_drawer(client, conn):
     add_run(conn, 1, duration=2830.0, **ZONES)
     add_laps(conn, 1, (1000.0, 360.0, False))
     text = client.get("/activities/1").text
-    numbers = text.index('<div class="run-numbers">')
-    notes = text.index('<aside class="run-notes">')
-    assert text.index('<dl class="stats">') > numbers
-    assert text.index("Time in heart rate zones") > numbers
-    assert text.index("<h2>Laps</h2>") > numbers
-    assert text.index('id="enrichment-form"') > notes > text.index("<h2>Laps</h2>")
-    assert "grid-template-columns: minmax(0, 1fr) 24rem" in client.get("/static/app.css").text
+    markers = [
+        '<p class="hero">',
+        'class="easy"',
+        '<dl class="meta">',
+        'id="enrichment-form"',
+        '<details class="more">',
+        "Time in heart rate zones",
+        "<h2>Laps</h2>",
+    ]
+    positions = [text.index(marker) for marker in markers]
+    assert positions == sorted(
+        positions
+    )  # the distance, Easy, the figures, the form, then the rest
+    css = client.get("/static/app.css").text
+    assert "run-layout" not in css and "24rem" not in css  # one column: no form beside the numbers
 
 
 def test_the_totals_count_runs_and_not_other_activities(client, conn):
     today = date.today().isoformat()
     add_run(conn, 1, today, distance=8000.0)
     add_run(conn, 2, today, type_key="indoor_cycling", is_run=0, distance=40000.0, duration=1800.0)
-    text = client.get("/").text
+    text = client.get("/totals").text
     tile = re.search(
         r'<div class="tile">\s*<h2>(?:<a [^>]*>)?This week.*?</div>', text, re.S
     ).group(0)
@@ -503,29 +513,19 @@ def test_the_totals_count_runs_and_not_other_activities(client, conn):
     assert "1 other · 30:00" in tile  # cross-training time is shown, separately
 
 
-def test_the_totals_appear_on_the_first_page_only(client, conn):
-    first = date.today() - timedelta(days=60)
-    for number in range(45):
-        add_run(conn, number + 1, (first + timedelta(days=number)).isoformat())
-    assert 'class="totals"' in client.get("/").text
-    assert 'class="totals"' not in client.get("/?page=2").text
-
-
-def test_the_totals_follow_the_runs_even_when_all_activities_are_listed(client, conn):
-    add_run(conn, 1, date.today().isoformat(), distance=8000.0)
-    add_run(conn, 2, date.today().isoformat(), type_key="walking", is_run=0, distance=3000.0)
-    text = client.get("/?show=all").text
-    assert 'class="totals"' in text
-    tile = re.search(
-        r'<div class="tile">\s*<h2>(?:<a [^>]*>)?This week.*?</div>', text, re.S
-    ).group(0)
-    assert "8.0 km" in tile and "11.0 km" not in tile
+def test_the_tiles_and_tables_are_on_the_totals_page_and_not_on_the_home_page(client, conn):
+    add_run(conn, 1, date.today().isoformat())
+    assert 'class="totals"' in client.get("/totals").text
+    home = client.get("/").text
+    assert 'class="totals"' not in home and 'class="tile"' not in home
+    assert '<table class="easy"' not in home
 
 
 def test_there_are_no_totals_until_there_is_a_run(client, conn):
-    assert 'class="totals"' not in client.get("/").text
+    page = client.get("/totals").text
+    assert 'class="totals"' not in page and "Nothing to add up yet" in page
     add_run(conn, 1, date.today().isoformat(), type_key="walking", is_run=0)
-    assert 'class="totals"' not in client.get("/?show=all").text
+    assert 'class="totals"' not in client.get("/totals").text  # a walk is not a run
 
 
 def test_the_main_pages_week_matches_the_export_packs_week(client, conn):
@@ -540,9 +540,10 @@ def test_the_main_pages_week_matches_the_export_packs_week(client, conn):
     assert this_week.distance == f"{packed.distance_km:.1f} km"
 
 
-def test_the_main_page_needs_no_inline_styles_or_scripts(client, conn):
+@pytest.mark.parametrize("path", ["/", "/totals", "/runs"])
+def test_the_main_pages_need_no_inline_styles_or_scripts(client, conn, path):
     add_run(conn, 1, date.today().isoformat())
-    text = client.get("/").text
+    text = client.get(path).text
     assert not re.search(r'\sstyle="|\son[a-z]+=', text)
     assert not re.search(r"<script(?![^>]*\bsrc=)", text)
 
@@ -556,12 +557,12 @@ def test_the_list_is_paged(client, conn):
             (first + timedelta(days=number)).isoformat(),
             name=f"Run number {number + 1}",
         )
-    page_one = client.get("/").text
+    page_one = client.get("/runs").text
     assert page_one.count('<li class="run') == 40
     assert "Older →" in page_one and "Newer" not in page_one
     assert "Run number 45" in page_one and "Run number 5<" not in page_one
 
-    page_two = client.get("/?page=2").text
+    page_two = client.get("/runs?page=2").text
     assert page_two.count('<li class="run') == 5
     assert "← Newer" in page_two and "Older →" not in page_two
     assert "Run number 5<" in page_two
@@ -569,8 +570,8 @@ def test_the_list_is_paged(client, conn):
 
 def test_a_silly_page_number_shows_the_first_page(client, conn):
     add_run(conn, 1)
-    assert "Synthetic run" in client.get("/?page=0").text
-    assert "Synthetic run" in client.get("/?page=-3").text
+    assert "Synthetic run" in client.get("/runs?page=0").text
+    assert "Synthetic run" in client.get("/runs?page=-3").text
 
 
 # ---------------------------------------------------------------- one run
@@ -585,12 +586,14 @@ def test_the_run_page_shows_the_numbers_and_the_laps(client, conn):
             anaerobic_training_effect=0.4, training_load=120.0, avg_cadence=160.6, elev_gain_m=55.0)  # fmt: skip
     add_laps(conn, 1, (1000.0, 371.0, False), (1000.0, 382.0, False), (9.0, 4.0, True))
     text = client.get("/activities/1").text
-    for expected in ("Long run", "Thu 12 Nov 2026", "8.00 km", "45:00", "5:38 /km", "161 steps/min",
-                     "55 m", "3.1 aerobic, 0.4 anaerobic", "Training load"):  # fmt: skip
+    day = format_long_date("2026-11-12", date.today())  # "Thursday 12 November", plus the year
+    for expected in ("Long run", f"<h1>{day}</h1>", '<p class="hero">8.00<span class="unit">km</span>',
+                     "<dd>45:00</dd>", "<dd>5:38</dd>", "<dt>pace /km</dt>", "161 steps/min",
+                     "<dd>55 m</dd>", "3.1 aerobic, 0.4 anaerobic", "Training load"):  # fmt: skip
         assert expected in text, expected
     assert text.count("<td>6:11 /km</td>") == 1  # lap 1
     assert '<tr class="partial"' in text  # the leftover final lap is marked
-    assert "<td>0.01 km</td><td>0:04</td>\n              <td>–</td>" in text  # no pace for 9 m
+    assert re.search(r"<td>0.01 km</td><td>0:04</td>\s*<td>–</td>", text)  # no pace for 9 m
 
 
 def test_a_walk_has_no_laps_or_pace(client, conn):
@@ -764,7 +767,7 @@ def test_shares_never_add_up_to_more_than_a_whole_even_if_a_runs_zone_times_exce
         zone4_s=500.0,
         zone5_s=500.0,
     )  # 2500 s of zones in a 1000 s run
-    row = easy_rows(client.get("/").text)[0]
+    row = easy_rows(client.get("/totals").text)[0]
     # Of the 2500 s: easy is zones 1 and 2, 1000 s or 16:40, 40%; zone 3 20%; zones 4 and up 40%.
     assert plain(row[4]) == "16:40 (40%)"
     assert [plain(row[6]), plain(row[7])] == ["20%", "40%"]
@@ -772,7 +775,7 @@ def test_shares_never_add_up_to_more_than_a_whole_even_if_a_runs_zone_times_exce
     assert sum(width for _, _, width in parts) <= 100.01 and parts[-1][1] + parts[-1][2] <= 100.01
 
 
-def test_the_zone_colours_are_grey_then_blue_green_orange_and_red_in_both_themes(client):
+def test_the_zone_colours_are_grey_then_blue_green_amber_and_raspberry_in_both_themes(client):
     css = client.get("/static/app.css").text
     light, dark = css.split("@media (prefers-color-scheme: dark)")[:2]
     for theme in (light, dark):
@@ -794,50 +797,84 @@ def test_the_laps_table_has_alternate_row_shading(client, conn):
     )
 
 
-def test_the_stat_numbers_are_larger(client):
-    assert "font-size: 1.25rem" in re.search(
-        r"\.stats dd \{[^}]*\}", client.get("/static/app.css").text
-    ).group(0)
-
-
-def test_the_notes_title_is_hidden_beside_the_numbers_on_a_laptop_but_kept_for_a_phone(
-    client, conn
-):
+def test_the_distance_is_the_one_big_figure(client, conn):
     add_run(conn, 1)
-    assert "<h2>Notes</h2>" in client.get("/activities/1").text  # still there: phones and readers
     css = client.get("/static/app.css").text
-    laptop = css.split("@media (min-width: 60rem)")[2]  # the run page's rules
-    assert ".run-notes h2 { position: absolute;" in laptop
+    hero = float(
+        re.search(r"\.hero \{[^}]*font-size: clamp\([\d.]+rem, [\d.]+vw, ([\d.]+)rem\)", css).group(
+            1
+        )
+    )
+    figure = float(re.search(r"\.meta dd \{[^}]*font-size: ([\d.]+)rem", css).group(1))
+    assert hero >= 4 * figure  # nothing else on the page comes near it
+
+
+def test_the_form_asks_how_it_felt_and_its_heading_is_shown(client, conn):
+    add_run(conn, 1)
+    assert "<h2>How did it feel?</h2>" in client.get("/activities/1").text
+    css = client.get("/static/app.css").text
+    assert ".run-notes" not in css  # the heading used to be hidden beside the numbers: no longer
 
 
 def stat_labels(text):
     return re.findall(r"<dt>([^<]+)</dt>", text)
 
 
-def test_a_run_has_a_time_easy_stat_among_the_numbers_at_the_top(client, conn):
+def easy_band(text):
+    """The Easy band under a run's distance: its words, its parts and its bar, or None."""
+    match = re.search(r'<section class="easy".*?</section>', text, re.S)
+    if not match:
+        return None
+    band = match.group(0)
+    return {
+        "head": re.sub(
+            r"<[^>]+>", "", re.search(r'<p class="easy-head">(.*?)</p>', band, re.S).group(1)
+        ),
+        "parts": [
+            re.sub(r"<[^>]+>", "", part).strip()
+            for part in re.findall(r"<li>(.*?)</li>", band, re.S)
+        ],
+        "bar": re.findall(r'<rect class="bar-fill (zone-\d)"', band),
+    }
+
+
+def test_a_run_leads_with_how_much_of_it_was_easy(client, conn):
     add_run(conn, 1, duration=2830.0, run_s=2480.0, walk_s=350.0, stand_s=0.0,
             run_distance_m=7800.0, **ZONES)  # fmt: skip
     text = client.get("/activities/1").text
-    # Everything below the top of zone 2: 1:20 below zone 1, 2:10 in zone 1 and 14:20 in zone 2.
-    assert "<div><dt>Time easy</dt><dd>17:50 (38%)</dd></div>" in text
+    band = easy_band(text)
+    # Everything below the top of zone 2: 1:20 below zone 1, 2:10 in zone 1 and 14:20 in zone 2,
+    # of the 47:10 with a heart rate reading (the 2750 s in the zones, and the 80 s left over).
+    assert band["head"] == "38% easy17:50 of 47:10 was below the top of zone 2"
+    assert band["parts"] == [
+        "Easy 38% · 17:50",
+        "Zone 3 43% · 20:05",
+        "Zones 4 and up 20% · 9:15",
+    ]
+    assert band["bar"] == ["zone-2", "zone-3", "zone-4"]
     assert "Time in zone 2" not in text  # the zones table still has zone 2 on its own
-    labels = stat_labels(text)
-    assert (
-        labels.index("Walking time")
-        < labels.index("Time easy")
-        < labels.index("Average heart rate")
-    )
     # It is the three rows of the zones table added up.
     assert ("Below zone 1", "1:20", "3%") in zone_table(text)
     assert ("Zone 1", "2:10", "5%") in zone_table(text)
     assert ("Zone 2", "14:20", "30%") in zone_table(text)
 
 
-def test_there_is_no_time_easy_stat_without_zone_times_or_for_a_walk(client, conn):
+def test_the_easy_band_comes_before_the_other_figures_and_zone_3_is_never_a_target(client, conn):
+    add_run(conn, 1, duration=2830.0, **ZONES)
+    text = client.get("/activities/1").text
+    assert text.index('class="easy"') < text.index('<dl class="meta">')
+    assert "target" not in easy_band_text(text).lower()
+
+
+def easy_band_text(text):
+    return re.search(r'<section class="easy".*?</section>', text, re.S).group(0)
+
+
+def test_there_is_no_easy_band_without_zone_times_or_for_a_walk(client, conn):
     add_run(conn, 1)  # no zone times
     add_run(conn, 2, type_key="walking", is_run=0, **ZONES)
-    assert "Time easy" not in client.get("/activities/1").text
-    assert "Time easy" not in client.get("/activities/2").text
+    assert easy_band(client.get("/activities/1").text) is None
+    assert easy_band(client.get("/activities/2").text) is None
 
 
 def test_with_the_exact_time_below_zone_1_a_dropout_has_its_own_row_and_is_not_easy(client, conn):
@@ -854,7 +891,7 @@ def test_with_the_exact_time_below_zone_1_a_dropout_has_its_own_row_and_is_not_e
         ("No heart rate reading", "1:00", "–"),
     ]
     # Easy is 20 + 130 + 860 s of the 2770 s with a reading: the dropout is neither.
-    assert "<div><dt>Time easy</dt><dd>16:50 (36%)</dd></div>" in text
+    assert easy_band(text)["head"] == "36% easy16:50 of 46:10 was below the top of zone 2"
     assert 'title="Time under the lowest heart rate of zone 1"' in text
     assert "It is in no zone and in no share." in text
     rows = re.findall(r'<tr class="partial"[^>]*>', text)
@@ -1062,7 +1099,7 @@ def test_saving_updates_the_title_and_the_badge_at_the_top_of_the_page(client, c
     add_run(conn, 1, "2026-11-12", name="Garmin's name")
     assert "Needs notes" in client.get("/activities/1").text
     response = save_form(client, conn, 1, headers=HTMX, title="Hill reps")
-    assert 'hx-swap-oob="true">Hill reps</h1>' in response.text
+    assert 'id="run-title" hx-swap-oob="true">Hill reps</span>' in response.text
     assert "Garmin calls it: Garmin&#39;s name" in response.text
     assert 'id="needs-badge" hx-swap-oob="true"></span>' in response.text  # the badge is gone
 
@@ -1945,7 +1982,7 @@ def test_static_files_are_always_revalidated_so_upgrades_show_up(client, conn):
 def test_nothing_on_the_main_page_is_called_zone_2_and_the_plain_years_table_is_gone(client, conn):
     add_run(conn, 0, "2024-01-01", type_key="walking", is_run=0)
     add_run(conn, 1, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
-    text = client.get("/").text
+    text = client.get("/totals").text
     assert "Zone 2" not in text  # no heading, column, box or hint: easy is what it is
     assert "Easy, last 12 weeks" in text and "Easy, by year" in text
     assert "<summary>Years</summary>" not in text
@@ -1957,7 +1994,7 @@ def test_the_easy_by_year_table_has_a_row_per_year_with_links_and_the_same_colum
     add_run(conn, 0, "2022-01-01", type_key="walking", is_run=0)
     add_run(conn, 1, "2023-05-01", distance=10000.0, duration=3000.0, **ZONES)
     add_run(conn, 2, date.today().isoformat(), distance=8000.0, duration=2830.0, **ZONES)
-    text = client.get("/").text
+    text = client.get("/totals").text
     table = re.findall(r'<table class="easy">.*?</table>', text, re.S)[2]
     assert "<th>Year</th>" in table
     rows = easy_rows(text, 2)
@@ -1982,7 +2019,7 @@ def test_an_easy_row_is_a_link_to_its_runs_but_a_row_with_none_is_plain_text(cli
     add_run(conn, 0, "2020-01-01", type_key="walking", is_run=0)
     add_run(conn, 1, date.today().isoformat(), **ZONES)
     for number in (0, 1, 2):
-        rows = easy_rows(client.get("/").text, number)
+        rows = easy_rows(client.get("/totals").text, number)
         linked = [row for row in rows if "<a " in row[0]]
         unlinked = [row for row in rows if "<a " not in row[0]]
         assert linked and all(plain(row[1]) != "0" for row in linked), number
@@ -1994,7 +2031,7 @@ def test_the_by_year_table_does_not_list_the_years_before_the_first_run(client, 
     add_run(conn, 1, "2018-03-25", type_key="cycling", is_run=0)
     add_run(conn, 2, "2019-04-17", type_key="cycling", is_run=0)
     add_run(conn, 3, "2022-02-02", type_key="trail_running")
-    text = client.get("/").text
+    text = client.get("/totals").text
     labels = [plain(row[0]).split(" ")[0] for row in easy_rows(text, 2)]
     assert labels == [str(year) for year in range(date.today().year, 2021, -1)]
     for year in ("2018", "2019", "2020", "2021"):

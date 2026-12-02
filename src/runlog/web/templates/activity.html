@@ -1,113 +1,160 @@
 {% extends "base.html" %}
-{% from "_bar.html" import bar %}
+{% from "_bar.html" import bar, stacked_bar %}
+{% set nav = "runs" if back.url.startswith("/runs") else "log" %}
 {% block title %}{{ view.title }} · runlog{% endblock %}
+{% block main_class %} class="narrow entry"{% endblock %}
+
+{# One picture, drawn by the server (charts.py). A picture can't read our stylesheet, so there is
+   one for each theme and the browser picks the one that matches. #}
+{% macro picture(chart) %}
+  {% set address = "/activities/" ~ view.id ~ "/charts/" ~ chart.kind %}
+  {# Pointing at the picture names the point under the pointer: chart-hover.js fetches the numbers
+     from data-hover the first time. Without the script the picture is just a picture. #}
+  <div class="chart-wrap" data-hover="{{ address }}.json">
+    <picture class="chart">
+      <source media="(prefers-color-scheme: dark)" srcset="{{ address }}.svg?theme=dark">
+      <img src="{{ address }}.svg?theme=light" width="{{ chart.width }}" height="{{ chart.height }}" alt="{{ chart.alt }}">
+    </picture>
+  </div>
+  {% if chart.note %}<p class="hint">{{ chart.note }}</p>{% endif %}
+{% endmacro %}
+
 {% block content %}
-  <p class="back"><a href="{{ back.url }}">{{ back.label }}</a></p>
+  {# The entry before, the way back, and the entry after: a daily note is two clicks. #}
+  <nav class="entry-nav" aria-label="Entries">
+    {% if view.older %}<a href="/activities/{{ view.older.id }}">← {{ view.older.label }}</a>{% else %}<span></span>{% endif %}
+    <a class="muted" href="{{ back.url }}">{{ back.label }}</a>
+    {% if view.newer %}<a href="/activities/{{ view.newer.id }}">{{ view.newer.label }} →</a>{% else %}<span></span>{% endif %}
+  </nav>
 
   {% if view.missing_since %}
     <p class="note missing">Garmin no longer lists this activity (noticed {{ view.missing_since }}). It is kept here, with everything you wrote.</p>
   {% endif %}
 
   <header class="run-header">
-    <h1 id="run-title">{{ view.title }}</h1>
+    <h1>{{ view.date_label }}</h1>
+    <p class="lede"><span id="run-title">{{ view.title }}</span>{% if view.type_note %} · {{ view.type_note }}{% endif %} <span id="needs-badge">{% if view.needs_notes %}<span class="badge">Needs notes</span>{% endif %}</span></p>
     <p id="run-garmin-name" class="muted">{% if view.garmin_name %}Garmin calls it: {{ view.garmin_name }}{% endif %}</p>
-    <p class="muted">{{ view.date_label }} · {{ view.type_label }} <span id="needs-badge">{% if view.needs_notes %}<span class="badge">Needs notes</span>{% endif %}</span></p>
   </header>
 
-  {# On a laptop the notes form sits beside the numbers; on a phone it follows them. #}
-  <div class="run-layout">
-  <div class="run-numbers">
-  <dl class="stats">
-    {% for label, value in view.stats %}
+  <p class="hero">{{ view.hero.value }}{% if view.hero.unit %}<span class="unit">{{ view.hero.unit }}</span>{% endif %}</p>
+
+  {# Easy first, because how much of a run was easy is what matters most. Zone 3 is useful base
+     work too, so the whole split is shown, and none of it is a target. #}
+  {% if view.easy %}
+    <section class="easy" aria-label="Easy running">
+      <p class="easy-head"><span class="swatch zone-2" aria-hidden="true"></span><strong>{{ view.easy.share }}</strong> <span class="easy-word">easy</span><span class="easy-note">{{ view.easy.time }} of {{ view.easy.measured }} was below the top of zone 2</span></p>
+      {{ stacked_bar(view.easy.segments, view.easy.label, "tall") }}
+      <ul class="legend">
+        {% for part in view.easy.parts %}
+          <li><span class="swatch {{ part.tone }}" aria-hidden="true"></span>{{ part.label }} {{ part.share }} · {{ part.time }}</li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  <dl class="meta">
+    {% for value, label in view.meta %}
       <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
     {% endfor %}
   </dl>
 
-  {# The pictures are drawn by the server (charts.py). A picture can't read our stylesheet, so there
-     is one for each theme and the browser picks the one that matches. #}
-  {% for chart in charts %}
-    {% set address = "/activities/" ~ view.id ~ "/charts/" ~ chart.kind ~ ".svg" %}
-    <h2>{{ chart.title }}</h2>
-    <picture class="chart">
-      <source media="(prefers-color-scheme: dark)" srcset="{{ address }}?theme=dark">
-      <img src="{{ address }}?theme=light" width="{{ chart.width }}" height="{{ chart.height }}" alt="{{ chart.alt }}">
-    </picture>
-    {% if chart.note %}<p class="hint">{{ chart.note }}</p>{% endif %}
+  {% for chart in charts if chart.kind == "heart-rate" %}
+    <section class="effort">
+      <h2 class="visually-hidden">{{ chart.title }}</h2>
+      {{ picture(chart) }}
+    </section>
   {% endfor %}
 
-  {% if zones %}
-    <h2>Time in heart rate zones</h2>
-    <div class="table-wrap">
-      <table class="zones">
-        <thead><tr><th>Zone</th>{% if zones_have_ranges %}<th>Heart rate</th>{% endif %}<th class="bar-column"><span class="visually-hidden">Share of the time with a heart rate reading</span></th><th>Time</th><th>Share</th></tr></thead>
-        <tbody>
-          {% for zone in zones %}
-            <tr{% if zone.key in ('below', 'none') %} class="partial"{% endif %}{% if zone.note %} title="{{ zone.note }}"{% endif %}>
-              <td>{{ zone.label }}</td>
-              {% if zones_have_ranges %}<td>{{ zone.heart_rate }}</td>{% endif %}
-              <td class="bar-column">{{ bar(zone.seconds, zone.total, zone.share ~ " of the time with a heart rate reading" if zone.key != 'none' else "No heart rate reading", "zone-" ~ zone.key) }}</td>
-              <td>{{ zone.time }}</td><td>{{ zone.share }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    <p class="hint">Easy is everything below the top of zone 2: below zone 1, zone 1 and zone 2. The zones are the ones your watch had set on the day of the run{% if zones_have_ranges %}, so the heart rates can differ a few beats from other runs{% else %}. This run has no saved heart rate ranges{% endif %}.</p>
-  {% endif %}
+  <section class="entry-notes">
+    {% include "_enrichment_form.html" %}
+  </section>
 
-  {% if workout %}
-    <h2>Planned workout</h2>
-    <p class="plan-title">{% if workout.title %}<strong>{{ workout.title }}</strong> <span class="muted">· {% else %}<span class="muted">{% endif %}{{ workout.sport }}{% if workout.compliance is not none %} · Garmin's compliance score {{ workout.compliance }}{% endif %}</span></p>
-    {% if workout.totals %}
-      <p class="plan-title"><strong>Steps done in more than one lap</strong> <span class="muted">· all their laps together</span></p>
+  <details class="more">
+    <summary>More about this run</summary>
+
+    {% for chart in charts if chart.kind != "heart-rate" %}
+      <h2>{{ chart.title }}</h2>
+      {{ picture(chart) }}
+    {% endfor %}
+
+    {% if zones %}
+      <h2>Time in heart rate zones</h2>
       <div class="table-wrap">
-        <table class="plan">
-          <thead><tr><th>Step</th><th>Planned</th><th>Laps</th><th>Done</th><th>Avg HR</th><th>In range</th></tr></thead>
+        <table class="zones">
+          <thead><tr><th>Zone</th>{% if zones_have_ranges %}<th>Heart rate</th>{% endif %}<th class="bar-column"><span class="visually-hidden">Share of the time with a heart rate reading</span></th><th>Time</th><th>Share</th></tr></thead>
           <tbody>
-            {% for row in workout.totals %}
-              <tr><td>{{ row.step }}</td><td>{{ row.planned }}</td><td>{{ row.laps }}</td><td>{{ row.done }}</td><td>{{ row.avg_hr }}</td><td>{{ row.in_range }}</td></tr>
+            {% for zone in zones %}
+              <tr{% if zone.key in ('below', 'none') %} class="partial"{% endif %}{% if zone.note %} title="{{ zone.note }}"{% endif %}>
+                <td>{{ zone.label }}</td>
+                {% if zones_have_ranges %}<td>{{ zone.heart_rate }}</td>{% endif %}
+                <td class="bar-column">{{ bar(zone.seconds, zone.total, zone.share ~ " of the time with a heart rate reading" if zone.key != 'none' else "No heart rate reading", "zone-" ~ zone.key) }}</td>
+                <td>{{ zone.time }}</td><td>{{ zone.share }}</td>
+              </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
-      <p class="plan-title"><strong>Lap by lap</strong></p>
+      <p class="hint">Easy is everything below the top of zone 2: below zone 1, zone 1 and zone 2. The zones are the ones your watch had set on the day of the run{% if zones_have_ranges %}, so the heart rates can differ a few beats from other runs{% else %}. This run has no saved heart rate ranges{% endif %}.</p>
     {% endif %}
-    <div class="table-wrap">
-      <table class="plan">
-        <thead><tr><th>Step</th><th>Planned</th><th>Done</th><th>Avg HR</th><th>In range</th></tr></thead>
-        <tbody>
-          {% for row in workout.rows %}
-            <tr{% if row.not_done %} class="partial" title="The workout stopped before this step"{% endif %}>
-              <td>{{ row.step }}</td><td>{{ row.planned }}</td><td>{{ row.done }}</td><td>{{ row.avg_hr }}</td><td>{{ row.in_range }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    <p class="hint">{% if workout.linked %}Each lap is shown beside the step it was done against. In range is the share of the lap's time with a heart rate or pace reading that was inside the step's range; the rest is below or above it. Heart rate trails effort, so the first minute of a step often reads below its range.{% if workout.totals %} A step's total adds its laps' time and readings, and its average heart rate counts each lap for the time it lasted.{% endif %}{% else %}This file doesn't say which lap belonged to which step, so only the plan is shown.{% endif %}{% if workout.compliance is not none %} Garmin's compliance score is its own figure: how it is worked out isn't published.{% endif %} A workout that was scheduled but never started can't be seen here.</p>
-  {% endif %}
 
-  {% if laps %}
-    <h2>Laps</h2>
-    <div class="table-wrap">
-      <table class="laps">
-        <thead><tr><th>Lap</th><th>Distance</th><th>Time</th><th>Pace</th><th>HR</th><th>Cadence</th><th>Up</th></tr></thead>
-        <tbody>
-          {% for lap in laps %}
-            <tr{% if lap.is_partial %} class="partial" title="The leftover last lap: shorter than the others"{% endif %}>
-              <td>{{ lap.number }}</td><td>{{ lap.distance }}</td><td>{{ lap.time }}</td>
-              <td>{{ lap.pace }}</td><td>{{ lap.avg_hr }}</td><td>{{ lap.cadence }}</td><td>{{ lap.elevation }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% endif %}
+    {% if workout %}
+      <h2>Planned workout</h2>
+      <p class="plan-title">{% if workout.title %}<strong>{{ workout.title }}</strong> <span class="muted">· {% else %}<span class="muted">{% endif %}{{ workout.sport }}{% if workout.compliance is not none %} · Garmin's compliance score {{ workout.compliance }}{% endif %}</span></p>
+      {% if workout.totals %}
+        <p class="plan-title"><strong>Steps done in more than one lap</strong> <span class="muted">· all their laps together</span></p>
+        <div class="table-wrap">
+          <table class="plan">
+            <thead><tr><th>Step</th><th>Planned</th><th>Laps</th><th>Done</th><th>Avg HR</th><th>In range</th></tr></thead>
+            <tbody>
+              {% for row in workout.totals %}
+                <tr><td>{{ row.step }}</td><td>{{ row.planned }}</td><td>{{ row.laps }}</td><td>{{ row.done }}</td><td>{{ row.avg_hr }}</td><td>{{ row.in_range }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="plan-title"><strong>Lap by lap</strong></p>
+      {% endif %}
+      <div class="table-wrap">
+        <table class="plan">
+          <thead><tr><th>Step</th><th>Planned</th><th>Done</th><th>Avg HR</th><th>In range</th></tr></thead>
+          <tbody>
+            {% for row in workout.rows %}
+              <tr{% if row.not_done %} class="partial" title="The workout stopped before this step"{% endif %}>
+                <td>{{ row.step }}</td><td>{{ row.planned }}</td><td>{{ row.done }}</td><td>{{ row.avg_hr }}</td><td>{{ row.in_range }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="hint">{% if workout.linked %}Each lap is shown beside the step it was done against. In range is the share of the lap's time with a heart rate or pace reading that was inside the step's range; the rest is below or above it. Heart rate trails effort, so the first minute of a step often reads below its range.{% if workout.totals %} A step's total adds its laps' time and readings, and its average heart rate counts each lap for the time it lasted.{% endif %}{% else %}This file doesn't say which lap belonged to which step, so only the plan is shown.{% endif %}{% if workout.compliance is not none %} Garmin's compliance score is its own figure: how it is worked out isn't published.{% endif %} A workout that was scheduled but never started can't be seen here.</p>
+    {% endif %}
 
-  </div>
+    {% if laps %}
+      <h2>Laps</h2>
+      <div class="table-wrap">
+        <table class="laps">
+          <thead><tr><th>Lap</th><th>Distance</th><th>Time</th><th>Pace</th><th>HR</th><th>Cadence</th><th>Up</th></tr></thead>
+          <tbody>
+            {% for lap in laps %}
+              <tr{% if lap.is_partial %} class="partial" title="The leftover last lap: shorter than the others"{% endif %}>
+                <td>{{ lap.number }}</td><td>{{ lap.distance }}</td><td>{{ lap.time }}</td>
+                <td>{{ lap.pace }}</td><td>{{ lap.avg_hr }}</td><td>{{ lap.cadence }}</td><td>{{ lap.elevation }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
 
-  <aside class="run-notes">
-    {% include "_enrichment_form.html" %}
-  </aside>
-  </div>
+    {% if view.more %}
+      <h2>The other numbers</h2>
+      <dl class="more-numbers">
+        {% for label, value in view.more %}
+          <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+        {% endfor %}
+      </dl>
+    {% endif %}
+  </details>
+  <script src="/static/chart-hover.js" defer></script>
 {% endblock %}

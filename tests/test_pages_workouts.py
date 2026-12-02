@@ -159,7 +159,7 @@ def test_a_run_done_against_a_workout_has_a_workout_badge_in_the_list(client, co
     save(conn, 10, "title", text="With a plan")
     save(conn, 11, "title", text="Without one")
     add_workout(conn, 10, RAMP, [plan_lap(0)], name="Hills", sport="running")
-    page = client.get("/").text
+    page = client.get("/runs").text
     assert page.count(BADGE) == 1
     items = page.split('<li class="run')[1:]  # one piece for each activity in the list
     with_plan = next(item for item in items if "With a plan" in item)
@@ -171,20 +171,20 @@ def test_a_run_done_against_a_workout_has_a_workout_badge_in_the_list(client, co
 def test_a_workout_with_no_name_still_gets_the_badge_but_no_colon(client, conn):
     add_run(conn, 10, "2026-11-12")
     add_workout(conn, 10, RAMP, [plan_lap(0)], name=None, sport="running")
-    assert 'title="Done against a planned workout">Workout</span>' in client.get("/").text
+    assert 'title="Done against a planned workout">Workout</span>' in client.get("/runs").text
 
 
 def test_the_workout_name_in_the_badge_is_escaped(client, conn):
     add_run(conn, 10, "2026-11-12")
     add_workout(conn, 10, RAMP, [plan_lap(0)], name='"><script>alert(1)</script>', sport="running")
-    page = client.get("/").text
+    page = client.get("/runs").text
     assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
 
 
 def test_a_ride_has_the_badge_when_the_list_shows_all_activities(client, conn):
     add_ride(conn)
-    assert BADGE not in client.get("/").text  # the list shows runs unless asked for all
-    page = client.get("/?show=all").text
+    assert BADGE not in client.get("/runs").text  # the list shows runs unless asked for all
+    page = client.get("/runs?show=all").text
     assert page.count(BADGE) == 1 and "Done against a planned workout: Easy 20 mins" in page
 
 
@@ -199,15 +199,16 @@ def test_a_run_can_show_the_workout_and_the_needs_notes_badges_together(client, 
     set_profile(conn, enrichment_start_date="2026-11-10")
     add_run(conn, 10, "2026-11-12")
     add_workout(conn, 10, RAMP, [plan_lap(0)], sport="running")
-    page = client.get("/").text
+    page = client.get("/runs").text
     assert BADGE in page and "Needs notes" in page
     assert page.index(BADGE) < page.index("Needs notes")  # the fact first, then the request
 
 
-def test_the_badge_looks_like_information_not_a_warning(client):
+def test_the_workout_badge_is_a_plain_fact_and_the_needs_notes_badge_is_the_dashed_request(client):
     css = client.get("/static/app.css").text
-    assert ".badge.workout { background: var(--info-bg); color: var(--info-text); }" in css
-    assert css.count("--info-bg:") == 2 and css.count("--info-text:") == 2  # light and dark
+    assert re.search(r"\.badge\.workout \{[^}]*border-style: solid", css)  # a fact: solid
+    assert re.search(r"\.badge \{[^}]*border: 1px dashed", css)  # a request: dashed, like the ring
+    assert "--info-bg" not in css and "--info-text" not in css  # no colour of its own
 
 
 def test_a_full_page_of_activities_asks_for_the_workouts_once(conn):

@@ -1,8 +1,7 @@
 """The filter links and the pager land on the list, not at the top of the page. All made up.
 
-A link to another page starts that page at the top, and on page 1 the top is a long way of totals
-above the list. Each of these links ends in #filters, the bar just above the list, so the browser
-scrolls there when the page opens.
+A link to another page starts that page at the top. Each of these links ends in #filters, the bar
+just above the list, so the browser scrolls there when the page opens, whatever sits above it.
 """
 
 import html
@@ -35,10 +34,10 @@ def links_in(page: str, nav_class: str) -> list[str]:
 
 
 LISTS = [
-    "/",
-    "/?show=all",
-    "/?page=2",
-    "/?page=3&show=all",
+    "/runs",
+    "/runs?show=all",
+    "/runs?page=2",
+    "/runs?page=3&show=all",
     f"/runs?{RANGE}",
     f"/runs?{RANGE}&show=all",
     f"/runs?{RANGE}&page=2",
@@ -58,10 +57,10 @@ def test_every_filter_and_pager_link_ends_at_the_bar_above_the_list(client, addr
 
 
 def test_the_middle_page_has_both_ways_to_turn_the_page_and_both_end_at_the_bar(client):
-    older_and_newer = links_in(client.get("/?page=2").text, "pager")
+    older_and_newer = links_in(client.get("/runs?page=2").text, "pager")
     assert len(older_and_newer) == 2
-    assert older_and_newer[0].startswith("/?page=1&show=runs")
-    assert older_and_newer[1].startswith("/?page=3&show=runs")
+    assert older_and_newer[0].startswith("/runs?page=1&show=runs")
+    assert older_and_newer[1].startswith("/runs?page=3&show=runs")
 
 
 @pytest.mark.parametrize("address", LISTS)
@@ -74,7 +73,7 @@ def test_a_link_with_its_anchor_opens_the_page_it_names_with_the_anchor_there(cl
 
 
 def test_the_choice_of_activities_survives_the_anchor(client):
-    page = client.get("/?show=all").text
+    page = client.get("/runs?show=all").text
     pager = links_in(page, "pager")
-    assert pager == ["/?page=2&show=all#filters"]
+    assert pager == ["/runs?page=2&show=all#filters"]
     assert 'aria-current="true">All activities</a>' in client.get(pager[0].split("#")[0]).text

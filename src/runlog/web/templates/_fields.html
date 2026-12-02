@@ -10,7 +10,8 @@
 
 {% macro field(f) %}
   {% set t = f.type %}
-  <fieldset class="field{% if f.error %} has-error{% endif %}" id="field-{{ t.id }}">
+  {# Text fields run the full width of the form; the scales sit two to a row. #}
+  <fieldset class="field{% if t.value_kind not in ('scale', 'number', 'bool') %} wide{% endif %}{% if f.error %} has-error{% endif %}" id="field-{{ t.id }}">
     <legend>{{ t.label }}{% if f.retired %} <span class="tag">retired</span>{% endif %}</legend>
 
     {% if t.value_kind == 'scale' and t.scale_choices|length <= 21 %}

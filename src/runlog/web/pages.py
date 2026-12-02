@@ -10,10 +10,10 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from runlog import backup, charts, dashboard, enrichment, notices, profile, runs, workouts
+from runlog import backup, charts, dashboard, diary, enrichment, notices, profile, runs, workouts
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.export import (
@@ -33,6 +33,7 @@ from runlog.formatting import (
     format_date,
     format_duration,
     format_km,
+    format_long_date,
     format_number,
     format_pace,
     format_training_label,
@@ -86,6 +87,21 @@ def checked_range(first_text: str, last_text: str) -> tuple[date, date]:
             status_code=400, detail=f"Choose dates between {RANGE_YEARS[0]} and {RANGE_YEARS[1]}."
         )
     return first, last
+
+
+def checked_day(text: str) -> date:
+    """One date from the address, or a 400 error that says what is wrong."""
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail="Weeks are asked for with a date like 2026-10-01."
+        ) from None
+    if not RANGE_YEARS[0] <= day.year <= RANGE_YEARS[1]:
+        raise HTTPException(
+            status_code=400, detail=f"Choose a date between {RANGE_YEARS[0]} and {RANGE_YEARS[1]}."
+        )
+    return day
 
 
 def notices_for(request: Request) -> list[notices.Notice]:
@@ -161,39 +177,43 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             return None  # no file was saved for this activity
         return read_saved_recording(str(path), modified)
 
-    # ------------------------------------------------------------ run list
+    # ------------------------------------------------------------ the diary (home page)
 
     @app.get("/", response_class=HTMLResponse)
-    def run_list(request: Request, page: int = 1, show: str = "runs") -> HTMLResponse:
-        show = "all" if show == "all" else "runs"  # runs unless all activities were asked for
+    def home(request: Request, before: str = "") -> HTMLResponse:
+        """The weeks as rows and the runs as dots. `before` pages back to earlier weeks."""
         status = read_status(settings.db_path)
         if status is None or status["pending_migrations"]:
             return TEMPLATES.TemplateResponse(
                 request, "setup.html", {"needs_update": status is not None}
             )
+        before_day = checked_day(before) if before else None
         with database() as conn:
-            start = profile.get_enrichment_start_date(conn)
-            result = runs.list_page(conn, page=page, runs_only=show == "runs", start=start)
-            # The totals go above the first page only, not above every page of older runs.
-            totals = dashboard.build(conn, date.today()) if result.page == 1 else None
+            log = diary.build(conn, date.today(), before=before_day)
             sync = sync_view(conn)
         return TEMPLATES.TemplateResponse(
             request,
-            "runs.html",
+            "home.html",
             {
-                "rows": result.rows,
-                "page": result.page,
-                "result": result,
-                "show": show,
-                "start": start,
-                "dashboard": totals if totals and totals.has_runs else None,
+                "diary": log,
                 "sync": sync,
                 # The Sync now box on this page already says a sync failed, so the notice doesn't.
                 "hide_notices": (notices.FAILED,),
             },
         )
 
-    # ------------------------------------------------------------ the runs behind a figure
+    # ------------------------------------------------------------ the totals
+
+    @app.get("/totals", response_class=HTMLResponse)
+    def totals_page(request: Request) -> HTMLResponse:
+        """The tiles and the weeks, months and Easy tables: every figure the old main page had."""
+        with database() as conn:
+            totals = dashboard.build(conn, date.today())
+        return TEMPLATES.TemplateResponse(
+            request, "totals.html", {"dashboard": totals if totals.has_runs else None}
+        )
+
+    # ------------------------------------------------------------ the list of runs
 
     @app.get("/runs", response_class=HTMLResponse)
     def runs_in_range(
@@ -203,9 +223,27 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         first_text: str = Query("", alias="from"),
         last_text: str = Query("", alias="to"),
     ) -> HTMLResponse:
-        """The runs from one date to another, both included: what a row of the tables adds up."""
+        """Every run, newest first; or, with two dates, the runs from one to the other.
+
+        The dates are what a row of the tables or a week of the diary adds up, both days included.
+        """
+        show = "all" if show == "all" else "runs"  # runs unless all activities were asked for
+        if not first_text and not last_text:
+            with database() as conn:
+                start = profile.get_enrichment_start_date(conn)
+                result = runs.list_page(conn, page=page, runs_only=show == "runs", start=start)
+            return TEMPLATES.TemplateResponse(
+                request,
+                "runs.html",
+                {
+                    "rows": result.rows,
+                    "page": result.page,
+                    "result": result,
+                    "show": show,
+                    "start": start,
+                },
+            )
         first, last = checked_range(first_text, last_text)
-        show = "all" if show == "all" else "runs"
         today = date.today()
         with database() as conn:
             start = profile.get_enrichment_start_date(conn)
@@ -272,13 +310,20 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         is_run = bool(activity["is_run"])
         start = profile.get_enrichment_start_date(conn)
         title = runs.get_title(conn, activity_id)
+        type_label = format_type(activity["type"])
+        hero_value, _, hero_unit = format_km(activity["distance_m"]).partition(" ")
+        older, newer = runs.neighbours(conn, activity)
         view = {
             "id": activity_id,
-            "title": title or activity["garmin_name"] or format_type(activity["type"]),
+            "title": title or activity["garmin_name"] or type_label,
             "garmin_name": activity["garmin_name"] if title else None,
-            "date_label": format_date(activity["local_date"]),
-            "type_label": format_type(activity["type"]),
+            "date_label": format_long_date(activity["local_date"], date.today()),
+            # An ordinary run isn't labelled "Running" on every page: only the other kinds are.
+            "type_note": type_label if type_label != "Running" else None,
             "is_run": is_run,
+            "hero": {"value": hero_value, "unit": hero_unit},
+            "older": older,
+            "newer": newer,
             "missing_since": (
                 format_when(activity["missing_from_garmin_at"])
                 if activity["missing_from_garmin_at"]
@@ -287,12 +332,14 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "needs_notes": runs.needs_notes(
                 is_run, activity["local_date"], runs.has_notes(conn, activity_id), start
             ),
-            "stats": _stats(activity, is_run),
+            "easy": runs.easy_breakdown(activity) if is_run else None,
+            "meta": _meta(activity, is_run),
+            "more": _more(activity, is_run),
         }
         zone_rows = runs.zone_rows(activity) if is_run else []
         return {
             "view": view,
-            "back": back or {"url": "/", "label": "← All runs"},
+            "back": back or {"url": "/", "label": "Back to the log"},
             "laps": runs.get_laps(conn, activity_id) if is_run else [],
             "charts": charts.charts_for(recording_of(activity_id), is_run=is_run),
             "workout": workouts.view_of(conn, activity_id),
@@ -311,25 +358,26 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             ),
         }
 
-    def _stats(activity: sqlite3.Row, is_run: bool) -> list[tuple[str, str]]:
-        stats = [
-            ("Distance", format_km(activity["distance_m"])),
-            ("Time", format_duration(activity["duration_s"])),
-        ]
+    def _meta(activity: sqlite3.Row, is_run: bool) -> list[tuple[str, str]]:
+        """The four figures under Easy as (value, label): time, pace, heart rate and climb."""
+        meta = [(format_duration(activity["duration_s"]), "time")]
         if is_run:
-            stats.append(("Pace", format_pace(activity["distance_m"], activity["duration_s"])))
-            stats += runs.run_walk_stats(activity)
-            stats += runs.easy_stat(activity)
-        stats += [
-            ("Average heart rate", format_number(activity["avg_hr"])),
-            ("Max heart rate", format_number(activity["max_hr"])),
-        ]
-        if activity["avg_cadence"] is not None:
-            stats.append(("Cadence", f"{activity['avg_cadence']:.0f} steps/min"))
+            pace = format_pace(activity["distance_m"], activity["duration_s"])
+            meta.append((pace.removesuffix(" /km"), "pace /km"))
+        if activity["avg_hr"] is not None:
+            highest = f" · {activity['max_hr']} max" if activity["max_hr"] is not None else ""
+            meta.append((format_number(activity["avg_hr"]), f"average heart rate{highest}"))
         if activity["elev_gain_m"] is not None:
-            stats.append(("Elevation gain", f"{activity['elev_gain_m']:.0f} m"))
+            meta.append((f"{activity['elev_gain_m']:.0f} m", "climb"))
+        return meta
+
+    def _more(activity: sqlite3.Row, is_run: bool) -> list[tuple[str, str]]:
+        """The other numbers, shown under "More about this run" as (label, value)."""
+        more = runs.run_walk_stats(activity) if is_run else []
+        if activity["avg_cadence"] is not None:
+            more.append(("Cadence", f"{activity['avg_cadence']:.0f} steps/min"))
         if activity["aerobic_training_effect"] is not None:
-            stats.append(
+            more.append(
                 (
                     "Training effect",
                     f"{format_number(activity['aerobic_training_effect'], 1)} aerobic, "
@@ -337,12 +385,12 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 )
             )
         if activity["training_effect_label"]:
-            stats.append(
+            more.append(
                 ("Garmin's label", format_training_label(activity["training_effect_label"]))
             )
         if activity["training_load"] is not None:
-            stats.append(("Training load", format_number(activity["training_load"])))
-        return stats
+            more.append(("Training load", format_number(activity["training_load"])))
+        return more
 
     def render_run(request: Request, context: dict[str, Any]) -> HTMLResponse:
         """The whole page, or just the form (and the title it may have changed) for htmx."""
@@ -365,7 +413,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 pass  # a bad range only loses the way back, never the run
             else:
                 heading = dashboard.range_heading(first, last, date.today())
-                back = {"url": dashboard.runs_link(first, last), "label": f"← {heading}"}
+                back = {"url": dashboard.runs_link(first, last), "label": f"Back to {heading}"}
         with database() as conn:
             activity = activity_or_404(conn, activity_id)
             return TEMPLATES.TemplateResponse(
@@ -383,6 +431,18 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         if svg is None:
             raise HTTPException(status_code=404, detail="No such chart")
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/activities/{activity_id}/charts/{kind}.json")
+    def run_chart_hover(activity_id: int, kind: str) -> Response:
+        """The numbers behind a chart's picture: they name the point under the pointer."""
+        with database() as conn:
+            activity = activity_or_404(conn, activity_id)
+        data = None
+        if kind != charts.PACE or activity["is_run"]:  # a pace means nothing on a bike
+            data = charts.hover_data(recording_of(activity_id), kind)
+        if data is None:
+            raise HTTPException(status_code=404, detail="No such chart")
+        return JSONResponse(data, headers={"Cache-Control": "no-cache"})
 
     @app.post("/activities/{activity_id}/enrichments", response_class=HTMLResponse)
     async def save_enrichments(request: Request, activity_id: int) -> Response:

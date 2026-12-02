@@ -71,17 +71,30 @@ docker compose run --rm app runlog reconcile
 The last command compares the year-by-year counts with what Garmin lists. Every year should say
 `ok`. Your oldest activities are reached as far back as Garmin's list goes.
 
-That's it. The main page shows your recent runs and the totals; open a run to add your notes.
+That's it. The main page is your training log, a week to a row with a dot for each run; open a run
+to add your notes.
 
 ## Using it
 
-* **Runs.** The main page lists them, newest first, with weekly and monthly totals and the Easy
-  tables (how much of your running was below the top of heart rate zone 2). Open a run to see its
-  laps, zones, and heart rate and pace charts, and to add a title, notes and ratings. A run that
-  still needs notes says so. A run or ride you did against a structured workout from Garmin
-  Connect also shows the plan beside what you did, step by step, and the pack for Claude carries it
-  too. (A workout you scheduled and never started leaves nothing in Garmin's data, so it can't be
-  shown.)
+* **The log.** The main page is a diary: each row is a week, each run a dot (its size is the
+  distance, its colour the heart rate zone of the run's average: blue for easy, green for zone 3,
+  amber for zone 4 and up), with the week's total and how its time split between Easy, zone 3 and
+  zones 4 and up. A dashed ring marks a run you haven't given a feel or effort yet, and a box
+  marks today. The latest run is at the top, and the years and the last four weeks are beside the
+  weeks. Point at a dot to see its figures; *Earlier weeks* goes back as far as your first run.
+* **A run.** Click a dot (or *Open* on the latest entry) to see the run. It leads with the
+  distance, then how much of it was easy (Easy is everything below the top of heart rate zone 2,
+  shown beside zone 3, which is useful base work too), then time, pace, heart rate and climb, and
+  the heart rate chart with Easy bracketed (point at it to see the beat, the time and the zone).
+  Then comes the form for your title, notes and ratings, and under *More about this run* the pace
+  chart, the zones table, the laps, the other numbers and any structured workout from Garmin
+  Connect, shown beside what you did, step by step (the pack for Claude carries it too). A workout
+  you scheduled and never started leaves nothing in Garmin's data, so it can't be shown. Arrows at
+  the top step to the run before and the run after.
+* **Runs.** Every run, newest first, with a switch to show all activities (rides and walks too).
+  A run that still needs notes says so.
+* **Totals.** The tiles and the weeks, months and Easy tables, with every figure behind them: the
+  last weeks, months and years, and how the time split between the zones.
 * **Types.** Under *Types* you decide what you rate and note (feel, effort, back, Achilles and so
   on). Add one without touching any code.
 * **Settings.** Your heart rate numbers (Garmin fills them in; anything you type is kept), and

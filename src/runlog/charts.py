@@ -58,28 +58,29 @@ MIN_PACE_RANGE_S = 30
 # A zone is drawn when the activity spent at least this share of its time with a heart rate reading
 # in it, so a minute in zone 4 on a 46 minute run doesn't add a line, and an hour in it does.
 MIN_ZONE_SHARE = 0.05
-ZONE_COLOUR_NAMES = {1: "grey", 2: "blue", 3: "green", 4: "orange", 5: "red"}
+ZONE_COLOUR_NAMES = {1: "grey", 2: "blue", 3: "green", 4: "amber", 5: "raspberry"}
 
-# The same colours as app.css, per theme. `line` is --accent, `band` is --ok, and `zones` are
-# --zone-grey (zone 1) and --zone-2 to --zone-5.
+# The same colours as app.css, per theme. `line` is --text (the heart rate line is ink, so the zone
+# colours are the only colour in the picture), `band` is --ok, and `zones` are --zone-grey (zone 1)
+# and --zone-2 to --zone-5.
 THEMES = {
     "light": {
-        "text": "#1c1917",
-        "muted": "#6b665f",
-        "border": "#d6d3cd",
-        "line": "#1d6fb8",
-        "band": "#1f7a3d",
+        "text": "#2a2218",
+        "muted": "#6f6452",
+        "border": "#dcd2bf",
+        "line": "#2a2218",
+        "band": "#1a6e37",
         "band_alpha": 0.18,
-        "zones": ("#8c877f", "#1d6fb8", "#2f9e55", "#e8890c", "#d63b2f"),
+        "zones": ("#a99f8d", "#2a78d6", "#1baf7a", "#eda100", "#d6336c"),
     },
     "dark": {
-        "text": "#ecebe8",
-        "muted": "#a09b93",
-        "border": "#3b3835",
-        "line": "#5aa7ef",
+        "text": "#f3ebe0",
+        "muted": "#ada190",
+        "border": "#3a3128",
+        "line": "#f3ebe0",
         "band": "#5fcf80",
         "band_alpha": 0.22,
-        "zones": ("#8d8881", "#5aa7ef", "#5fcf80", "#f5a34a", "#ff6b5e"),
+        "zones": ("#7d7466", "#3987e5", "#199e70", "#c98500", "#e0457b"),
     },
 }
 
@@ -115,6 +116,7 @@ class _Series:
     alt: str
     note: str | None
     zone_lines: list[tuple[int, int]] = field(default_factory=list)  # zone number, bpm of its top
+    easy_top: int | None = None  # bpm of the top of zone 2: the bracket marks everything below it
 
 
 # ---------------------------------------------------------------- what to draw
@@ -146,6 +148,45 @@ def draw(recording: Recording | None, kind: str, theme: str) -> bytes | None:
         return _svg(series, colours)
 
 
+# The most points a chart's hover file carries. A run of a few hours has ten thousand readings, and
+# a pointer can't tell apart readings a pixel or two apart, so every few seconds is plenty.
+MAX_HOVER_POINTS = 700
+
+
+def hover_data(recording: Recording | None, kind: str) -> dict | None:
+    """What a page needs to name the point under the pointer on a chart's picture.
+
+    The picture is drawn by the server and the browser can't read numbers out of it, so this is the
+    other half: the plot's place inside the picture (as shares of its width and height, `top` and
+    `bottom` counted up from the bottom edge), what the axes run from and to, and the line's points
+    as (minutes, value). Pace is in seconds per kilometre, heart rate in beats per minute. The
+    heart rate chart also gets the lowest heart rate of each zone, to say which zone a point is in.
+    None when the activity doesn't have the readings for the chart.
+    """
+    if recording is None or kind not in KINDS:
+        return None
+    series = _series(recording, kind)
+    if series is None:
+        return None
+    with _DRAW_LOCK:
+        figure = _figure(series, THEMES["light"])
+        # Saved the way the picture is saved, because the layout depends on the renderer's text
+        # sizes: measured any other way the plot is a point or two out. The colours don't matter.
+        figure.savefig(io.BytesIO(), format="svg", metadata={"Date": None})
+        box = figure.axes[0].get_position()
+    points = [(x, y) for x, y in zip(series.x, series.y, strict=True) if not math.isnan(y)]
+    stride = max(1, math.ceil(len(points) / MAX_HOVER_POINTS))
+    ranges = ranges_from_boundaries(recording.zone_boundaries or []) if kind == HEART_RATE else None
+    return {
+        "kind": kind,
+        "plot": {"left": box.x0, "right": box.x1, "top": box.y1, "bottom": box.y0},
+        "axis": {"bottom": series.bottom, "top": series.top},
+        "minutes": max(series.x[-1], 1 / 60),
+        "points": [[round(x, 3), round(y, 1)] for x, y in points[::stride]],
+        "zones": [zone.low_bpm for zone in ranges.zones] if ranges is not None else [],
+    }
+
+
 def _series(recording: Recording, kind: str) -> _Series | None:
     return _heart_rate_series(recording) if kind == HEART_RATE else _pace_series(recording)
 
@@ -158,6 +199,8 @@ def _heart_rate_series(recording: Recording) -> _Series | None:
         [band for band in recording.bands if band.kind == "heart_rate"], recording.seconds[-1]
     )
     zone_lines = _zone_lines(recording)
+    ranges = ranges_from_boundaries(recording.zone_boundaries or [])
+    easy_top = ranges.of(2).high_bpm if ranges is not None else None
     shown = rates + [value for _, _, low, high in bands for value in (low, high)]
     shown += [bpm for _, bpm in zone_lines]  # the top line of the highest zone is on the chart
     bottom, top, step = _axis(
@@ -178,12 +221,15 @@ def _heart_rate_series(recording: Recording) -> _Series | None:
             f"Heart rate against time over {format_duration(recording.seconds[-1])}, "
             f"from {low} to {high} beats per minute."
         ),
-        note=_heart_rate_note(bool(bands), zone_lines),
+        note=_heart_rate_note(bool(bands), zone_lines, easy_top is not None),
         zone_lines=zone_lines,
+        easy_top=easy_top,
     )
 
 
-def _heart_rate_note(has_bands: bool, zone_lines: list[tuple[int, int]]) -> str | None:
+def _heart_rate_note(
+    has_bands: bool, zone_lines: list[tuple[int, int]], has_easy: bool = False
+) -> str | None:
     notes = []
     if has_bands:
         notes.append("The green bands are the heart rate each step of the workout asked for.")
@@ -193,6 +239,8 @@ def _heart_rate_note(has_bands: bool, zone_lines: list[tuple[int, int]]) -> str 
             "The faint dashed lines mark the top of each heart rate zone this activity spent "
             f"time in, as your watch had the zones set that day ({shown})."
         )
+    if has_easy:
+        notes.append("The bracket on the right is easy: everything below the top of zone 2.")
     return " ".join(notes) or None
 
 
@@ -441,6 +489,8 @@ def _figure(series: _Series, colours: dict) -> Figure:
         axes.spines[side].set_color(colours["border"])
     if series.zone_lines:
         _label_zones(axes, series.zone_lines, colours)
+    if series.easy_top is not None:
+        _bracket_easy(axes, series, colours)
     return figure
 
 
@@ -453,3 +503,38 @@ def _label_zones(axes, zone_lines: list[tuple[int, int]], colours: dict) -> None
     margin.spines["right"].set_visible(False)
     for label, (zone, _) in zip(margin.get_yticklabels(), zone_lines, strict=True):
         label.set_color(colours["zones"][zone - 1])
+
+
+# Where the Easy bracket stands, as a share of the chart's width beyond its right edge: clear of
+# the zone names (Z1, Z2...) that stand just outside the edge.
+EASY_BRACKET_X = 1.075
+EASY_BRACKET_WIDTH = 0.012
+
+
+def _bracket_easy(axes, series: _Series, colours: dict) -> None:
+    """Bracket the heart rates below the top of zone 2 and call them Easy, in the margin.
+
+    The bracket runs from the bottom of the chart to the top of zone 2, or to the top of the chart
+    when the whole run stayed below it. There is none when the run never got that low.
+    """
+    top = min(series.easy_top, series.top)
+    if top <= series.bottom:
+        return
+    left, right = EASY_BRACKET_X, EASY_BRACKET_X + EASY_BRACKET_WIDTH
+    axes.plot(
+        [left, right, right, left],
+        [top, top, series.bottom, series.bottom],
+        transform=axes.get_yaxis_transform(),  # across in the chart's width, up in heart rate
+        color=colours["zones"][1],  # zone 2's blue: easy is zone 2 and below
+        linewidth=2,
+        solid_joinstyle="round",
+        clip_on=False,
+    )
+    name = axes.secondary_yaxis(right)  # an axis of its own, so the layout leaves room for the word
+    name.set_yticks([(top + series.bottom) / 2])
+    name.set_yticklabels(["Easy"])
+    name.tick_params(length=0, pad=3, labelsize=9, labelrotation=90, labelcolor=colours["text"])
+    for label in name.get_yticklabels():
+        label.set_fontweight("bold")
+        label.set_verticalalignment("center")
+    name.spines["right"].set_visible(False)

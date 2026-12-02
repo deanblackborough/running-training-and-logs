@@ -1,7 +1,7 @@
 {% from "_fields.html" import field %}
 <form id="enrichment-form" class="enrichment" method="post" action="/activities/{{ view.id }}/enrichments"
       hx-post="/activities/{{ view.id }}/enrichments" hx-target="#enrichment-form" hx-swap="outerHTML">
-  <h2>Notes</h2>
+  <h2>How did it feel?</h2>
 
   <div aria-live="polite">
     {% if message %}
@@ -13,8 +13,11 @@
     {% endif %}
   </div>
 
+  {# The scales and yes/no answers first, then the title and the notes, which need more room. The
+     order the types are set in is kept within each group. #}
   <div id="fields">
-    {% for f in form.fields %}{{ field(f) }}{% endfor %}
+    {% for f in form.fields if f.type.value_kind in ('scale', 'number', 'bool') %}{{ field(f) }}{% endfor %}
+    {% for f in form.fields if f.type.value_kind not in ('scale', 'number', 'bool') %}{{ field(f) }}{% endfor %}
   </div>
 
   {% if form.addable %}
@@ -33,7 +36,7 @@
 
 {% if oob %}
   {# Sent only to htmx, which swaps these into the top of the page: saving may change the title. #}
-  <h1 id="run-title" hx-swap-oob="true">{{ view.title }}</h1>
+  <span id="run-title" hx-swap-oob="true">{{ view.title }}</span>
   <p id="run-garmin-name" class="muted" hx-swap-oob="true">{% if view.garmin_name %}Garmin calls it: {{ view.garmin_name }}{% endif %}</p>
   <span id="needs-badge" hx-swap-oob="true">{% if view.needs_notes %}<span class="badge">Needs notes</span>{% endif %}</span>
 {% endif %}

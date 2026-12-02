@@ -86,7 +86,7 @@ def at(year, month, day, hour=8):
 def test_the_main_page_has_a_sync_now_button_beside_the_title(client):
     html = client.get("/").text
     assert '<div class="page-head">' in html
-    assert html.index("<h1>Runs</h1>") < html.index('id="sync"')
+    assert html.index("<h1>Training log</h1>") < html.index('id="sync"')
     assert 'hx-post="/sync"' in html and 'method="post" action="/sync"' in html  # and no-JS works
     assert ">Sync now</button>" in button(html) and "disabled" not in button(html)
     assert status_text(html) == "Not synced from here yet."
@@ -124,9 +124,11 @@ def test_one_click_brings_in_the_run_with_its_notes_form_ready(client, conn, gar
     response = client.post("/sync", follow_redirects=False)  # an ordinary form post, no JavaScript
     assert (response.status_code, response.headers["location"]) == (303, "/")
 
+    listed = client.get("/runs").text
+    assert re.findall(r'<span class="run-title">([^<]+)</span>', listed) == ["Synthetic run"]
+    assert "Needs notes" in listed  # the run is waiting for its notes
     page = client.get("/").text
-    assert re.findall(r'<span class="run-title">([^<]+)</span>', page) == ["Synthetic run"]
-    assert "Needs notes" in page  # the run is waiting for its notes
+    assert "Latest entry" in page and 'href="/activities/11"' in page  # and the diary has it too
     assert re.search(
         r"Last synced \w{3} \d{1,2} \w{3}, \d\d:\d\d: 1 new run, wellness up to date",
         status_text(page),

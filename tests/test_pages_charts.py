@@ -38,8 +38,10 @@ def test_a_run_with_readings_shows_a_heart_rate_chart_and_a_pace_chart(client, c
     save_file(settings, 1, RATES, speed=3.0)
     page = client.get("/activities/1").text
     heart, pace = pictures_of(page)
-    assert "<h2>Heart rate</h2>" in page and "<h2>Pace</h2>" in page
-    assert page.index("<h2>Heart rate</h2>") < page.index("<h2>Pace</h2>")
+    # The heart rate leads the page (its heading is for screen readers); pace is in the drawer.
+    assert '<h2 class="visually-hidden">Heart rate</h2>' in page and "<h2>Pace</h2>" in page
+    assert page.index("Heart rate</h2>") < page.index('<details class="more">')
+    assert page.index('<details class="more">') < page.index("<h2>Pace</h2>")
     assert 'srcset="/activities/1/charts/heart-rate.svg?theme=dark"' in heart
     assert 'src="/activities/1/charts/heart-rate.svg?theme=light"' in heart
     assert 'srcset="/activities/1/charts/pace.svg?theme=dark"' in pace
@@ -74,7 +76,7 @@ def test_a_ride_shows_its_heart_rate_but_no_pace(client, conn, settings):
 def test_an_activity_with_no_saved_file_shows_no_chart_at_all(client, conn):
     add_run(conn, 3, "2026-11-10")
     page = client.get("/activities/3").text
-    assert page.count("<picture") == 0 and "<h2>Heart rate</h2>" not in page
+    assert page.count("<picture") == 0 and "Heart rate</h2>" not in page
     assert client.get("/activities/3/charts/heart-rate.svg").status_code == 404
 
 
@@ -199,3 +201,57 @@ def test_the_pace_chart_has_no_zone_note(client, conn, settings):
     page = client.get("/activities/10").text
     assert page.count("faint dashed lines") == 1  # under the heart rate chart only
     assert "pace.svg" in pace and "heart-rate.svg" in heart
+
+
+# ---------------------------------------------------------------- hovering the pictures
+
+
+def test_each_picture_is_wrapped_to_say_where_its_hover_numbers_are(client, conn, settings):
+    add_run(conn, 1, "2026-11-10")
+    save_file(settings, 1, RATES, speed=3.0)
+    page = client.get("/activities/1").text
+    assert 'data-hover="/activities/1/charts/heart-rate.json"' in page
+    assert 'data-hover="/activities/1/charts/pace.json"' in page
+    assert '<script src="/static/chart-hover.js" defer></script>' in page
+
+
+def test_the_hover_numbers_are_served_as_json_with_the_security_headers(client, conn, settings):
+    add_run(conn, 1, "2026-11-10")
+    save_file(settings, 1, RATES, speed=3.0)
+    response = client.get("/activities/1/charts/heart-rate.json")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["cache-control"] == "no-cache"
+    assert "default-src 'self'" in response.headers["content-security-policy"]  # fetch is allowed
+    assert set(response.json()) == {"kind", "plot", "axis", "minutes", "points", "zones"}
+    assert client.get("/activities/1/charts/pace.json").json()["kind"] == "pace"
+
+
+def test_there_are_no_hover_numbers_where_there_is_no_chart(client, conn, settings):
+    add_run(conn, 3, "2026-11-10")  # no saved file
+    assert client.get("/activities/3/charts/heart-rate.json").status_code == 404
+    assert client.get("/activities/999/charts/heart-rate.json").status_code == 404
+    add_run(conn, 2, "2026-11-10", type_key="indoor_cycling", is_run=0, distance=0.0)
+    save_file(settings, 2, RATES, speed=8.0)
+    assert client.get("/activities/2/charts/heart-rate.json").status_code == 200
+    assert client.get("/activities/2/charts/pace.json").status_code == 404  # no pace on a bike
+    assert client.get("/activities/2/charts/cadence.json").status_code == 404
+
+
+def test_the_hover_script_is_a_plain_file_that_sets_no_inline_style_attribute(client):
+    """The security policy forbids an inline style attribute, so the script must not write one."""
+    script = client.get("/static/chart-hover.js")
+    assert script.status_code == 200 and "pointermove" in script.text
+    for forbidden in ('setAttribute("style"', "cssText", "innerHTML", "eval(", "document.write"):
+        assert forbidden not in script.text, forbidden
+
+
+def test_the_diary_loads_the_hover_script_and_its_dots_keep_their_titles_for_no_script(
+    client, conn
+):
+    from datetime import date, timedelta
+
+    add_run(conn, 1, (date.today() - timedelta(days=1)).isoformat())
+    page = client.get("/").text
+    assert '<script src="/static/chart-hover.js" defer></script>' in page
+    assert re.search(r'<a href="/activities/1" title="[^"]+" aria-label="[^"]+">', page)

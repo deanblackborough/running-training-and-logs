@@ -55,7 +55,7 @@ def test_it_has_a_heading_and_the_totals_of_what_it_lists(client, conn):
     # Three runs: 24.0 km in 2 hours is 5:00 a kilometre. The cycling is shown apart.
     assert totals.startswith("3 runs · 24.0 km · 2:00:00 · 5:00 /km")
     assert "1 other · 45:00" in totals
-    assert '<a href="/">← Back to the totals</a>' in text
+    assert '<a href="/">← The log</a> · <a href="/totals">The totals</a>' in text
 
 
 def test_all_activities_is_one_click_away_and_adds_the_cycling(client, conn):
@@ -111,7 +111,6 @@ def test_the_pager_keeps_the_dates_and_the_choice_of_activities(client, conn):
 @pytest.mark.parametrize(
     "query",
     [
-        "",
         "?from=2025-10-01",
         "?to=2025-10-31",
         "?from=October&to=2025-10-31",
@@ -137,13 +136,20 @@ def test_what_was_typed_in_a_bad_date_is_never_echoed_back(client, conn):
     assert "alert(1)" not in page.text
 
 
-# ---------------------------------------------------------------- the links on the main page
+def test_without_dates_it_is_the_whole_list_of_runs(client, conn):
+    october(conn)
+    page = client.get("/runs")
+    assert page.status_code == 200 and "<h1>Runs</h1>" in page.text
+    assert listed_ids(page.text) == [5, 4, 3, 2, 1]  # every run, newest first, no cycling
 
 
-def test_the_main_page_links_each_period_with_runs_to_its_list(client, conn):
+# ---------------------------------------------------------------- the links on the totals page
+
+
+def test_the_totals_page_links_each_period_with_runs_to_its_list(client, conn):
     today = date.today()
     add_run(conn, 1, today.isoformat(), distance=8000.0, duration=2400.0, elev_gain_m=30.0)
-    links = [link for link in hrefs(client.get("/").text) if link.startswith("/runs?")]
+    links = [link for link in hrefs(client.get("/totals").text) if link.startswith("/runs?")]
     first_of_month = today.replace(day=1).isoformat()
     monday = (today - timedelta(days=today.weekday())).isoformat()
     assert f"/runs?from={monday}&to={today.isoformat()}" in links  # this week
@@ -152,10 +158,10 @@ def test_the_main_page_links_each_period_with_runs_to_its_list(client, conn):
     assert all(re.fullmatch(r"/runs\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d", x) for x in links)
 
 
-def test_a_period_with_no_runs_is_not_a_link_on_the_main_page(client, conn):
+def test_a_period_with_no_runs_is_not_a_link_on_the_totals_page(client, conn):
     add_run(conn, 1, date.today().isoformat())
     add_run(conn, 2, (date.today() - timedelta(days=40)).isoformat(), type_key="walking", is_run=0)
-    text = client.get("/").text
+    text = client.get("/totals").text
     last_week = dict(dashboard.build(conn, date.today()).tiles)["Last week"]
     assert last_week.runs == "0" and last_week.link == ""
     assert "<h2>Last week" in text  # its name is there, as text and not as a link
@@ -187,18 +193,22 @@ def test_a_run_opened_from_a_list_links_back_to_that_list(client, conn):
     text = client.get("/runs?from=2025-10-01&to=2025-10-31").text
     assert '<a href="/activities/3?from=2025-10-01&amp;to=2025-10-31">' in text
     run = client.get("/activities/3?from=2025-10-01&to=2025-10-31").text
-    assert '<a href="/runs?from=2025-10-01&amp;to=2025-10-31">← Runs in October 2025</a>' in run
+    assert (
+        '<a class="muted" href="/runs?from=2025-10-01&amp;to=2025-10-31">Back to Runs in October 2025</a>'
+        in run
+    )
 
 
-def test_a_run_opened_any_other_way_links_back_to_all_runs(client, conn):
+def test_a_run_opened_any_other_way_links_back_to_the_log(client, conn):
     october(conn)
-    assert '<a href="/">← All runs</a>' in client.get("/activities/3").text
+    way_back = '<a class="muted" href="/">Back to the log</a>'
+    assert way_back in client.get("/activities/3").text
     # A bad range only loses the way back. It never hides the run, and is never echoed.
     broken = client.get("/activities/3?from=<b>&to=nonsense")
-    assert broken.status_code == 200 and '<a href="/">← All runs</a>' in broken.text
-    assert "<b>" not in broken.text.split("<main>")[1]
+    assert broken.status_code == 200 and way_back in broken.text
+    assert "<b>" not in broken.text.split("<main")[1]
     backwards = client.get("/activities/3?from=2025-10-31&to=2025-10-01")
-    assert '<a href="/">← All runs</a>' in backwards.text
+    assert way_back in backwards.text
 
 
 def test_the_pages_still_work_without_a_database_row_for_the_range(client, conn):

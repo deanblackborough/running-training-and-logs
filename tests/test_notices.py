@@ -351,7 +351,7 @@ def test_a_run_garmin_no_longer_lists_says_so_on_its_page_and_in_the_list(conn, 
     # In the list only the flagged run has the mark.
     cards = re.findall(
         r'<li class="run[^"]*">.*?<a href="/activities/(\d+)">(.*?)</li>',
-        client.get("/").text,
+        client.get("/runs").text,
         re.S,
     )
     assert {int(activity_id): "not on Garmin" in body for activity_id, body in cards} == {

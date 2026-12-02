@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% from "_bar.html" import bar, stacked_bar %}
+{% set nav = "totals" %}
+{# A period's name, linked to the list of its runs when it has any. #}
+{% macro named(text, link) %}{% if link %}<a href="{{ link }}">{{ text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
+{% block title %}Totals · runlog{% endblock %}
+{% block content %}
+  <h1>Totals</h1>
+
+  {% if dashboard %}
+    <section class="totals" aria-label="Totals">
+      {# Six distance boxes: this and last week, month and year. #}
+      <div class="tiles tiles-distance">
+        {% for name, row in dashboard.tiles %}
+          <div class="tile">
+            <h2>{{ named(name, row.link) }}{% if row.note %} <small>({{ row.note }})</small>{% endif %}</h2>
+            <p class="big">{{ row.distance }}</p>
+            {% if row.no_data %}
+              <p class="muted">no data</p>
+            {% else %}
+              <p class="muted">{{ row.runs }} {% if row.runs == '1' %}run{% else %}runs{% endif %} · {{ row.time }}{% if row.climb != '–' %} · {{ row.climb }} climb{% endif %}</p>
+              {% if row.other %}<p class="muted">{{ row.other }}</p>{% endif %}
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      {# Time easy and climb for this month and last: the second row of boxes. #}
+      <div class="tiles tiles-metrics">
+        {% for tile in dashboard.metric_tiles %}
+          <div class="tile">
+            <h2>{{ named(tile.title, tile.link) }}{% if tile.note %} <small>({{ tile.note }})</small>{% endif %}</h2>
+            <p class="big">{{ tile.value }}</p>
+            {% if tile.detail %}<p class="muted">{{ tile.detail }}</p>{% endif %}
+          </div>
+        {% endfor %}
+      </div>
+
+      {# Side by side on a laptop, both open. On a narrow screen a small script closes the months table
+         (data-closed-on-narrow), so the run list is never far down the page. #}
+      <div class="totals-tables">
+      {% for table, closed_on_narrow in ((dashboard.weeks, false), (dashboard.months, true)) %}
+        <details class="totals-table" open{% if closed_on_narrow %} data-closed-on-narrow{% endif %}>
+          <summary>{{ table.title }}</summary>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>{{ table.first_column }}</th><th>Runs</th><th>Distance</th><th class="bar-column"><span class="visually-hidden">Compared with the longest</span></th><th>Time</th><th>Pace</th><th>Climb</th></tr></thead>
+              <tbody>
+                {% for row in table.rows %}
+                  <tr{% if row.no_data %} class="no-data"{% endif %}>
+                    <td class="label"><span class="name">{{ named(row.label, row.link) }}</span>{% if row.note %} <small>({{ row.note }})</small>{% endif %}</td>
+                    <td>{{ row.runs }}</td>
+                    <td>{{ row.distance }}</td>
+                    <td class="bar-column">{{ bar(row.kilometres, table.longest_km, row.distance) }}</td>
+                    <td>{{ row.time }}</td>
+                    <td>{{ row.pace }}</td>
+                    <td>{{ row.climb }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {% endfor %}
+      </div>
+
+      {# Easy running is the training that matters most, so it gets its own tables, one for the last
+         twelve weeks, one for the last twelve months and one for every year: how many runs and how
+         far, the time of the runs, the time easy (everything below the top of zone 2) with its share,
+         and the rest of the time split between zone 3 and zones 4 and up. Zone 3 is useful base work
+         too, so the whole split is shown. Every bar uses the same 0 to 100 scale, so any period can
+         be compared with any other. Eight columns don't fit in half the page, so these tables sit
+         one above the other. #}
+      <div class="totals-tables stacked">
+      {% for table, closed_on_narrow in ((dashboard.easy_weeks, false), (dashboard.easy_months, true), (dashboard.easy_years, true)) %}
+        <details class="totals-table" open{% if closed_on_narrow %} data-closed-on-narrow{% endif %}>
+          <summary>{{ table.title }}</summary>
+          <div class="table-wrap">
+            <table class="easy">
+              <thead><tr><th>{{ table.first_column }}</th><th>Runs</th><th>Distance</th><th>Run time</th><th title="Everything below the top of zone 2: below zone 1, zone 1 and zone 2">Easy</th><th class="bar-column"><span class="visually-hidden">Share of the time with a heart rate reading: easy in grey and blue, zone 3 in green and zones 4 and up in amber</span></th><th title="Zone 3">Z3</th><th title="Zones 4 and 5 together">Z4+</th></tr></thead>
+              <tbody>
+                {% for row in table.rows %}
+                  <tr{% if row.no_data %} class="no-data"{% endif %}>
+                    <td class="label"><span class="name">{{ named(row.label, row.link) }}</span>{% if row.note %} <small>({{ row.note }})</small>{% endif %}{% if row.coverage %} <small>({{ row.coverage }})</small>{% endif %}</td>
+                    <td>{{ row.runs }}</td>
+                    <td>{{ row.distance }}</td>
+                    <td>{{ row.run_time }}</td>
+                    <td>{{ row.easy }}{% if row.easy_share != '–' %} <small>({{ row.easy_share }})</small>{% endif %}</td>
+                    <td class="bar-column">{{ stacked_bar(row.segments, row.bar_label) }}</td>
+                    <td>{{ row.zone3 }}</td>
+                    <td>{{ row.zone4_up }}</td>
+                  </tr>
+                  {% if row.series_break %}
+                    <tr class="series-break"><td colspan="8">{{ row.series_break }}</td></tr>
+                  {% endif %}
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {% endfor %}
+      </div>
+      <p class="hint zone-hint">Shares are of the time with a heart rate reading, with cycling and other activities left out. Easy is everything below the top of zone 2: below zone 1, zone 1 and zone 2. Zone 3 is useful base work too, so a high share of easy is not a target.</p>
+      <script src="/static/totals-layout.js" defer></script>
+    </section>
+  {% endif %}
+
+  {% if not dashboard %}
+    <p class="note">Nothing to add up yet. Load your Garmin data with runlog fetch and runlog parse.</p>
+  {% endif %}
+{% endblock %}

@@ -39,6 +39,19 @@ def format_date(iso_date: str) -> str:
     return f"{day:%a} {day.day} {day:%b} {day.year}"
 
 
+def format_short_date(iso_date: str) -> str:
+    """'2026-11-28' -> 'Sat 28 Nov'."""
+    day = date.fromisoformat(iso_date)
+    return f"{day:%a} {day.day} {day:%b}"
+
+
+def format_long_date(iso_date: str, today: date | None = None) -> str:
+    """'2026-12-01' -> 'Tuesday 1 December'. The year follows unless it is `today`'s year."""
+    day = date.fromisoformat(iso_date)
+    text = f"{day:%A} {day.day} {day:%B}"
+    return text if today is not None and day.year == today.year else f"{text} {day.year}"
+
+
 def format_when(utc_stamp: str, tz: tzinfo | None = None) -> str:
     """'2026-11-22T14:05:00Z' -> 'Sun 22 Nov, 14:05', in this computer's time (or `tz`)."""
     moment = datetime.strptime(utc_stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).astimezone(tz)

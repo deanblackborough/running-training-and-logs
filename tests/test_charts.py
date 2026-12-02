@@ -431,7 +431,7 @@ def test_each_zone_is_drawn_in_its_own_colour_and_only_when_it_has_a_line():
         palette = charts.THEMES[theme]["zones"]
         drawn = charts.draw(spent((130.0, 50), (145.0, 50)), charts.HEART_RATE, theme)
         assert palette[2].encode() in drawn  # zone 3's green
-        assert palette[3].encode() not in drawn  # zone 4's orange: not a zone it was in
+        assert palette[3].encode() not in drawn  # zone 4's amber: not a zone it was in
         plain = charts.draw(
             recording(heart_rate=[130.0] * 100, zones=None), charts.HEART_RATE, theme
         )
@@ -475,3 +475,149 @@ def test_the_heart_rate_line_is_drawn_over_the_zone_lines():
     data = max(axes.lines, key=lambda line: len(line.get_xdata()))
     zone_line = min(axes.lines, key=lambda line: len(line.get_xdata()))
     assert data.get_zorder() > zone_line.get_zorder()
+
+
+# ---------------------------------------------------------------- the Easy bracket
+
+
+def margin_words(figure) -> list[str]:
+    """The words standing in the margins to the right of the chart, nearest first."""
+    return [
+        label.get_text()
+        for margin in figure.axes[0].child_axes
+        for label in margin.get_yticklabels()
+    ]
+
+
+def bracket_of(figure):
+    """The bracket's line: the one outside the chart's edge, which is not clipped to the chart."""
+    return next(line for line in figure.axes[0].get_lines() if not line.get_clip_on())
+
+
+def test_the_top_of_zone_2_is_where_easy_ends():
+    assert charts._heart_rate_series(spent((130.0, 50), (145.0, 50))).easy_top == 138
+    assert charts._heart_rate_series(STEADY).easy_top is None  # no zones in the file: no bracket
+
+
+def test_the_bracket_is_zone_2s_blue_from_the_bottom_of_the_chart_to_the_top_of_zone_2():
+    series = charts._heart_rate_series(spent((110.0, 40), (130.0, 40), (145.0, 20)))
+    for theme in ("light", "dark"):
+        colours = charts.THEMES[theme]
+        figure = charts._figure(series, colours)
+        line = bracket_of(figure)
+        assert line.get_color() == colours["zones"][1]  # easy is zone 2 and below
+        heights = sorted(set(line.get_ydata()))
+        assert heights == [series.bottom, 138]
+        assert "Easy" in margin_words(figure)
+
+
+def test_the_bracket_stands_clear_of_the_zone_names():
+    series = charts._heart_rate_series(spent((130.0, 50), (145.0, 50)))
+    figure = charts._figure(series, charts.THEMES["dark"])
+    assert margin_words(figure) == ["Z2", "Z3", "Easy"]  # the zones first, then the bracket's word
+    assert min(bracket_of(figure).get_xdata()) > 1.0 + 0.05  # beyond where the names stand
+
+
+def test_a_run_that_stayed_below_the_top_of_zone_2_is_bracketed_to_the_top_of_the_chart():
+    series = charts._heart_rate_series(spent((110.0, 60), (120.0, 60)))
+    assert series.top < series.easy_top  # all of what is drawn is easy
+    heights = sorted(set(bracket_of(charts._figure(series, charts.THEMES["light"])).get_ydata()))
+    assert heights == [series.bottom, series.top]
+
+
+def test_a_run_that_never_got_down_to_easy_has_no_bracket():
+    series = charts._heart_rate_series(spent((160.0, 100)))
+    assert series.bottom > series.easy_top
+    figure = charts._figure(series, charts.THEMES["light"])
+    assert "Easy" not in margin_words(figure)
+    assert not [line for line in figure.axes[0].get_lines() if not line.get_clip_on()]
+
+
+def test_the_note_explains_the_bracket_only_when_there_is_one():
+    (with_zones,) = charts.charts_for(spent((130.0, 50), (145.0, 50)), is_run=True)
+    assert (
+        "The bracket on the right is easy: everything below the top of zone 2." in with_zones.note
+    )
+    without, _ = charts.charts_for(STEADY, is_run=True)
+    assert without.note is None
+
+
+def test_the_pace_chart_has_no_bracket():
+    both = recording(heart_rate=[130.0] * 100, speed=3.0, zones=ZONES)
+    figure = charts._figure(charts._series(both, charts.PACE), charts.THEMES["light"])
+    assert "Easy" not in margin_words(figure)
+
+
+def test_the_zone_colours_are_named_for_the_set_that_was_checked():
+    assert charts.ZONE_COLOUR_NAMES == {
+        1: "grey",
+        2: "blue",
+        3: "green",
+        4: "amber",
+        5: "raspberry",
+    }
+
+
+# ---------------------------------------------------------------- the numbers behind the hover
+
+
+def svg_ticks(svg: bytes):
+    """(width, height, x of each tick mark, y of each tick mark), in the picture's own units."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(svg)
+    width, height = (float(root.get(name).removesuffix("pt")) for name in ("width", "height"))
+    namespace = "{http://www.w3.org/2000/svg}"
+    found: dict[str, list[float]] = {"x": [], "y": []}
+    for group in root.iter(f"{namespace}g"):
+        kind = (group.get("id") or "")[:5]
+        if kind in ("xtick", "ytick"):
+            for mark in group.iter(f"{namespace}use"):
+                if mark.get(kind[0]) is not None:
+                    found[kind[0]].append(float(mark.get(kind[0])))
+                    break
+    return width, height, found["x"], found["y"]
+
+
+def test_the_hover_plot_is_where_the_picture_really_puts_it():
+    """The page draws a cursor from these shares of the picture, so they must be the picture's own."""
+    run = recording(
+        heart_rate=[110.0 + number % 40 for number in range(900)], speed=3.0, zones=ZONES
+    )
+    for kind in (charts.HEART_RATE, charts.PACE):
+        data = charts.hover_data(run, kind)
+        width, height, xs, ys = svg_ticks(charts.draw(run, kind, "light"))
+        plot = data["plot"]
+        assert min(xs) / width == pytest.approx(plot["left"], abs=1e-4)  # minute 0 is the left edge
+        assert max(xs) / width <= plot["right"] + 1e-4
+        # Both ends of the up-and-down axis are labelled lines, so they are the plot's two edges.
+        assert 1 - max(ys) / height == pytest.approx(plot["bottom"], abs=1e-4)
+        assert 1 - min(ys) / height == pytest.approx(plot["top"], abs=1e-4)
+
+
+def test_the_hover_data_has_the_axes_the_line_the_zones_and_a_bounded_number_of_points():
+    run = recording(heart_rate=[110.0 + number % 40 for number in range(20000)], zones=ZONES)
+    data = charts.hover_data(run, charts.HEART_RATE)
+    assert data["kind"] == "heart-rate" and data["zones"] == [98, 123, 139, 151, 165]
+    assert data["minutes"] == pytest.approx(19999 / 60)
+    assert 0 < len(data["points"]) <= charts.MAX_HOVER_POINTS
+    assert data["points"][0][0] == 0 and data["points"][-1][0] > data["minutes"] - 1
+    assert data["axis"]["bottom"] < min(point[1] for point in data["points"])
+    assert data["axis"]["top"] > max(point[1] for point in data["points"])
+    plot = data["plot"]
+    assert 0 < plot["left"] < plot["right"] < 1 and 0 < plot["bottom"] < plot["top"] < 1
+
+
+def test_a_gap_in_the_line_is_not_a_point_and_pace_has_no_zones():
+    run = recording(heart_rate=[120.0, None, 125.0, 126.0], speed=[3.0, 3.0, 3.0, 3.0], zones=ZONES)
+    heart = charts.hover_data(run, charts.HEART_RATE)
+    assert all(point[1] > 0 for point in heart["points"]) and len(heart["points"]) == 3
+    assert charts.hover_data(run, charts.PACE)["zones"] == []
+
+
+def test_there_is_no_hover_data_without_the_readings_or_for_an_unknown_chart():
+    assert charts.hover_data(None, charts.HEART_RATE) is None
+    assert charts.hover_data(STEADY, "cadence") is None
+    assert (
+        charts.hover_data(recording(heart_rate=[None] * 50, speed=None), charts.HEART_RATE) is None
+    )

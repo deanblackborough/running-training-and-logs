@@ -34,7 +34,7 @@ def test_other_pages_say_the_database_is_missing_instead_of_crashing(client):
 def test_home_page_lists_runs_once_the_database_exists(client, conn):
     response = client.get("/")
     assert response.status_code == 200
-    assert "<h1>Runs</h1>" in response.text
+    assert "<h1>Training log</h1>" in response.text
     assert "Database not set up yet" not in response.text
 
 

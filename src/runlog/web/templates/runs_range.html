@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% set nav = "runs" %}
 {% block title %}{{ heading }} · runlog{% endblock %}
 {% block content %}
-  <p class="back"><a href="/">← Back to the totals</a></p>
+  <p class="back"><a href="/">← The log</a> · <a href="/totals">The totals</a> · <a href="/runs">All runs</a></p>
   <h1>{{ heading }}</h1>
 
   {# The very same figures as the row or box this list was opened from: they come from one function. #}

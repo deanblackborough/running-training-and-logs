@@ -133,7 +133,7 @@ def build(conn: sqlite3.Connection, today: date) -> Dashboard:
     def label_of_month(period: PeriodTotals) -> str:
         return f"{period.first_day:%B %Y}"
 
-    week_rows = [_row(period, _week_label(period), first_day) for period in reversed(weeks)]
+    week_rows = [_row(period, week_label(period), first_day) for period in reversed(weeks)]
     month_rows = [_row(period, label_of_month(period), first_day) for period in reversed(months)]
     return Dashboard(
         tiles=[
@@ -155,7 +155,7 @@ def build(conn: sqlite3.Connection, today: date) -> Dashboard:
         easy_weeks=EasyTable(
             f"Easy, last {WEEKS_SHOWN} weeks",
             "Week",
-            [_easy_row(p, _week_label(p), first_day, breaks) for p in reversed(weeks)],
+            [_easy_row(p, week_label(p), first_day, breaks) for p in reversed(weeks)],
         ),
         easy_months=EasyTable(
             f"Easy, last {MONTHS_SHOWN} months",
@@ -455,7 +455,7 @@ def _climb_tile(title: str, period: PeriodTotals, first_day: date | None) -> Met
     )
 
 
-def _week_label(period: PeriodTotals) -> str:
+def week_label(period: PeriodTotals) -> str:
     first, last = period.first_day, period.last_day
     if first.month == last.month:
         return f"{first.day}–{last.day} {last:%b}"

@@ -10,6 +10,7 @@ from runlog.formatting import (
     format_duration,
     format_km,
     format_pace,
+    format_short_date,
     format_type,
 )
 from runlog.rollups import MIN_STANDING_S
@@ -300,18 +301,88 @@ def zone_rows(activity: sqlite3.Row) -> list[ZoneRow]:
     return result
 
 
-def easy_stat(activity: sqlite3.Row) -> list[tuple[str, str]]:
-    """Time easy and its share, for the stats at the top of a run's page.
+@dataclass
+class EasyPart:
+    """One part of the bar under a run's distance: Easy, zone 3, or zones 4 and up."""
+
+    label: str
+    tone: str  # the bar's colour class: "zone-2", "zone-3" or "zone-4" (zones 4 and 5 together)
+    share: str  # "61%"
+    time: str
+
+
+@dataclass
+class EasyBreakdown:
+    """How a run's time split into Easy, zone 3 and zones 4 and up: what a run's page leads with."""
+
+    share: str  # Easy as "61%"
+    time: str  # the time easy
+    measured: str  # the time with a heart rate reading, which every share is a share of
+    parts: list[EasyPart]
+    segments: list[tuple[float, str]]  # (share out of 100, colour class) for the bar
+    label: str  # what a screen reader says for the bar
+
+
+def easy_breakdown(activity: sqlite3.Row) -> EasyBreakdown | None:
+    """Easy, zone 3 and zones 4 and up for one run, for the top of its page.
 
     Easy is everything below the top of zone 2: below zone 1, zone 1 and zone 2 (D31). It is
-    worked out by the same code as the dashboard's Easy column, so the two can't disagree. Nothing
-    when the watch gave no zone times.
+    worked out by the same code as the dashboard's Easy column, so the two can't disagree, and
+    the three shares are of the time with a heart rate reading. Zone 3 is shown beside it because
+    it is useful base work, and nothing here is a target. None when the watch gave no zone times.
     """
     times = zones.run_zone_times_of(activity)
     if times is None or times.measured_s <= 0:
-        return []
-    share = times.easy_s / times.measured_s * 100
-    return [("Time easy", f"{format_duration(times.easy_s)} ({share:.0f}%)")]
+        return None
+    total = times.measured_s
+    zone4_up = times.zone_s[3] + times.zone_s[4]
+    seconds = (times.easy_s, times.zone_s[2], zone4_up)
+    labels = ("Easy", "Zone 3", "Zones 4 and up")
+    tones = ("zone-2", "zone-3", "zone-4")
+    shares = [value / total * 100 for value in seconds]
+    parts = [
+        EasyPart(label, tone, f"{share:.0f}%", format_duration(value))
+        for label, tone, share, value in zip(labels, tones, shares, seconds, strict=True)
+    ]
+    return EasyBreakdown(
+        share=parts[0].share,
+        time=parts[0].time,
+        measured=format_duration(total),
+        parts=parts,
+        segments=[(share, tone) for share, tone in zip(shares, tones, strict=True) if share >= 0.4],
+        label=", ".join(f"{part.label.lower()} {part.share}" for part in parts),
+    )
+
+
+@dataclass
+class Neighbour:
+    """The entry before or after this one, for the links at the top of a run's page."""
+
+    id: int
+    label: str  # "Sat 28 Nov"
+
+
+def neighbours(
+    conn: sqlite3.Connection, activity: sqlite3.Row
+) -> tuple[Neighbour | None, Neighbour | None]:
+    """The entry before this one and the one after it, as (older, newer); None at either end.
+
+    Runs step through runs and everything else through everything else, so a diary of runs is
+    never interrupted by a bike ride.
+    """
+
+    def find(comparison: str, direction: str) -> Neighbour | None:
+        row = conn.execute(
+            "SELECT garmin_activity_id, local_date FROM activities"
+            f" WHERE is_run = ? AND start_time_utc {comparison} ?"
+            f" ORDER BY start_time_utc {direction} LIMIT 1",
+            (activity["is_run"], activity["start_time_utc"]),
+        ).fetchone()
+        if row is None:
+            return None
+        return Neighbour(row["garmin_activity_id"], format_short_date(row["local_date"]))
+
+    return find("<", "DESC"), find(">", "ASC")
 
 
 def run_walk_stats(activity: sqlite3.Row) -> list[tuple[str, str]]:
@@ -353,6 +424,27 @@ def get_laps(conn: sqlite3.Connection, activity_id: int) -> list[LapRow]:
         )
         for row in rows
     ]
+
+
+def without_feel_or_effort(conn: sqlite3.Connection, *, start: date | None) -> list[sqlite3.Row]:
+    """The runs with no feel and no effort saved yet that the diary marks, newest first.
+
+    Only runs the runner has begun to log are marked: a run on or after the start date, or one with
+    anything saved on it already, such as back and Achilles. Every run before logging began has no
+    feel or effort, and marking those would swamp the page: they are history, as with the "Needs
+    notes" badge, which is a different rule (nothing saved but the watch's own answers).
+    """
+    return conn.execute(
+        "SELECT a.garmin_activity_id, a.local_date FROM activities a"
+        " WHERE a.is_run = 1"
+        " AND NOT EXISTS (SELECT 1 FROM enrichments e JOIN enrichment_types t ON t.id = e.type_id"
+        "   WHERE e.activity_id = a.garmin_activity_id"
+        f"   AND t.key IN ({', '.join('?' for _ in enrichment.WATCH_KEYS)}))"
+        " AND (a.local_date >= ?"
+        "   OR EXISTS (SELECT 1 FROM enrichments e WHERE e.activity_id = a.garmin_activity_id))"
+        " ORDER BY a.start_time_utc DESC",
+        (*enrichment.WATCH_KEYS, (start or date.max).isoformat()),
+    ).fetchall()
 
 
 def next_needing_notes(

@@ -1,11 +1,15 @@
+from datetime import date
+
 import pytest
 
 from runlog.formatting import (
     format_date,
     format_duration,
     format_km,
+    format_long_date,
     format_number,
     format_pace,
+    format_short_date,
     format_type,
     format_when,
 )
@@ -90,3 +94,15 @@ def test_with_no_zone_given_it_uses_this_computers_time():
         format_when("2026-11-22T14:05:00Z")
         == f"{moment:%a} {moment.day} {moment:%b}, {moment:%H:%M}"
     )
+
+
+def test_a_short_date_has_the_weekday_the_day_and_the_month():
+    assert format_short_date("2026-11-28") == "Sat 28 Nov"
+    assert format_short_date("2026-12-01") == "Tue 1 Dec"
+
+
+def test_a_long_date_is_written_out_and_the_year_follows_unless_it_is_this_one():
+    today = date(2026, 12, 2)
+    assert format_long_date("2026-12-01", today) == "Tuesday 1 December"
+    assert format_long_date("2025-12-01", today) == "Monday 1 December 2025"
+    assert format_long_date("2026-12-01") == "Tuesday 1 December 2026"  # with no "today": always

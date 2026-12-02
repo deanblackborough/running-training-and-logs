@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% from "_bar.html" import bar, stacked_bar %}
+{% set nav = "log" %}
+{% block title %}Training log · runlog{% endblock %}
+
+{# The feel of a run as dots, filled up to the number the runner gave it. #}
+{% macro feel_dots(value, out_of) %}
+  <span class="feel" role="img" aria-label="{% if value is none %}no feel recorded{% else %}feel {{ value }} of {{ out_of }}{% endif %}">
+    {%- for n in range(1, out_of + 1) %}<i{% if value is not none and n <= value %} class="on"{% endif %}></i>{% endfor -%}
+  </span>
+{% endmacro %}
+
+{% block content %}
+  <div class="page-head">
+    <h1>Training log</h1>
+    {% include "_sync.html" %}
+  </div>
+
+  {% if not diary.has_runs %}
+    <p>Nothing here yet. Load your Garmin data with runlog fetch and runlog parse.</p>
+  {% else %}
+  <div class="log-grid">
+    <div class="log-main">
+      {# The newest run, so that today's entry is one click away. #}
+      {% if diary.latest %}
+        {% set latest = diary.latest %}
+        <a class="latest" href="/activities/{{ latest.id }}">
+          <span class="latest-day"><small>Latest entry</small><span class="serif">{{ latest.date_label }}</span></span>
+          <span class="latest-run"><b>{{ latest.distance }}</b><span>{{ latest.details }}</span></span>
+          {% if latest.easy %}
+            <span class="latest-easy"><small>Easy {{ latest.easy.share }} · {{ latest.easy.time }}</small>{{ stacked_bar(latest.easy.segments, latest.easy.label) }}</span>
+          {% else %}<span></span>{% endif %}
+          {{ feel_dots(latest.feel, latest.feel_out_of) }}
+          <span class="open">Open →</span>
+        </a>
+      {% endif %}
+
+      {% if diary.to_note_count %}
+        <p class="strip" role="note">
+          <span><strong>{{ diary.to_note_count }} {% if diary.to_note_count == 1 %}run has{% else %}runs have{% endif %} no feel or effort yet.</strong> <span class="muted">{{ diary.to_note_text }}.</span></span>
+          <a class="button" href="{{ diary.note_link }}">Add notes</a>
+        </p>
+      {% endif %}
+
+      <ul class="legend key" aria-label="How to read the dots">
+        <li><span class="swatch round zone-2" aria-hidden="true"></span>average heart rate in the easy range</li>
+        <li><span class="swatch round zone-3" aria-hidden="true"></span>zone 3</li>
+        <li><span class="swatch round zone-4" aria-hidden="true"></span>zone 4 or higher</li>
+        <li>dot size is the distance</li>
+        <li><svg class="key-ring" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.5"/></svg>no feel or effort yet</li>
+        <li><span class="swatch today" aria-hidden="true"></span>today</li>
+      </ul>
+
+      <table class="calendar">
+        <caption class="visually-hidden">The weeks of running, newest first</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="week-label">Week</th>
+            {% for letter, name in (("M", "Monday"), ("T", "Tuesday"), ("W", "Wednesday"), ("T", "Thursday"), ("F", "Friday"), ("S", "Saturday"), ("S", "Sunday")) %}
+              <th scope="col" class="dow"><span aria-hidden="true">{{ letter }}</span><span class="visually-hidden">{{ name }}</span></th>
+            {% endfor %}
+            <th scope="col" class="total-col">Total</th>
+            <th scope="col" class="mix-col">Easy · Z3 · Z4+</th>
+          </tr>
+        </thead>
+        {% for month in diary.months %}
+          <tbody>
+            <tr class="month"><th scope="rowgroup" colspan="10">{{ month.heading }}</th></tr>
+            {% for week in month.weeks %}
+              <tr class="week">
+                <th scope="row" class="week-label">{% if week.link %}<a href="{{ week.link }}">{{ week.label }}</a>{% else %}{{ week.label }}{% endif %}{% if week.so_far %}<small>so far</small>{% endif %}</th>
+                {% for day in week.days %}
+                  <td class="day{% if day.is_today %} today{% endif %}{% if day.is_future %} future{% endif %}">
+                    {%- if day.runs -%}
+                      <a href="{{ day.link }}" title="{{ day.text }}" aria-label="{{ day.text }}"><svg class="dot-cell" viewBox="0 0 44 44" aria-hidden="true">
+                        {%- if day.no_feel %}<circle class="ring" cx="22" cy="22" r="{{ day.ring_radius | round(1) }}"/>{% endif -%}
+                        <circle class="dot {{ day.tone }}" cx="22" cy="22" r="{{ day.radius | round(1) }}"/></svg></a>
+                    {%- elif day.text -%}
+                      <span class="visually-hidden">{{ day.text }}</span><span class="rest" aria-hidden="true"></span>
+                    {%- endif -%}
+                  </td>
+                {% endfor %}
+                <td class="total-col"><b>{{ week.distance }}</b> <span class="unit">km</span><small>{{ week.runs }}{% if week.other %} · {{ week.other }}{% endif %}</small></td>
+                <td class="mix-col">{% if week.segments %}{{ stacked_bar(week.segments, week.mix) }}{% else %}<span class="muted">–</span>{% endif %}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        {% endfor %}
+      </table>
+
+      <nav class="weeks-pager" aria-label="Earlier and later weeks">
+        {% if diary.newer_link %}<a href="{{ diary.newer_link }}">← Later weeks</a>{% else %}<span></span>{% endif %}
+        <a href="/runs">All runs</a>
+        {% if diary.older_link %}<a href="{{ diary.older_link }}">Earlier weeks →</a>{% else %}<span></span>{% endif %}
+      </nav>
+    </div>
+
+    <aside class="rail" aria-label="This year and the years before">
+      {% set rail = diary.rail %}
+      <section class="box">
+        <h2>{{ rail.year_title }}</h2>
+        <p class="rail-big">{{ rail.year_distance }}<span class="unit">km</span></p>
+        <p class="muted">{{ rail.year_line }}{% if rail.last_year_line %}<br>{{ rail.last_year_line }}{% endif %}</p>
+      </section>
+      <section class="box">
+        <h2>Years</h2>
+        {% for year in rail.years %}
+          <div class="year-row">
+            <b>{% if year.link %}<a href="{{ year.link }}">{{ year.label }}</a>{% else %}{{ year.label }}{% endif %}</b>
+            {{ bar(year.kilometres, rail.longest_year_km, year.label ~ ": " ~ year.distance ~ " km") }}
+            <em>{{ year.distance }} km</em>
+          </div>
+        {% endfor %}
+        {% if rail.zones_note %}<p class="hint">{{ rail.zones_note }}</p>{% endif %}
+      </section>
+      {% if rail.effort_segments %}
+        <section class="box">
+          <h2>Last 4 weeks, by effort</h2>
+          {{ stacked_bar(rail.effort_segments, rail.effort_text) }}
+          <p class="effort-text">{{ rail.effort_text }}</p>
+          <p class="hint">Shares of the time with a heart rate reading. Zone 3 is useful base work too, so a high share of easy is not a target.</p>
+        </section>
+      {% endif %}
+      <p class="rail-links"><a href="/totals">All the tables →</a><br><a href="/runs">All runs →</a></p>
+    </aside>
+  </div>
+  <script src="/static/chart-hover.js" defer></script>
+  {% endif %}
+{% endblock %}
