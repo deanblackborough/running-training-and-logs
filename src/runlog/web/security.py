@@ -5,9 +5,13 @@ browser tab. Two checks stop such a page from using the app:
   * the Host check (in app.py) refuses look-alike hostnames (DNS rebinding);
   * the origin check here refuses a POST that a page on another origin sent to us (CSRF).
 Browsers always say where a POST came from, in the Origin header.
+
+Behind a proxy that adds https (such as `tailscale serve`), the browser's Origin is
+https://the-public-name while the app itself sees plain http and maybe another Host. The owner
+lists such addresses in RUNLOG_TRUSTED_ORIGINS, and only those exact addresses are let through.
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -28,27 +32,32 @@ SECURITY_HEADERS = {
 }
 
 
-def is_same_origin(headers: Mapping[str, str], scheme: str = "http") -> bool:
+def is_same_origin(
+    headers: Mapping[str, str], scheme: str = "http", trusted_origins: Collection[str] = ()
+) -> bool:
     """Did this request come from a page this app served?
 
     With an Origin header (every browser sends one on a POST), it must be exactly this app's own
-    address, port included, so a page on another local port is refused too. Without one, the
-    request must not be marked cross-site by the browser. Tools such as curl send neither header.
+    address, port included, so a page on another local port is refused too, or one of the
+    `trusted_origins` the owner listed (compared whole: scheme, host and port). Without an Origin,
+    the request must not be marked cross-site by the browser. Tools such as curl send neither.
     """
     origin = headers.get("origin")
     if origin is None:
         return headers.get("sec-fetch-site") in (None, "same-origin", "none")
+    if origin.lower() in trusted_origins:
+        return True
     parts = urlsplit(origin)
     return parts.scheme == scheme and parts.netloc.lower() == headers.get("host", "").lower()
 
 
-def add_security(app: FastAPI) -> None:
+def add_security(app: FastAPI, trusted_origins: Collection[str] = ()) -> None:
     """Refuse cross-origin changes, and add the security headers to every response."""
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
         if request.method not in SAFE_METHODS and not is_same_origin(
-            request.headers, request.url.scheme
+            request.headers, request.url.scheme, trusted_origins
         ):
             response = PlainTextResponse(
                 "Refused: this request did not come from this app.", status_code=403

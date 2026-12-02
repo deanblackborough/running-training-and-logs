@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1")
@@ -45,6 +46,10 @@ class Settings:
     backup_time: time | None = DEFAULT_BACKUP_TIME
     # How many backups are kept in each folder, for the daily backup and `runlog backup`.
     backup_keep: int = DEFAULT_BACKUP_KEEP
+    # Addresses a browser may say a form came from, besides the app's own (RUNLOG_TRUSTED_ORIGINS),
+    # for when a proxy such as `tailscale serve` adds https in front. Each is scheme://host[:port],
+    # in lower case. Their host names are also in allowed_hosts.
+    trusted_origins: tuple[str, ...] = ()
 
     @property
     def db_path(self) -> Path:
@@ -77,6 +82,13 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
     hosts_text = env.get("RUNLOG_ALLOWED_HOSTS", "")
     hosts = tuple(h.strip() for h in hosts_text.split(",") if h.strip()) or DEFAULT_ALLOWED_HOSTS
+    origins = _parse_origins(env.get("RUNLOG_TRUSTED_ORIGINS", ""))
+    # Naming an address as trusted also says the app is served under that name, so one setting is
+    # enough: the same host name is let through the Host check too.
+    for origin in origins:
+        name = urlsplit(origin).hostname
+        if name and name not in hosts:
+            hosts += (name,)
 
     expires_text = env.get("GARMIN_KEY_EXPIRES", "").strip()
     try:
@@ -114,6 +126,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         data_dir=Path(env.get("RUNLOG_DATA_DIR", "").strip() or "data"),
         log_level=log_level,
         allowed_hosts=hosts,
+        trusted_origins=origins,
         # A blank line in .env (KEY=) means "not set".
         garmin_api_key=env.get("GARMIN_PERSONAL_API_KEY", "").strip() or None,
         garmin_key_expires=expires,
@@ -136,3 +149,38 @@ def _parse_time(text: str, name: str, default: time) -> time | None:
     if found and int(found.group(1)) <= 23 and int(found.group(2)) <= 59:
         return time(int(found.group(1)), int(found.group(2)))
     raise SettingsError(f"{name} must look like 06:30, or be 'off', got {text!r}")
+
+
+def _parse_origins(text: str) -> tuple[str, ...]:
+    """Addresses like https://nas.example.ts.net, comma separated, as lower-case origins.
+
+    Strict on purpose: this setting lets a page on that address change things, so a typo that
+    would widen it (a wildcard, a path, a missing scheme) is an error, not a guess.
+    """
+    origins: list[str] = []
+    for item in (part.strip() for part in text.split(",")):
+        if not item:
+            continue
+        parts = urlsplit(item.rstrip("/"))
+        try:
+            port_ok = parts.port is None or parts.port > 0
+        except ValueError:
+            port_ok = False
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or "*" in parts.netloc
+            or "@" in parts.netloc
+            or parts.path
+            or parts.query
+            or parts.fragment
+            or not port_ok
+        ):
+            raise SettingsError(
+                "RUNLOG_TRUSTED_ORIGINS must list addresses like https://nas.example.ts.net "
+                f"(a scheme, a host name and optionally a port, nothing else), got {item!r}"
+            )
+        origin = f"{parts.scheme}://{parts.netloc.lower()}"
+        if origin not in origins:
+            origins.append(origin)
+    return tuple(origins)

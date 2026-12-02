@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 import seed as seeded
 from runlog import dashboard, profile
+from runlog.config import load_settings
 from runlog.export import build_pack
 from runlog.formatting import format_long_date
 from runlog.web.app import create_app
@@ -1392,6 +1393,69 @@ def test_the_same_origin_is_allowed(client, conn):
     )
     assert response.status_code == 200
     assert saved(conn, 1)["feel"] == (3.0, None, None)
+
+
+@pytest.fixture
+def behind_tailscale(settings, conn):
+    """The app as `tailscale serve` shows it: https outside, plain http and a loopback Host inside."""
+    behind = load_settings(
+        {
+            "RUNLOG_DATA_DIR": str(settings.data_dir),
+            "RUNLOG_TRUSTED_ORIGINS": "https://nas.example.ts.net",
+        }
+    )
+    return TestClient(create_app(behind), base_url="http://127.0.0.1:8000")
+
+
+def post_a_rating(client, conn, origin, host=None):
+    ids = type_ids(conn)
+    headers = {"Origin": origin, **({"Host": host} if host else {})}
+    return client.post(
+        "/activities/1/enrichments", data={f"value_{ids['feel']}": "3"}, headers=headers
+    )
+
+
+def test_behind_an_https_proxy_a_listed_origin_is_allowed_whichever_host_the_proxy_sends(
+    behind_tailscale, conn
+):
+    add_run(conn, 1)
+    for host in ("127.0.0.1:8000", "nas.example.ts.net"):
+        conn.execute("DELETE FROM enrichments")
+        conn.commit()
+        response = post_a_rating(behind_tailscale, conn, "https://nas.example.ts.net", host)
+        assert response.status_code == 200, host
+        assert saved(conn, 1)["feel"] == (3.0, None, None), host
+
+
+def test_the_same_post_is_refused_when_the_origin_is_not_listed(client, conn):
+    add_run(conn, 1)
+    assert post_a_rating(client, conn, "https://nas.example.ts.net").status_code == 403
+    assert saved(conn, 1) == {}
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://evil.example",
+        "http://nas.example.ts.net",  # the listed name, but not the listed scheme
+        "https://nas.example.ts.net:8443",  # nor the listed port
+        "https://nas.example.ts.net.evil.example",
+        "null",
+    ],
+)
+def test_listing_one_origin_opens_the_door_to_nothing_else(behind_tailscale, conn, origin):
+    add_run(conn, 1)
+    assert post_a_rating(behind_tailscale, conn, origin).status_code == 403
+    assert saved(conn, 1) == {}
+
+
+def test_the_host_name_of_a_listed_origin_passes_the_host_check_and_others_still_do_not(
+    behind_tailscale,
+):
+    assert (
+        behind_tailscale.get("/healthz", headers={"Host": "nas.example.ts.net"}).status_code == 200
+    )
+    assert behind_tailscale.get("/healthz", headers={"Host": "evil.example"}).status_code == 400
 
 
 def test_a_post_the_browser_marks_cross_site_is_refused_even_without_an_origin(client, conn):

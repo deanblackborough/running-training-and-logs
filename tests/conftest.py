@@ -24,6 +24,7 @@ def isolate_from_real_data(monkeypatch, tmp_path_factory):
         "RUNLOG_BACKUP_COPY_DIR",
         "RUNLOG_GARMIN_THROTTLE_SECONDS",
         "RUNLOG_ALLOWED_HOSTS",
+        "RUNLOG_TRUSTED_ORIGINS",
         "RUNLOG_LOG_LEVEL",
     ):
         monkeypatch.delenv(name, raising=False)

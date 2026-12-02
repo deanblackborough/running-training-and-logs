@@ -164,3 +164,37 @@ def test_a_bad_number_to_keep_is_refused(text):
         SettingsError, match="RUNLOG_BACKUP_KEEP must be a whole number from 1 to 365"
     ):
         load_settings({"RUNLOG_BACKUP_KEEP": text})
+
+
+def test_there_are_no_trusted_origins_unless_they_are_set():
+    assert load_settings({}).trusted_origins == ()
+    assert load_settings({"RUNLOG_TRUSTED_ORIGINS": " , "}).trusted_origins == ()
+
+
+def test_trusted_origins_are_tidied_and_their_host_names_are_allowed_too():
+    settings = load_settings(
+        {
+            "RUNLOG_TRUSTED_ORIGINS": " https://NAS.example.ts.net/ ,http://100.64.0.1:8000,"
+            "https://nas.example.ts.net",
+        }
+    )
+    assert settings.trusted_origins == ("https://nas.example.ts.net", "http://100.64.0.1:8000")
+    assert settings.allowed_hosts == ("localhost", "127.0.0.1", "nas.example.ts.net", "100.64.0.1")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "nas.example.ts.net",  # no scheme
+        "https://*.ts.net",  # a wildcard would trust every machine in the tailnet's domain
+        "https://nas.example.ts.net/runlog",  # an origin has no path
+        "https://nas.example.ts.net?x=1",
+        "ftp://nas.example.ts.net",
+        "https://me@nas.example.ts.net",
+        "https://nas.example.ts.net:notaport",
+        "https://",
+    ],
+)
+def test_a_trusted_origin_that_could_widen_the_setting_is_an_error(bad):
+    with pytest.raises(SettingsError, match="RUNLOG_TRUSTED_ORIGINS"):
+        load_settings({"RUNLOG_TRUSTED_ORIGINS": bad})

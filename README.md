@@ -223,6 +223,42 @@ If a sync fails with "Garmin refused the key", the key has expired or been remov
 The wrapper keeps a 24-hour token in `data/bearer-token.json`. It is a credential too, and it is
 in `data/`, which git ignores.
 
+## Using it from your phone or another computer (Tailscale)
+
+The app has no login. It answers only to the machine that runs Docker (`127.0.0.1:8000`), and the
+port mapping must stay that way. To use it from other devices, put the machine on a
+[Tailscale](https://tailscale.com) network and let Tailscale publish the app to your own devices.
+Traffic is encrypted, only devices signed in to your tailnet (and allowed by its access rules) can
+connect, and nothing is opened on your local network or the internet.
+
+1. Install Tailscale on the machine that runs Docker. On a Synology NAS, install the package from
+   [pkgs.tailscale.com](https://pkgs.tailscale.com), not the older one in Package Center.
+2. In the Tailscale admin console, turn on MagicDNS and HTTPS certificates.
+3. On that machine, publish the app to the tailnet. `tailscale serve status` then shows its address,
+   like `https://nas.your-tailnet.ts.net`:
+
+   ```bash
+   tailscale serve --bg --https=443 http://127.0.0.1:8000
+   ```
+
+4. Tell the app that address, in `.env`, then make the container again:
+
+   ```bash
+   RUNLOG_TRUSTED_ORIGINS=https://nas.your-tailnet.ts.net
+   ```
+
+   ```bash
+   docker compose up -d
+   ```
+
+Two things need this. The **Copy to clipboard** button on the Export page only works over https (or
+on localhost), so plain `http://nas:8000` would leave you copying by hand. And a proxy that adds
+https means the address in your browser is not the one the app sees, so without
+`RUNLOG_TRUSTED_ORIGINS` it refuses every save as coming from another site. That setting trusts
+exactly the addresses you list, and nothing else.
+
+To stop publishing it, run `tailscale serve reset`.
+
 ## All the settings
 
 Set these in `.env`. All are optional except the key.
@@ -239,6 +275,7 @@ Set these in `.env`. All are optional except the key.
 | `RUNLOG_BACKUP_COPY_DIR` | Without Docker: the same, as a path on this machine | none |
 | `RUNLOG_GARMIN_THROTTLE_SECONDS` | The pause between requests to Garmin, 0 to 60 | `1` |
 | `RUNLOG_ALLOWED_HOSTS` | The host names the app answers to | `localhost,127.0.0.1` |
+| `RUNLOG_TRUSTED_ORIGINS` | Addresses a proxy such as `tailscale serve` shows the app under, like `https://nas.your-tailnet.ts.net`. Their host names are allowed too | none |
 | `RUNLOG_UID`, `RUNLOG_GID` | Docker on Linux or a NAS: the user and group that own `data/` (`id -u`, `id -g`) | `1000` |
 | `RUNLOG_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR` | `INFO` |
 
@@ -275,7 +312,11 @@ Run them as `docker compose run --rm app runlog <command>`.
 * **"The last sync failed."** The notice says why. A refused key means a new key (above). Anything
   else is tried again by itself half an hour later, up to four times.
 * **A different port.** The app is only published on `127.0.0.1:8000`. Never change that to
-  `8000:8000`: it would show your health data to everything on the network.
+  `8000:8000`: it would show your health data to everything on the network. To use it from other
+  devices, see Tailscale above.
+* **Saving does nothing, or says "Refused: this request did not come from this app."** You are
+  reaching the app through a proxy. List the address your browser shows in
+  `RUNLOG_TRUSTED_ORIGINS` (see Tailscale above).
 * **The first backfill is slow.** It is polite on purpose. Leave it running, or stop it and run it
   again later: what was saved is kept.
 

@@ -48,7 +48,7 @@ def create_app(settings: Settings | None = None, *, schedule: bool = False) -> F
     # tab from reaching the app through a look-alike hostname (DNS rebinding).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
     # And refuse changes that a page on another origin sent, and add the security headers.
-    add_security(app)
+    add_security(app, settings.trusted_origins)
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
