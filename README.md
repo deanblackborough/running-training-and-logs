@@ -24,7 +24,8 @@ The plan, the decisions behind it and the finished milestones are in [docs/PLAN.
 git clone <this repository's address> running-training-and-logs
 cd running-training-and-logs
 cp .env.example .env
-mkdir data
+chmod 600 .env       # your Garmin key is in it: only you should read it
+mkdir -m 700 data  # your health data goes here: only you should read it
 ```
 
 **2. Make a Garmin key.** Sign in to Garmin Connect and open
@@ -182,7 +183,8 @@ can't make things worse. To restore after a disk failure, or on a new computer:
 git clone <this repository's address> running-training-and-logs     # if it is a new computer
 cd running-training-and-logs
 cp .env.example .env     # and put your key and RUNLOG_BACKUP_COPY_HOST_DIR back in
-mkdir data
+chmod 600 .env
+mkdir -m 700 data
 docker compose build
 docker compose run --rm app runlog restore --from /backup-copy
 docker compose run --rm app runlog init-db
@@ -222,6 +224,21 @@ A key lasts at most a year. The app warns you on every page for the last 14 days
 If a sync fails with "Garmin refused the key", the key has expired or been removed: do the same.
 The wrapper keeps a 24-hour token in `data/bearer-token.json`. It is a credential too, and it is
 in `data/`, which git ignores.
+
+## Keeping your data private
+
+The app has no login, so who can read the files matters. `.env` holds your Garmin key, and `data/`
+holds your runs, notes, health background and GPS tracks (and so does the second backup folder, if
+you set one).
+
+* Make both readable by you alone: `chmod 600 .env` and `chmod -R go-rwx data` (the setup steps
+  above do it for a new install). A folder the app makes itself is already private. One that
+  exists is never changed by the app.
+* On a NAS, keep the project folder out of any shared folder that other accounts, SMB, a sync
+  service (Drive, Photos) or a cloud backup can see, unless that backup is encrypted. Put the
+  second backup folder under the same rule.
+* Anyone who can run Docker commands on the machine can read the key from the container's
+  environment (`docker inspect`). Keep that to yourself too.
 
 ## Using it from your phone or another computer (Tailscale)
 

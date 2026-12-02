@@ -16,6 +16,7 @@ from typing import Any
 
 from runlog.config import Settings, SettingsError, load_settings
 from runlog.db import MigrationError, connect, migrate
+from runlog.db.connection import PRIVATE_FOLDER
 from runlog.logging_setup import configure_logging
 
 log = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ def data_dir_problem(folder: Path) -> str | None:
     rather than asking the permission bits, which ACLs and read-only mounts can contradict.
     """
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True, mode=PRIVATE_FOLDER)
         with tempfile.NamedTemporaryFile(dir=folder, prefix=".write-test-"):
             pass
     except OSError as error:
@@ -155,7 +156,7 @@ def cmd_parse(settings: Settings, args: argparse.Namespace) -> int:
     from runlog.raw_store import RawStore
     from runlog.sync.parse import parse_all
 
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    settings.data_dir.mkdir(parents=True, exist_ok=True, mode=PRIVATE_FOLDER)
     try:
         with closing(connect(settings.db_path)) as conn:
             migrate(conn)  # so parse also works on a fresh clone

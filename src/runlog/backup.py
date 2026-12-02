@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from runlog.config import Settings
+from runlog.db.connection import PRIVATE_FOLDER
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ def backup_database(
     if keep < 1:
         raise BackupError("Keep at least one backup.")
 
-    destination.mkdir(parents=True, exist_ok=True)
+    destination.mkdir(parents=True, exist_ok=True, mode=PRIVATE_FOLDER)
     moment = now or datetime.now(UTC)
     target = destination / f"runlog-{moment:%Y%m%d-%H%M%S}.db"
     if target.exists():
@@ -354,7 +355,7 @@ def restore_database(backup: Path, data_dir: Path, *, raw_from: Path | None = No
         if integrity != "ok":
             raise BackupError(f"{backup.name} failed SQLite's integrity check, so it was not used.")
         try:
-            data_dir.mkdir(parents=True, exist_ok=True)
+            data_dir.mkdir(parents=True, exist_ok=True, mode=PRIVATE_FOLDER)
             with closing(sqlite3.connect(target)) as copy:
                 source.backup(copy)
         except (sqlite3.Error, OSError) as error:
