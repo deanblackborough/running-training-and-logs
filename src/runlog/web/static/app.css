@@ -30,8 +30,11 @@
   --zone-5: #d6336c;
 }
 
+/* Dark. With no choice made (Auto) it follows the device; a choice of Light or Dark, kept by the
+   server as the page's data-theme, overrides the device either way. The set of colours is written
+   twice, once for each way of getting here, and a test keeps the two the same. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #15110e;
     --surface: #1e1914;
     --surface-2: #2a231b;
@@ -50,6 +53,29 @@
     --zone-4: #c98500;
     --zone-5: #e0457b;
   }
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #15110e;
+  --surface: #1e1914;
+  --surface-2: #2a231b;
+  --text: #f3ebe0;
+  --muted: #ada190;
+  --border: #3a3128;
+  --accent: #f3ebe0;
+  --accent-text: #15110e;
+  --ok: #5fcf80;
+  --warn-bg: #4a3512;
+  --warn-text: #ffd68a;
+  --error: #ff8a80;
+  --zone-grey: #7d7466;
+  --zone-2: #3987e5;
+  --zone-3: #199e70;
+  --zone-4: #c98500;
+  --zone-5: #e0457b;
 }
 
 * { box-sizing: border-box; }
@@ -85,6 +111,15 @@ small, .muted, .hint { color: var(--muted); }
 .site-header a[aria-current] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.45em; }
 .site-header .brand { display: inline-flex; gap: 0.5rem; align-items: center; margin-right: auto; color: var(--text); font-family: var(--serif); font-size: 1.25rem; font-weight: 600; text-decoration: none; }
 .site-header .brand svg { width: 1.4rem; height: 1.4rem; }
+/* Auto, Light or Dark: three buttons in one pill, the chosen one raised. */
+.theme-switch { display: inline-flex; gap: 2px; margin: 0 0 0 0.5rem; padding: 2px; border-radius: 999px; background: var(--surface-2); }
+.theme-switch button { font: inherit; font-size: 0.75rem; line-height: 1.2; padding: 0.25rem 0.7rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.theme-switch button:hover { color: var(--text); }
+.theme-switch button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); }
+@media (max-width: 40rem) {
+  .theme-switch { margin-left: 0; }
+  .theme-switch button { padding: 0.4rem 0.85rem; }
+}
 
 /* ---- the Sync now box, beside the page title ---- */
 .page-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: flex-start; justify-content: space-between; }

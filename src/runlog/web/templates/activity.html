@@ -10,10 +10,13 @@
   {% set address = "/activities/" ~ view.id ~ "/charts/" ~ chart.kind %}
   {# Pointing at the picture names the point under the pointer: chart-hover.js fetches the numbers
      from data-hover the first time. Without the script the picture is just a picture. #}
+  {# With a chosen theme the picture is that theme's. With none (Auto) the browser picks, from the
+     device's setting. #}
+  {% set chosen = theme_for(request) %}
   <div class="chart-wrap" data-hover="{{ address }}.json">
     <picture class="chart">
-      <source media="(prefers-color-scheme: dark)" srcset="{{ address }}.svg?theme=dark">
-      <img src="{{ address }}.svg?theme=light" width="{{ chart.width }}" height="{{ chart.height }}" alt="{{ chart.alt }}">
+      {% if not chosen %}<source media="(prefers-color-scheme: dark)" srcset="{{ address }}.svg?theme=dark">{% endif %}
+      <img src="{{ address }}.svg?theme={{ chosen or 'light' }}" width="{{ chart.width }}" height="{{ chart.height }}" alt="{{ chart.alt }}">
     </picture>
   </div>
   {% if chart.note %}<p class="hint">{{ chart.note }}</p>{% endif %}

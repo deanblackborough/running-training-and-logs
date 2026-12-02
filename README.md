@@ -95,6 +95,10 @@ to add your notes.
   A run that still needs notes says so.
 * **Totals.** The tiles and the weeks, months and Easy tables, with every figure behind them: the
   last weeks, months and years, and how the time split between the zones.
+* **Light or dark.** The switch at the right of the menu is *Auto*, *Light* or *Dark*. Auto follows
+  your device's own setting, as the app always did; Light and Dark override it, on every page and
+  in the charts, and are kept for a year in a cookie on this browser (so each browser or device has
+  its own choice). Choosing Auto forgets it.
 * **Types.** Under *Types* you decide what you rate and note (feel, effort, back, Achilles and so
   on). Add one without touching any code.
 * **Settings.** Your heart rate numbers (Garmin fills them in; anything you type is kept), and

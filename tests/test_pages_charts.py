@@ -255,3 +255,29 @@ def test_the_diary_loads_the_hover_script_and_its_dots_keep_their_titles_for_no_
     page = client.get("/").text
     assert '<script src="/static/chart-hover.js" defer></script>' in page
     assert re.search(r'<a href="/activities/1" title="[^"]+" aria-label="[^"]+">', page)
+
+
+# ---------------------------------------------------------------- the chosen theme
+
+
+@pytest.mark.parametrize("choice", ["light", "dark"])
+def test_with_a_chosen_theme_the_charts_are_that_themes_pictures_whatever_the_device_says(
+    client, conn, settings, choice
+):
+    add_run(conn, 1, "2026-11-10")
+    save_file(settings, 1, RATES, speed=3.0)
+    client.cookies.set("theme", choice)
+    for picture in pictures_of(client.get("/activities/1").text):
+        assert "<source" not in picture and "prefers-color-scheme" not in picture
+        assert (
+            f".svg?theme={choice}" in picture
+            and f".svg?theme={'dark' if choice == 'light' else 'light'}" not in picture
+        )
+
+
+def test_with_no_choice_the_browser_still_picks_the_picture_from_the_device(client, conn, settings):
+    add_run(conn, 1, "2026-11-10")
+    save_file(settings, 1, RATES, speed=3.0)
+    for picture in pictures_of(client.get("/activities/1").text):
+        assert 'media="(prefers-color-scheme: dark)"' in picture and "theme=dark" in picture
+        assert "theme=light" in picture

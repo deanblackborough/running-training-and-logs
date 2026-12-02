@@ -1,5 +1,6 @@
 """The pages. Each one reads the database through the modules in runlog/, and fills a template."""
 
+import re
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -7,7 +8,7 @@ from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -111,6 +112,56 @@ def notices_for(request: Request) -> list[notices.Notice]:
 
 
 TEMPLATES.env.globals["notices_for"] = notices_for
+
+# The colour theme is a choice kept in a cookie: "light" or "dark". With no cookie (the default,
+# "Auto") the page follows the device's own setting. The server reads it, rather than a script in
+# the browser, so the first paint already has the right colours and the charts can be the right
+# pictures: the page's security policy allows no inline script, and a script in a file would run
+# after the first paint.
+THEME_COOKIE = "theme"
+THEME_CHOICES = ("light", "dark")
+ONE_YEAR_S = 365 * 24 * 3600
+
+
+def theme_for(request: Request) -> str | None:
+    """ "light" or "dark" when the reader has chosen one; None for Auto. Anything else is Auto."""
+    choice = request.cookies.get(THEME_COOKIE)
+    return choice if choice in THEME_CHOICES else None
+
+
+TEMPLATES.env.globals["theme_for"] = theme_for
+
+# What the app's own addresses are made of. The switch carries the current address so that
+# choosing a theme comes back to the same page, and an address with anything else in it (what
+# someone typed into a bad date, a path that doesn't exist) is not copied into the page: it goes
+# back to the home page instead, as with every other place that refuses to echo what was typed.
+_PLAIN_PATH = re.compile(r"/[A-Za-z0-9/_.-]*")
+_PLAIN_QUERY = re.compile(r"[A-Za-z0-9=&:._-]*")
+
+
+def return_address(request: Request) -> str:
+    """This page's address, for the theme switch to come back to; "/" if it isn't a plain one."""
+    path, query = request.url.path, request.url.query
+    if not _PLAIN_PATH.fullmatch(path):
+        return "/"
+    return path + (f"?{query}" if query and _PLAIN_QUERY.fullmatch(query) else "")
+
+
+TEMPLATES.env.globals["return_address"] = return_address
+
+
+def checked_next(text: str) -> str:
+    """Where to go back to after choosing a theme: a path on this app, or the home page.
+
+    Never another site, however the address is written. A browser reads a second slash, or a
+    backslash after the first, as the start of another host, so only a plain path (and its query)
+    is let through.
+    """
+    parts = urlsplit(text)
+    odd = text.startswith(("//", "/" + chr(92))) or any(ord(letter) < 32 for letter in text)
+    if parts.scheme or parts.netloc or not text.startswith("/") or odd:
+        return "/"
+    return parts.path + (f"?{parts.query}" if parts.query else "")
 
 
 def is_htmx(request: Request) -> bool:
@@ -268,6 +319,24 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 "activity_query": f"?from={first.isoformat()}&to={last.isoformat()}",
             },
         )
+
+    # ------------------------------------------------------------ the colour theme
+
+    @app.post("/theme")
+    async def choose_theme(request: Request) -> Response:
+        """Keep the reader's choice of Light, Dark or Auto, and go back to the page they were on."""
+        form = await request.form()
+        choice = str(form.get("theme", ""))
+        if choice not in (*THEME_CHOICES, "auto"):
+            raise HTTPException(status_code=400, detail="Choose Auto, Light or Dark.")
+        response = RedirectResponse(checked_next(str(form.get("next", "/"))), status_code=303)
+        if choice == "auto":
+            response.delete_cookie(THEME_COOKIE, path="/")
+        else:
+            response.set_cookie(
+                THEME_COOKIE, choice, max_age=ONE_YEAR_S, path="/", samesite="lax", httponly=True
+            )
+        return response
 
     # ------------------------------------------------------------ sync now
 

@@ -1,5 +1,8 @@
+{#- The reader's choice of Light or Dark (a cookie, read by theme_for). With none, the page follows the device. -#}
+{%- set theme = theme_for(request) -%}
+{%- set here = return_address(request) -%}
 <!doctype html>
-<html lang="en">
+<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -20,6 +23,13 @@
       <a href="/export"{% if nav == "export" %} aria-current="page"{% endif %}>Export</a>
       <a href="/types"{% if nav == "types" %} aria-current="page"{% endif %}>Types</a>
       <a href="/settings"{% if nav == "settings" %} aria-current="page"{% endif %}>Settings</a>
+      {# Auto follows the device. Each button posts to /theme, which keeps the choice and comes back here. #}
+      <form class="theme-switch" method="post" action="/theme" role="group" aria-label="Colour theme">
+        <input type="hidden" name="next" value="{{ here }}">
+        {% for value, label, hint in (("auto", "Auto", "Follow this device's light or dark setting"), ("light", "Light", "Always light"), ("dark", "Dark", "Always dark")) %}
+          <button type="submit" name="theme" value="{{ value }}" title="{{ hint }}" aria-pressed="{{ 'true' if (theme or 'auto') == value else 'false' }}">{{ label }}</button>
+        {% endfor %}
+      </form>
     </nav>
   </header>
   <main{% block main_class %}{% endblock %}>
