@@ -239,6 +239,7 @@ Set these in `.env`. All are optional except the key.
 | `RUNLOG_BACKUP_COPY_DIR` | Without Docker: the same, as a path on this machine | none |
 | `RUNLOG_GARMIN_THROTTLE_SECONDS` | The pause between requests to Garmin, 0 to 60 | `1` |
 | `RUNLOG_ALLOWED_HOSTS` | The host names the app answers to | `localhost,127.0.0.1` |
+| `RUNLOG_UID`, `RUNLOG_GID` | Docker on Linux or a NAS: the user and group that own `data/` (`id -u`, `id -g`) | `1000` |
 | `RUNLOG_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR` | `INFO` |
 
 ## All the commands
@@ -264,6 +265,11 @@ Run them as `docker compose run --rm app runlog <command>`.
 
 * **Nothing loads at 127.0.0.1:8000.** Is Docker running? `docker compose ps` should say healthy.
   The app only syncs and backs up while it is running, and catches up when it starts again.
+* **"The data folder is not writable."** The app runs as user 1000 unless you say otherwise, and
+  on Linux or a NAS `data/` is usually owned by someone else. Put that owner's ids in `.env`
+  (`RUNLOG_UID=` from `id -u`, `RUNLOG_GID=` from `id -g`, run as the owner), then
+  `docker compose up -d`. If you use a second backup folder, it needs the same owner. Don't
+  `chmod 777` the folder: your health data would then be readable by everyone on the machine.
 * **"The database needs updating."** Run `docker compose run --rm app runlog init-db`. Back up first
   if you are not sure.
 * **"The last sync failed."** The notice says why. A refused key means a new key (above). Anything

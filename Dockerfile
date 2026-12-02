@@ -27,9 +27,13 @@ RUN uv sync --locked --no-dev
 # Run as a normal user, not root. /data is where Compose mounts ./data from the host.
 # Secrets are never copied in: .env and data/ are excluded by .dockerignore, and Compose
 # passes .env to the container as environment variables when it starts.
+# Compose overrides the user (RUNLOG_UID and RUNLOG_GID in .env), so that the app can write to a
+# ./data folder owned by someone other than 1000. That user has no home folder, so matplotlib's
+# font cache goes to /tmp, which every user can write.
 RUN useradd --create-home --uid 1000 runlog \
     && mkdir /data \
     && chown runlog /data
+ENV MPLCONFIGDIR=/tmp/matplotlib
 USER runlog
 
 EXPOSE 8000

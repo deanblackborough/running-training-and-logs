@@ -5,7 +5,9 @@ More commands arrive with later milestones.
 
 import argparse
 import logging
+import os
 import sys
+import tempfile
 from collections.abc import Sequence
 from contextlib import closing
 from datetime import date
@@ -43,9 +45,34 @@ def history_months(text: str) -> int:
     return int(text)
 
 
+def data_dir_problem(folder: Path) -> str | None:
+    """Why the app can't write to its data folder, in words, or None when it can.
+
+    In Docker this is the usual first-run failure on Linux or a NAS: the folder belongs to someone
+    other than the user the container runs as, and SQLite then says only "unable to open database
+    file". The message names the real fix, so nobody reaches for chmod 777. It tries a real file
+    rather than asking the permission bits, which ACLs and read-only mounts can contradict.
+    """
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=folder, prefix=".write-test-"):
+            pass
+    except OSError as error:
+        who = f" (user id {os.getuid()})" if hasattr(os, "getuid") else ""
+        return (
+            f"The data folder {folder} is not writable by this process{who}: {error.strerror}. "
+            "In Docker, set RUNLOG_UID and RUNLOG_GID in .env to the user and group that own the "
+            "data folder (`id -u` and `id -g` print yours), then start again. Do not make the "
+            "folder writable by everyone."
+        )
+    return None
+
+
 def cmd_init_db(settings: Settings, args: argparse.Namespace) -> int:
     """Create the database if it doesn't exist and apply any new migrations. Safe to repeat."""
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    if problem := data_dir_problem(settings.data_dir):
+        print(problem, file=sys.stderr)
+        return 1
     try:
         with closing(connect(settings.db_path)) as conn:
             applied = migrate(conn)
@@ -68,6 +95,9 @@ def cmd_serve(settings: Settings, args: argparse.Namespace) -> int:
 
     from runlog.web.app import create_app
 
+    if problem := data_dir_problem(settings.data_dir):
+        print(problem, file=sys.stderr)
+        return 1
     log.info("Serving on http://%s:%s", args.host, args.port)
     uvicorn.run(
         create_app(settings, schedule=True),

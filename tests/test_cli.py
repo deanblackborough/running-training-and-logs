@@ -1,8 +1,10 @@
+import os
+
 import pytest
 
 from fakes import FakeSource, fake_open_source, make_activity, make_full_summary
 from fit_factory import lap, make_fit_zip
-from runlog.cli import main
+from runlog.cli import data_dir_problem, main
 from runlog.garmin import GarminAuthError
 from runlog.raw_store import RawStore
 
@@ -28,6 +30,43 @@ def test_init_db_can_be_repeated(data_dir, capsys):
     capsys.readouterr()
     assert main(["init-db"]) == 0
     assert "already up to date" in capsys.readouterr().out
+
+
+not_root = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write anywhere"
+)
+
+
+@pytest.fixture
+def read_only_data_dir(data_dir):
+    """A data folder the app may not write to, as when it belongs to another user."""
+    data_dir.mkdir()
+    data_dir.chmod(0o555)
+    yield data_dir
+    data_dir.chmod(0o755)  # so pytest can clean the folder up
+
+
+def test_a_writable_data_folder_has_no_problem_and_is_left_clean(tmp_path):
+    folder = tmp_path / "new" / "data"
+    assert data_dir_problem(folder) is None
+    assert folder.is_dir()  # made when it was missing, like init-db always did
+    assert list(folder.iterdir()) == []  # the write test left nothing behind
+
+
+@not_root
+def test_init_db_names_the_real_fix_for_a_data_folder_it_cannot_write(read_only_data_dir, capsys):
+    assert main(["init-db"]) == 1
+    message = capsys.readouterr().err
+    assert "not writable" in message
+    assert "RUNLOG_UID" in message and "RUNLOG_GID" in message
+    assert "Traceback" not in message
+    assert not (read_only_data_dir / "runlog.db").exists()
+
+
+@not_root
+def test_serve_refuses_to_start_on_a_data_folder_it_cannot_write(read_only_data_dir, capsys):
+    assert main(["serve"]) == 1  # returns before any server is started
+    assert "RUNLOG_UID" in capsys.readouterr().err
 
 
 def test_a_settings_problem_stops_the_command_with_a_message(data_dir, monkeypatch, capsys):

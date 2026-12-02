@@ -13,6 +13,10 @@ services:
       - path: .env
         # A fresh clone has no .env yet. init-db and the placeholder page don't need one.
         required: false
+    # Who the app runs as. It must own ./data (and the second backup folder, if you set one). On
+    # Docker Desktop (a Mac) 1000 just works. On Linux or a NAS, set RUNLOG_UID and RUNLOG_GID in
+    # .env to the owner of ./data (`id -u` and `id -g`), and never make the folder world-writable.
+    user: "${RUNLOG_UID:-1000}:${RUNLOG_GID:-1000}"
     environment:
       RUNLOG_DATA_DIR: /data
       # A second place for the backups, with a copy of data/raw/, is on when RUNLOG_BACKUP_COPY_HOST_DIR
