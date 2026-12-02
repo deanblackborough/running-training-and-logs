@@ -2,7 +2,7 @@
 .idea/
 .DS_Store
 
-# Secrets: never commit (the repo may go public, see D14 in docs/PLAN.md)
+# Secrets: never commit (this repo is meant to be public)
 .env
 .env.*
 !.env.example

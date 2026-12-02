@@ -118,7 +118,7 @@ def test_other_files_in_the_folder_are_ignored(tmp_path):
 
 def test_foreign_keys_are_on_and_the_journal_is_not_wal(conn):
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-    # WAL can misbehave on a Docker bind mount, so we keep the default (see docs/PLAN.md).
+    # WAL can misbehave on a Docker bind mount, so we keep the default.
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
 
 

@@ -11,8 +11,6 @@ data/
 *.tar
 
 # Not needed in the image
-docs/
-spikes/
 tests/
 .git
 .idea

@@ -29,5 +29,5 @@ def connect(db_path: Path) -> sqlite3.Connection:
     # SQLite ignores foreign keys unless you ask for them on every connection.
     conn.execute("PRAGMA foreign_keys = ON")
     # We deliberately keep SQLite's default journal mode. WAL mode can misbehave when the
-    # database sits on a Docker bind mount (see "SQLite caveat" in docs/PLAN.md).
+    # database sits on a Docker bind mount.
     return conn

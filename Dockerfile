@@ -1,4 +1,4 @@
-# One image for the whole app. See docs/PLAN.md (Stack).
+# One image for the whole app.
 FROM python:3.12-slim
 
 # uv installs the locked dependencies. The version is pinned so builds are repeatable.

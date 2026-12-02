@@ -1,4 +1,4 @@
--- Initial schema. The design is in docs/PLAN.md, section 4 (data model).
+-- Initial schema.
 --
 -- Conventions:
 --   * Dates and times are ISO 8601 text. Timestamps we write ourselves are UTC, like

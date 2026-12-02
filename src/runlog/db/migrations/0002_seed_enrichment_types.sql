@@ -1,4 +1,4 @@
--- The starting enrichment types (docs/PLAN.md, section 4). These are proposals: change them from
+-- The starting enrichment types. These are proposals: change them from
 -- the "manage types" page later (milestone M4), or add a new numbered migration. Don't edit
 -- this file once it has been applied.
 INSERT INTO enrichment_types

@@ -33,8 +33,6 @@ testpaths = ["tests"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
-# spikes/ is throwaway exploration code (see docs/PLAN.md, Phase 0), not part of the app.
-extend-exclude = ["spikes"]
 
 [tool.ruff.lint]
 # E/F: pyflakes and pycodestyle basics, I: import order, B: likely bugs, UP: modern syntax

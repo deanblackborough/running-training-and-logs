@@ -1,4 +1,4 @@
-# Run locally with Docker Compose. See docs/PLAN.md (Stack).
+# Run locally with Docker Compose.
 #
 #   docker compose run --rm app runlog init-db     create or update data/runlog.db
 #   docker compose up -d                           serve the app at http://127.0.0.1:8000

@@ -4,11 +4,11 @@ A personal running log. It pulls your runs from Garmin, lets you add your own no
 each one, keeps all of it in a database that is yours, and gives you a pack to paste into Claude to
 get an analysis or a training plan. Claude is not part of the app: you paste the pack in yourself.
 
-Everything runs on your own computer, in Docker, and nothing leaves it unless you copy it out.
-There is no login, because the app only answers to your own machine (`127.0.0.1`). Your health data
-and notes are in `data/`, and your Garmin key is in `.env`. Git ignores both. Never commit either.
-
-The plan, the decisions behind it and the finished milestones are in [docs/PLAN.md](docs/PLAN.md).
+Everything runs on hardware you own, in Docker (your computer, or a NAS), and nothing leaves it
+unless you copy it out. There is no login: the app answers only on `127.0.0.1` of the machine that
+runs Docker. To reach it from your other devices, put that machine on a
+[Tailscale](https://tailscale.com) network (see below). Your health data and notes are in `data/`,
+and your Garmin key is in `.env`. Git ignores both. Never commit either.
 
 ## What you need
 
@@ -379,7 +379,7 @@ Run them as `docker compose run --rm app runlog <command>`.
 
 ```bash
 uv sync                      # installs Python 3.12 and everything, in .venv
-uv run pytest                # the tests, which take a few seconds
+uv run pytest                # the tests, which take about 20 seconds
 uv run ruff check . && uv run ruff format --check .
 uv run --env-file .env runlog export --last 2      # any command, outside Docker
 ```
