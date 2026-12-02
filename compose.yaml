@@ -4,7 +4,8 @@
 #   docker compose up -d                           serve the app at http://127.0.0.1:8000
 #   docker compose down                            stop it
 #
-# The README has the whole setup, the backups and what to do when the Garmin key runs out.
+# The README has the whole setup, the backups and what to do when the Garmin key runs out. For an
+# x86-64 NAS built from an Apple silicon Mac, see "Putting it on a Synology NAS" there.
 services:
   app:
     build: .

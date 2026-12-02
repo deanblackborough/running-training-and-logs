@@ -226,6 +226,39 @@ If a sync fails with "Garmin refused the key", the key has expired or been remov
 The wrapper keeps a 24-hour token in `data/bearer-token.json`. It is a credential too, and it is
 in `data/`, which git ignores.
 
+## Putting it on a Synology NAS
+
+A DS423+ has an Intel (x86-64) processor, and a Mac with Apple silicon builds arm64 images by
+default. An arm64 image does not run on the NAS (the container stops at once with "exec format
+error"), so the image has to be made for x86-64. There are two ways, and the app is the same either
+way. On DSM, Docker commands need `sudo`.
+
+**Build it on the NAS.** The simplest. Put the project folder on the NAS (outside any shared
+folder, see below) and follow "Set it up" from step 1 over SSH. `docker compose build` builds for
+the machine it runs on, so the image comes out right.
+
+**Build it on the Mac and copy it over.** The NAS then needs only `compose.yaml` and `.env`, not
+the source. On the Mac:
+
+```bash
+docker buildx build --platform linux/amd64 --provenance=false -t runlog --output type=docker,dest=runlog-nas.tar .
+```
+
+That writes the image to `runlog-nas.tar` and leaves the Mac's own `runlog` image alone. Docker
+Desktop builds the x86-64 image by emulation, so it is slower than your usual build. Copy the file
+to the NAS, next to `compose.yaml`, and there:
+
+```bash
+docker load -i runlog-nas.tar
+docker image inspect runlog --format '{{.Architecture}}'   # must say amd64
+docker compose run --rm app runlog init-db
+docker compose up -d
+```
+
+Without `--build`, Compose uses the image you loaded. To update, build and copy a new file and run
+`docker load` and `docker compose up -d` again. Don't run `docker compose build` there: it needs
+the source.
+
 ## Keeping your data private
 
 The app has no login, so who can read the files matters. `.env` holds your Garmin key, and `data/`

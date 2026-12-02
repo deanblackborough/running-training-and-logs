@@ -21,6 +21,9 @@ data/
 *.zip
 !tests/fixtures/**/*.fit
 
+# Image files made for the NAS (see "Putting it on a Synology NAS" in the README)
+*.tar
+
 # Python
 .venv/
 __pycache__/

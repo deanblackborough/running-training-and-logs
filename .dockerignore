@@ -8,6 +8,7 @@ data/
 *.gpx
 *.tcx
 *.zip
+*.tar
 
 # Not needed in the image
 docs/
