@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% set bare = true %}
+{% block title %}Set a password · runlog{% endblock %}
+{% block main_class %} class="narrow"{% endblock %}
+{% block content %}
+  <h1>Set a password first</h1>
+  <p>runlog is guarded by one password, and none has been set yet, so nothing is shown. Set it where
+     the app runs, with
+     <code>docker compose run --rm app runlog set-password</code>
+     (it asks twice and needs at least 16 characters), then reload this page.</p>
+  <p class="hint">The password is not set from this page on purpose: a form that works before there is
+     a password would let whoever got here first claim the app.</p>
+{% endblock %}

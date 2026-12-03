@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from runlog.config import Settings, load_settings
 from runlog.sync.schedule import Scheduler
+from runlog.web.gate import add_gate
 from runlog.web.pages import TEMPLATES, register_pages
 from runlog.web.security import add_security
 
@@ -44,6 +45,13 @@ def create_app(settings: Settings | None = None, *, schedule: bool = False) -> F
     )
     app.state.settings = settings  # the notices at the top of every page read it
 
+    # The three layers below wrap one another, and the one added last is the outermost, so a request
+    # meets them in this order: the origin check, the Host check, then the login gate.
+    #
+    # The login gate: every page needs the signed cookie that /login hands out. It is added first
+    # so that it sits inside the two checks: a cross-site POST or a look-alike hostname never
+    # reaches even the login form.
+    add_gate(app, settings)
     # Only answer requests addressed to localhost. This stops a web page open in another browser
     # tab from reaching the app through a look-alike hostname (DNS rebinding).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))

@@ -56,6 +56,18 @@ def is_same_origin(
     return parts.scheme == scheme and parts.netloc.lower() == headers.get("host", "").lower()
 
 
+def is_https(request: Request) -> bool:
+    """Is the browser talking to this app over https? For the `Secure` flag on a cookie.
+
+    Behind a proxy that adds https (`tailscale serve`) the app itself sees plain http, but the
+    browser's Origin header, which the origin check has already vetted, says https. A browser
+    sends Origin on every POST, and cookies are only ever set in answer to one.
+    """
+    return request.url.scheme == "https" or request.headers.get("origin", "").lower().startswith(
+        "https://"
+    )
+
+
 def add_security(app: FastAPI, trusted_origins: Collection[str] = ()) -> None:
     """Refuse cross-origin changes, and add the security headers to every response."""
 

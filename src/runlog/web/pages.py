@@ -45,6 +45,7 @@ from runlog.garmin.fit import FitError, Recording, fit_from_zip, read_recording
 from runlog.raw_store import RawStore
 from runlog.sync import background, runner
 from runlog.sync.parse import apply_heart_rate_zones
+from runlog.web.security import is_https
 
 TEMPLATES = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
@@ -330,11 +331,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         if choice not in (*THEME_CHOICES, "auto"):
             raise HTTPException(status_code=400, detail="Choose Auto, Light or Dark.")
         response = RedirectResponse(checked_next(str(form.get("next", "/"))), status_code=303)
-        # Behind a proxy that adds https (tailscale serve) the app itself sees plain http, but the
-        # browser's Origin, which the origin check has already vetted, says https.
-        secure = request.url.scheme == "https" or (
-            request.headers.get("origin", "").lower().startswith("https://")
-        )
+        secure = is_https(request)
         if choice == "auto":
             response.delete_cookie(THEME_COOKIE, path="/", secure=secure)
         else:

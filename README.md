@@ -5,8 +5,8 @@ each one, keeps all of it in a database that is yours, and gives you a pack to p
 get an analysis or a training plan. Claude is not part of the app: you paste the pack in yourself.
 
 Everything runs on hardware you own, in Docker (your computer, or a NAS), and nothing leaves it
-unless you copy it out. There is no login: the app answers only on `127.0.0.1` of the machine that
-runs Docker. To reach it from your other devices, put that machine on a
+unless you copy it out. One password guards every page, and the app answers only on `127.0.0.1` of
+the machine that runs Docker. To reach it from your other devices, put that machine on a
 [Tailscale](https://tailscale.com) network (see below). Your health data and notes are in `data/`,
 and your Garmin key is in `.env`. Git ignores both. Never commit either.
 
@@ -43,12 +43,19 @@ TZ=Europe/London
 `TZ` is your own time zone: it makes "today" and the daily times match your local dates. With the
 expiry date set, the app warns you on every page for the last 14 days before the key runs out.
 
-**3. Build it and make the database.**
+**3. Build it, make the database and set the password.**
 
 ```bash
 docker compose build
 docker compose run --rm app runlog init-db
+docker compose run --rm app runlog set-password
 ```
+
+`set-password` asks twice and shows nothing as you type. It needs at least 16 characters, and a few
+unrelated words make a good one. Only a hash of it is kept, in the database, so your backups carry
+it. There is no setting that turns the login off, and until a password is set the app shows one
+page that says how to set it and nothing else. Run `set-password` again to change it, or if you
+forget it: that logs every browser out.
 
 **4. Start it.**
 
@@ -134,6 +141,10 @@ docker compose build
 docker compose run --rm app runlog init-db
 docker compose up -d --build
 ```
+
+If you are updating from a version that had no login, also run
+`docker compose run --rm app runlog set-password` once, after `init-db`. Until you do, the app shows
+a "Set a password first" page.
 
 `init-db` applies any new database changes, and is safe to run when there are none. Build first:
 `docker compose run` uses the image that exists, so a stale image would run the old code. Until
@@ -252,6 +263,7 @@ to the NAS, next to `compose.yaml`, and there:
 docker load -i runlog-nas.tar
 docker image inspect runlog --format '{{.Architecture}}'   # must say amd64
 docker compose run --rm app runlog init-db
+docker compose run --rm app runlog set-password
 docker compose up -d
 ```
 
@@ -261,9 +273,9 @@ the source.
 
 ## Keeping your data private
 
-The app has no login, so who can read the files matters. `.env` holds your Garmin key, and `data/`
-holds your runs, notes, health background and GPS tracks (and so does the second backup folder, if
-you set one).
+The password stops other people at the web page, not at the files, so who can read the files
+matters. `.env` holds your Garmin key, and `data/` holds your runs, notes, health background, GPS
+tracks and the password's hash (and so does the second backup folder, if you set one).
 
 * Make both readable by you alone: `chmod 600 .env` and `chmod -R go-rwx data` (the setup steps
   above do it for a new install). A folder the app makes itself is already private. One that
@@ -280,11 +292,13 @@ you set one).
 
 ## Using it from your phone or another computer (Tailscale)
 
-The app has no login. It answers only to the machine that runs Docker (`127.0.0.1:8000`), and the
-port mapping must stay that way. To use it from other devices, put the machine on a
-[Tailscale](https://tailscale.com) network and let Tailscale publish the app to your own devices.
-Traffic is encrypted, only devices signed in to your tailnet (and allowed by its access rules) can
-connect, and nothing is opened on your local network or the internet.
+The app asks for its password on every page, and it answers only to the machine that runs Docker
+(`127.0.0.1:8000`): the port mapping must stay that way. To use it from other devices, put the
+machine on a [Tailscale](https://tailscale.com) network and let Tailscale publish the app to your
+own devices. Traffic is encrypted, only devices signed in to your tailnet (and allowed by its access
+rules) can connect, and nothing is opened on your local network or the internet. Tailscale is the
+first layer and the password the second: a device that is on your tailnet still sees only a login
+form.
 
 1. Install Tailscale on the machine that runs Docker. On a Synology NAS, install the package from
    [pkgs.tailscale.com](https://pkgs.tailscale.com), not the older one in Package Center.
@@ -347,6 +361,7 @@ Run them as `docker compose run --rm app runlog <command>`.
 | `fetch`, `parse` | The two halves of a sync, on their own |
 | `backup` | Back up now, to `data/backups/` and the second folder |
 | `restore --from PLACE` | Fill an empty data folder from a backup |
+| `set-password` | Set or change the password that guards the app. Logs every browser out. `--stdin` reads it from a line of input, for scripts |
 | `export` | The pack for Claude. `--last N`, `--weeks N`, `--since DATE`, `--history`, `--prompt`, `--max-chars`, `--format json` |
 | `export-data` | The dashboard tables as CSV, JSON or Markdown |
 | `serve` | Run the app (what the container does) |
@@ -364,6 +379,16 @@ Run them as `docker compose run --rm app runlog <command>`.
   `chmod 777` the folder: your health data would then be readable by everyone on the machine.
 * **"The database needs updating."** Run `docker compose run --rm app runlog init-db`. Back up first
   if you are not sure.
+* **"Set a password first."** No password has been set yet. Run
+  `docker compose run --rm app runlog set-password`, then reload the page. The page can't set it
+  for you: a form that works before there is a password would let whoever got there first claim the
+  app.
+* **I forgot the password.** Run `docker compose run --rm app runlog set-password` again. It needs
+  shell access to the machine, which is the same access that already reaches your data.
+* **"Too many wrong passwords."** Five wrong passwords in a minute pause logins for a minute, for
+  everyone, because behind Tailscale every request seems to come from the same address. Wait a
+  minute. Pressing Log out only forgets the login in that browser: a copied login cookie works
+  until it runs out (30 days) or you set a new password.
 * **"The last sync failed."** The notice says why. A refused key means a new key (above). Anything
   else is tried again by itself half an hour later, up to four times.
 * **A different port.** The app is only published on `127.0.0.1:8000`. Never change that to

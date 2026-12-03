@@ -89,6 +89,52 @@ def cmd_init_db(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def read_new_password(from_stdin: bool) -> str | None:
+    """The new password, typed twice at the terminal (nothing is shown), or read from stdin.
+
+    None means the two did not match, or none was given: the reason has been printed.
+    """
+    if from_stdin:
+        # One line, minus its line ending and nothing else: spaces are part of a passphrase.
+        password = sys.stdin.readline().rstrip("\r\n")
+    else:
+        import getpass
+
+        password = getpass.getpass("New password: ")
+        if password != getpass.getpass("Same password again: "):
+            print("The two passwords were not the same. Nothing was changed.", file=sys.stderr)
+            return None
+    return password
+
+
+def cmd_set_password(settings: Settings, args: argparse.Namespace) -> int:
+    """Set the one password that guards the web app, or change it.
+
+    It keeps only a hash, in the database, and starts a new cookie-signing key, so every browser
+    that was logged in is logged out. The running app notices at once: no restart is needed.
+    """
+    from runlog import auth_store
+    from runlog.db import pending_versions
+
+    if not settings.db_path.exists():
+        print("There is no database yet. Run `runlog init-db` first.", file=sys.stderr)
+        return 1
+    password = read_new_password(args.stdin)
+    if password is None:
+        return 2
+    try:
+        with closing(connect(settings.db_path)) as conn:
+            if pending_versions(conn):
+                print("The database needs updating. Run `runlog init-db` first.", file=sys.stderr)
+                return 1
+            auth_store.set_password(conn, password)
+    except ValueError as error:  # a password that is not allowed
+        print(f"{error} Nothing was changed.", file=sys.stderr)
+        return 2
+    print("The password is set. Every browser that was logged in has been logged out.")
+    return 0
+
+
 def cmd_serve(settings: Settings, args: argparse.Namespace) -> int:
     """Run the web app. One process only: it also holds the daily sync (milestone M7)."""
     # Imported here so the other commands start fast and don't need the web libraries.
@@ -602,6 +648,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--raw", metavar="FOLDER", help="a copy of data/raw/ to put back (if not in the folder)"
     )
     restore.set_defaults(func=cmd_restore)
+
+    set_password = commands.add_parser(
+        "set-password",
+        help="set or change the password that guards the web app",
+        description="Set or change the one password that guards the web app. It asks twice and "
+        "shows nothing as you type. Changing it logs every browser out.",
+    )
+    set_password.add_argument(
+        "--stdin",
+        action="store_true",
+        help="read the password from one line of standard input (for scripts)",
+    )
+    set_password.set_defaults(func=cmd_set_password)
 
     serve = commands.add_parser("serve", help="run the web app")
     serve.add_argument("--host", default="127.0.0.1", help="default 127.0.0.1 (this machine only)")

@@ -37,6 +37,16 @@ def isolate_from_real_data(monkeypatch, tmp_path_factory):
     root.setLevel(level)
 
 
+@pytest.fixture(autouse=True)
+def login_gate_off(monkeypatch):
+    """Switch the login gate off, so the many tests that are about something else need no login.
+
+    This is the only way to turn it off: there is no setting or environment variable for it.
+    test_login.py turns it back on, and checks that nothing is open when it is.
+    """
+    monkeypatch.setattr("runlog.web.gate.ENFORCED", False)
+
+
 @pytest.fixture
 def settings(tmp_path, monkeypatch) -> Settings:
     """Settings that point at a temporary data folder.

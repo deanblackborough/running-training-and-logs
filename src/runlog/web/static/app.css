@@ -116,10 +116,19 @@ small, .muted, .hint { color: var(--muted); }
 .theme-switch button { font: inherit; font-size: 0.75rem; line-height: 1.2; padding: 0.25rem 0.7rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
 .theme-switch button:hover { color: var(--text); }
 .theme-switch button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); }
+/* Log out sits beside the switch: quiet, so it is not pressed by accident. */
+.logout { margin: 0 0 0 0.25rem; }
+.logout button { font: inherit; font-size: 0.75rem; line-height: 1.2; padding: 0.25rem 0.7rem; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.logout button:hover { color: var(--text); border-color: var(--muted); }
 @media (max-width: 40rem) {
   .theme-switch { margin-left: 0; }
   .theme-switch button { padding: 0.4rem 0.85rem; }
+  .logout { margin-left: 0; }
+  .logout button { padding: 0.4rem 0.85rem; }
 }
+
+/* ---- the login form ---- */
+form.login { display: grid; gap: 1rem; max-width: 22rem; margin-top: 1rem; }
 
 /* ---- the Sync now box, beside the page title ---- */
 .page-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: flex-start; justify-content: space-between; }
@@ -258,7 +267,7 @@ tr.retired td { color: var(--muted); }
 .choice input:checked + span:hover { background: var(--accent); }
 .hint.watch { color: var(--ok); }
 
-input[type="text"], input[type="number"], input[type="date"], input:not([type]), select, textarea {
+input[type="text"], input[type="password"], input[type="number"], input[type="date"], input:not([type]), select, textarea {
   width: 100%; font: inherit; padding: 0.55rem 0.65rem; color: var(--text); background: var(--bg);
   border: 1px solid var(--border); border-radius: 10px;
 }

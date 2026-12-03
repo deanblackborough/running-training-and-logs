@@ -21,7 +21,7 @@ def test_init_db_creates_the_database(data_dir, capsys):
     assert main(["init-db"]) == 0
     assert (data_dir / "runlog.db").exists()
     output = capsys.readouterr().out
-    assert "Applied 10 migration(s)" in output
+    assert "Applied 11 migration(s)" in output
     assert str(data_dir / "runlog.db") in output
 
 
