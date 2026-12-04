@@ -1,0 +1,98 @@
+#!/bin/sh
+# Runs ON the NAS, as root, in the project folder: sudo sh scripts/nas-update.sh <commit>
+#
+# scripts/deploy-nas.sh (on your computer) sends the new files and then runs this. You can also
+# run it yourself after copying files across by hand. It is plain sh on purpose: DSM has no bash
+# you can count on.
+#
+# In order. It stops at the first thing that goes wrong (set -e), and says where:
+#   1. Waits (up to 2 minutes) for a running sync or backfill to finish, so it is not cut off.
+#   2. Backs up the database, using the app as it is now.
+#   3. Builds the new image.
+#   4. Brings the database up to date (init-db, which does nothing if it already is).
+#   5. Restarts the app on the new image.
+#   6. Waits (up to 90 seconds) for the app to say it is healthy.
+
+set -eu
+
+cd "$(dirname "$0")/.."
+COMMIT="${1:-unknown}"
+
+say() { printf '\n==> %s\n' "$*"; }
+fail() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
+
+[ -f compose.yaml ] || fail "there is no compose.yaml in $(pwd)"
+[ -f .env ] || fail "there is no .env in $(pwd)"
+
+# How many syncs are running right now: a number, or "unknown" if the app is stopped or can't say.
+running_syncs() {
+    if [ -z "$(docker compose ps -q app)" ]; then
+        echo unknown
+        return
+    fi
+    docker compose exec -T app python - <<'PY' 2> /dev/null || echo unknown
+import sqlite3
+
+db = sqlite3.connect("file:/data/runlog.db?mode=ro", uri=True)
+print(db.execute("SELECT count(*) FROM sync_runs WHERE status = 'running'").fetchone()[0])
+PY
+}
+
+say "Checking that no sync is running"
+waited=0
+while :; do
+    count=$(running_syncs)
+    if [ "$count" = 0 ]; then
+        break
+    fi
+    if [ "$count" = unknown ]; then
+        echo "Could not tell whether a sync is running (the app may be stopped). Carrying on."
+        break
+    fi
+    if [ "$waited" -ge 120 ]; then
+        fail "a sync or backfill is still running after 2 minutes. Nothing was changed. Run this again later."
+    fi
+    if [ $((waited % 30)) -eq 0 ]; then
+        echo "A sync is running. Waiting for it to finish (${waited}s so far)..."
+    fi
+    sleep 5
+    waited=$((waited + 5))
+done
+
+say "Backing up the database (with the app as it is now)"
+if [ -f data/runlog.db ]; then
+    docker compose run --rm app runlog backup
+else
+    echo "There is no database yet, so there is nothing to back up."
+fi
+
+say "Building the new image"
+docker compose build
+
+say "Bringing the database up to date"
+docker compose run --rm app runlog init-db
+
+say "Restarting the app on the new image"
+docker compose up -d
+
+say "Waiting for the app to be healthy"
+tries=0
+while :; do
+    cid=$(docker compose ps -q app)
+    state=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2> /dev/null || echo unknown)
+    if [ "$state" = healthy ]; then
+        break
+    fi
+    tries=$((tries + 1))
+    if [ "$tries" -ge 45 ]; then
+        docker compose logs --tail 30 app || true
+        fail "the app is '$state' after 90 seconds. Its last log lines are above. The new version is running; the backup from step 2 is in data/backups/."
+    fi
+    sleep 2
+done
+
+printf '%s\n' "$COMMIT" > .deployed-commit
+say "The app is healthy"
+docker compose ps
+echo "The NAS is running commit $COMMIT."
+echo "A restart syncs once by itself if the last sync was over half an hour ago."
