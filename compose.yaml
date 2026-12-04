@@ -11,10 +11,11 @@ services:
   app:
     build: .
     image: runlog
+    # The plain form on purpose. The `path:` and `required: false` form needs Compose 2.24, and
+    # Synology's Container Manager (DSM 7.2) ships 2.20. The cost: .env must exist before any
+    # `docker compose` command, which step 1 of the README creates (`cp .env.example .env`).
     env_file:
-      - path: .env
-        # A fresh clone has no .env yet. init-db and the placeholder page don't need one.
-        required: false
+      - .env
     # Who the app runs as. It must own ./data (and the second backup folder, if you set one). On
     # Docker Desktop (a Mac) 1000 just works. On Linux or a NAS, set RUNLOG_UID and RUNLOG_GID in
     # .env to the owner of ./data (`id -u` and `id -g`), and never make the folder world-writable.
