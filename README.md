@@ -10,6 +10,10 @@ the machine that runs Docker. To reach it from your other devices, put that mach
 [Tailscale](https://tailscale.com) network (see below). Your health data and notes are in `data/`,
 and your Garmin key is in `.env`. Git ignores both. Never commit either.
 
+This is an independent personal project. It is not affiliated with, endorsed by or supported by
+Garmin, and Garmin is a trademark of Garmin Ltd. or its subsidiaries. Each person uses their own
+Garmin Personal API key, for their own data, under the terms Garmin shows when the key is made.
+
 ![dashboard.png](dashboard.png)
 
 ## What you need
@@ -23,7 +27,7 @@ and your Garmin key is in `.env`. Git ignores both. Never commit either.
 **1. Get the code and your settings file.**
 
 ```bash
-git clone <this repository's address> running-training-and-logs
+git clone https://github.com/deanblackborough/running-training-and-logs.git
 cd running-training-and-logs
 cp .env.example .env
 chmod 600 .env       # your Garmin key is in it: only you should read it
@@ -194,7 +198,7 @@ only you can read.
 can't make things worse. To restore after a disk failure, or on a new computer:
 
 ```bash
-git clone <this repository's address> running-training-and-logs     # if it is a new computer
+git clone https://github.com/deanblackborough/running-training-and-logs.git     # if it is a new computer
 cd running-training-and-logs
 cp .env.example .env     # and put your key and RUNLOG_BACKUP_COPY_HOST_DIR back in
 chmod 600 .env
