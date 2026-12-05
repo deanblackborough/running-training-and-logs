@@ -123,17 +123,39 @@ to add your notes.
   have to plan around: start a line with a date (`2026-12-03`, or `2026-12-03 to 2026-12-05`) and
   it drops out of the pack once the date has passed, and a line with no date always goes in.
   All of it is stored in the database, not in a file, so it never ends up in git.
-* **Export.** The *Export* page builds the pack you paste into Claude: the last few runs, some
-  weeks, or everything since a date, optionally with months of earlier history as totals, and
-  optionally with a request in front (an analysis, or a training plan). Read it through before you
-  share it: your titles and notes appear exactly as you typed them. The same thing from the command
-  line:
+* **Export.** The *Export* page has three tabs, for three different jobs:
+
+  | Tab | What you get | Size | Use it when |
+  | --- | --- | --- | --- |
+  | **Single run** | One run and nothing around it: the watch's numbers, your ratings and notes, laps. | A few hundred characters | Claude already knows you and your training, and you only need to hand it a run. |
+  | **Training pack for Claude** | The runs you choose (the last few runs, some weeks, or everything since a date) plus what a reader with no context needs: your profile and limits, a guide to the figures, rolling totals and the last 14 days. | Around 10,000 characters even for one run | A new conversation, or when you want it to look at trends. |
+  | **Dashboard data** | The weekly, monthly and yearly tables as numbers. | Depends on the tables | A spreadsheet, or the long view without individual runs. |
+
+  Every option on the pack tab says what it adds, and a list under the pack shows how much space
+  each part takes (the guide to the figures is more than half of a short pack). The options are:
+
+  | Option | What it does |
+  | --- | --- |
+  | *Which runs* | The last N runs, the last N weeks, or everything since a date. Runs in the newest 12 weeks are shown in full, older ones as one line each. Other activities in the range are included so the load is complete. |
+  | *Earlier history* | One line of totals per month before the runs, for the long view. No individual runs. |
+  | *Request for Claude* | A ready-written request put in front of the data. `analysis` reviews your recent training and outlines the next two weeks. `plan` writes a training plan: fill in its `[brackets]`. |
+  | *Format* | Markdown reads best pasted into Claude. JSON is the same facts as structured data, for a script. |
+
+  Read what you export before you share it: your titles and notes appear exactly as you typed
+  them. Garmin's own names for your runs, GPS data and ids are never included. The same things
+  from the command line (`runlog export --help` explains every option):
 
   ```bash
+  docker compose run --rm app runlog export --run
+  docker compose run --rm app runlog export --run 2026-11-22
   docker compose run --rm app runlog export --last 2 --prompt analysis
   docker compose run --rm app runlog export --weeks 12 --history 12 --prompt plan
   docker compose run --rm app runlog export --weeks 12 --history all --max-chars 40000
   ```
+
+  `--run` takes `latest` (the default), a date, or a run's id (the number in its page address); a
+  run's page also has an *Export this run* link. It can't be combined with the options that only
+  a pack has (`--history`, `--detail-weeks`, `--max-chars`, `--prompt`).
 
   *Dashboard data* on the same page takes the weekly, monthly and yearly tables out as CSV, JSON or
   Markdown.
@@ -401,7 +423,7 @@ Run them as `docker compose run --rm app runlog <command>`.
 | `backup` | Back up now, to `data/backups/` and the second folder |
 | `restore --from PLACE` | Fill an empty data folder from a backup |
 | `set-password` | Set or change the password that guards the app. Logs every browser out. `--stdin` reads it from a line of input, for scripts |
-| `export` | The pack for Claude. `--last N`, `--weeks N`, `--since DATE`, `--history`, `--prompt`, `--max-chars`, `--format json` |
+| `export` | Text for Claude: `--run` is one run on its own, otherwise a pack (`--last N`, `--weeks N`, `--since DATE`, `--history`, `--prompt`, `--max-chars`). `--format json` for either |
 | `export-data` | The dashboard tables as CSV, JSON or Markdown |
 | `serve` | Run the app (what the container does) |
 
