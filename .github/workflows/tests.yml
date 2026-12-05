@@ -1,0 +1,53 @@
+# Lint and test on every push to main and on every pull request.
+#
+# It does what the README's Development section does, from a clean checkout: install exactly what
+# uv.lock says, then ruff and pytest. Nothing here needs a secret. The tests use made-up data in a
+# temporary folder and never talk to Garmin, so no .env, API key or database is involved.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # the "Run workflow" button, to test any branch on demand
+
+# The job only reads the code.
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request makes an older, still-running check pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The actions are pinned to a commit, so a moved tag can't change what runs here. The
+      # comment is the release that commit is. Dependabot can update both.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing later needs to push
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9" # the same uv the Dockerfile uses
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      # --locked fails if uv.lock is out of date with pyproject.toml, instead of quietly updating
+      # it. The Python version comes from .python-version (3.12).
+      - name: Install
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Formatting
+        run: uv run ruff format --check .
+
+      - name: Tests
+        run: uv run pytest
