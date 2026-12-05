@@ -43,6 +43,19 @@ MAX_WEEKS = 104
 MAX_RUNS = 500  # the most `last` can ask for: 104 weeks at 4 runs a week, rounded up
 MAX_HISTORY_MONTHS = 240  # twenty years: more than any history there will be
 DEFAULT_DETAIL_WEEKS = 12  # how many of the newest weeks are shown in full
+RECENT_RUNS_SHOWN = 30  # how many runs the single run page offers to choose from
+
+# What is read about each run, for a pack and for a single run alike. Named columns, never
+# SELECT *, so a field like Garmin's own name for the activity can't get in by accident.
+_RUN_COLUMNS = (
+    "garmin_activity_id, local_date, distance_m, duration_s, avg_hr, max_hr,"
+    " avg_cadence, elev_gain_m, aerobic_training_effect, anaerobic_training_effect,"
+    " training_load, training_effect_label, watch_feel, watch_rpe,"
+    " zone1_s, zone2_s, zone3_s, zone4_s, zone5_s,"
+    " below_zone1_s,"
+    " run_s, walk_s, stand_s, run_distance_m, walk_distance_m,"
+    f" {', '.join(BOUNDARY_COLUMNS)}"
+)
 
 # The leftover final lap of a run is left out when it is shorter than this: a few metres.
 MIN_LEFTOVER_LAP_M = 100
@@ -657,6 +670,31 @@ class Pack:
         return next((one for one in self.zone_sets if one.number == number), None)
 
 
+@dataclass
+class RunExport:
+    """One run on its own, with none of the pack's context: the export for an AI that has it.
+
+    It is the run's block of a pack and nothing else: no profile, reading guide, totals or days
+    around it.
+    """
+
+    generated_on: str
+    run: RunEntry
+    zone_set: ZoneSet | None  # the heart rate ranges this run had. None: none were saved
+    notes_types: list[str]  # the keys that count as notes, so the run can say what "notes" covers
+
+
+@dataclass
+class RunChoice:
+    """One run in the list to pick from."""
+
+    id: int  # the id in the run's page address. It is never put in an export
+    date: str
+    weekday: str
+    distance_km: float | None
+    duration: str
+
+
 def check_choice(
     *,
     today: date,
@@ -745,13 +783,7 @@ def build_pack(
         marks = ", ".join("?" for _ in run_ids) or "NULL"
         run_filter, run_args = f"garmin_activity_id IN ({marks})", tuple(run_ids)
     run_rows = conn.execute(
-        "SELECT garmin_activity_id, local_date, distance_m, duration_s, avg_hr, max_hr,"
-        " avg_cadence, elev_gain_m, aerobic_training_effect, anaerobic_training_effect,"
-        " training_load, training_effect_label, watch_feel, watch_rpe,"
-        " zone1_s, zone2_s, zone3_s, zone4_s, zone5_s,"
-        " below_zone1_s,"
-        " run_s, walk_s, stand_s, run_distance_m, walk_distance_m,"
-        f" {', '.join(BOUNDARY_COLUMNS)}"
+        f"SELECT {_RUN_COLUMNS}"
         f" FROM activities WHERE is_run = 1 AND {run_filter} ORDER BY start_time_utc",
         run_args,
     ).fetchall()
@@ -933,6 +965,114 @@ def build_pack(
             },
         ),
         daily=_day_by_day(conn, today=today),
+    )
+
+
+# ---------------------------------------------------------------- one run on its own
+
+
+def find_run(conn: sqlite3.Connection, which: str, *, today: date) -> int:
+    """The id of the run asked for: "latest", a date like 2026-11-22, or a run's id.
+
+    Raises ValueError, with a message for the person, when there is no such run or when a date
+    has more than one run on it.
+    """
+    which = which.strip()
+    if which.lower() == "latest":
+        found = conn.execute(
+            "SELECT garmin_activity_id FROM activities"
+            " WHERE is_run = 1 AND local_date <= ? ORDER BY start_time_utc DESC LIMIT 1",
+            (today.isoformat(),),
+        ).fetchone()
+        if found is None:
+            raise ValueError("There are no runs yet.")
+        return found["garmin_activity_id"]
+    if which.isdecimal() and len(which) <= 18:  # longer than any id, and too big for SQLite
+        found = conn.execute(
+            "SELECT garmin_activity_id FROM activities WHERE is_run = 1 AND garmin_activity_id = ?",
+            (int(which),),
+        ).fetchone()
+        if found is None:
+            raise ValueError(f"There is no run with the id {which}.")
+        return found["garmin_activity_id"]
+    try:
+        day = date.fromisoformat(which)
+    except ValueError:
+        raise ValueError(
+            "Say which run: latest, a date like 2026-11-22, or the id from a run's page address."
+        ) from None
+    on_the_day = conn.execute(
+        "SELECT garmin_activity_id, distance_m FROM activities"
+        " WHERE is_run = 1 AND local_date = ? ORDER BY start_time_utc",
+        (day.isoformat(),),
+    ).fetchall()
+    if not on_the_day:
+        raise ValueError(f"There is no run on {day.isoformat()}.")
+    if len(on_the_day) > 1:
+        runs = ", ".join(
+            f"{units.km(row['distance_m']) or '?'} km is {row['garmin_activity_id']}"
+            for row in on_the_day
+        )
+        raise ValueError(
+            f"There are {len(on_the_day)} runs on {day.isoformat()} ({runs}). Choose one by its id."
+        )
+    return on_the_day[0]["garmin_activity_id"]
+
+
+def recent_runs(
+    conn: sqlite3.Connection,
+    *,
+    today: date,
+    limit: int = RECENT_RUNS_SHOWN,
+    include: int | None = None,
+) -> list[RunChoice]:
+    """The newest runs, newest first, to pick one from. `include` adds a run if it is older."""
+    rows = conn.execute(
+        "SELECT garmin_activity_id, local_date, distance_m, duration_s FROM activities"
+        " WHERE is_run = 1 AND (garmin_activity_id = ? OR garmin_activity_id IN ("
+        "   SELECT garmin_activity_id FROM activities"
+        "   WHERE is_run = 1 AND local_date <= ? ORDER BY start_time_utc DESC LIMIT ?))"
+        " ORDER BY start_time_utc DESC",
+        (include, today.isoformat(), limit),
+    )
+    return [
+        RunChoice(
+            id=row["garmin_activity_id"],
+            date=row["local_date"],
+            weekday=units.weekday(row["local_date"]),
+            distance_km=units.km(row["distance_m"]),
+            duration=units.clock(row["duration_s"]),
+        )
+        for row in rows
+    ]
+
+
+def build_run(conn: sqlite3.Connection, *, today: date, activity_id: int) -> RunExport:
+    """One run as the pack tells it, in full, without the pack around it.
+
+    Raises ValueError when the id is not a run.
+    """
+    row = conn.execute(
+        f"SELECT {_RUN_COLUMNS} FROM activities WHERE is_run = 1 AND garmin_activity_id = ?",
+        (activity_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"There is no run with the id {activity_id}.")
+    entry = _run_entry(
+        row,
+        _saved_entries(conn, [activity_id]),
+        _laps(conn, [activity_id]),
+        profile.get_enrichment_start_date(conn),
+        compact=False,
+    )
+    entry.planned_workout = _planned_workout(conn, activity_id)
+    ranges = ranges_of(row)
+    zone_sets = _assign_zone_sets([(entry, ranges)]) if ranges is not None else []
+    return RunExport(
+        generated_on=today.isoformat(),
+        run=entry,
+        zone_set=zone_sets[0] if zone_sets else None,
+        notes_types=enrichment.note_type_keys(enrichment.list_types(conn)),
     )
 
 

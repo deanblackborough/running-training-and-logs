@@ -365,6 +365,144 @@ def test_export_on_a_database_that_needs_updating_says_so(logged, capsys):
     assert "needs updating" in capsys.readouterr().err
 
 
+# ---------------------------------------------------------------- export: one run on its own
+
+
+def test_export_run_is_the_latest_run_alone(logged, capsys):
+    import seed
+
+    seed.add_run(logged, 2, recent(5), distance=5000.0)  # an older run
+    assert main(["export", "--run"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"# {recent()} (")  # the run is the whole document
+    assert "feel 3 · back 2 (from km 5)" in out
+    assert "8.00 km" in out and "5.00 km" not in out  # the latest run, not the older one
+    # None of the pack around it: no heading but the run's own, no guide, totals or days.
+    assert [line for line in out.splitlines() if line.startswith("#")] == [out.splitlines()[0]]
+    assert "How to read" not in out and "Rolling totals" not in out and "Day by day" not in out
+    assert len(out) < 1_000
+    assert "Sandwell" not in out
+
+
+def test_export_run_can_name_a_date_or_an_id(logged, capsys):
+    import seed
+
+    seed.add_run(logged, 2, recent(5), distance=5000.0)
+    assert main(["export", "--run", recent(5)]) == 0
+    assert "5.00 km" in capsys.readouterr().out
+    assert main(["export", "--run", "2"]) == 0
+    assert "5.00 km" in capsys.readouterr().out
+    assert main(["export", "--run", "latest"]) == 0
+    assert "8.00 km" in capsys.readouterr().out
+
+
+def test_export_run_never_puts_the_id_in_the_text(logged, capsys):
+    assert main(["export", "--run", "1", "--format", "json"]) == 0
+    out = capsys.readouterr().out
+    assert "garmin_activity_id" not in out and "activity_id" not in out
+
+
+def test_export_run_can_print_json(logged, capsys):
+    import json
+
+    assert main(["export", "--run", "--format", "json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["kind"] == "single_run"
+    assert data["run"]["date"] == recent() and data["run"]["distance_km"] == 8.0
+    assert {entry["key"] for entry in data["run"]["entries"]} == {"feel", "back"}
+    assert "weeks" not in data and "daily" not in data  # no pack around it
+
+
+def test_export_run_can_write_to_a_file(logged, tmp_path, capsys):
+    target = tmp_path / "run.md"
+    assert main(["export", "--run", "--output", str(target)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "" and f"Wrote {target}" in captured.err
+    assert target.read_text(encoding="utf-8").startswith(f"# {recent()} (")
+
+
+def test_export_run_with_two_runs_on_a_day_says_to_choose_by_id(logged, capsys):
+    import seed
+
+    seed.add_run(logged, 2, recent(), hour=17, distance=3000.0)
+    assert main(["export", "--run", recent()]) == 2
+    captured = capsys.readouterr()
+    assert "2 runs on" in captured.err and "8.0 km is 1" in captured.err
+    assert "3.0 km is 2" in captured.err
+    assert captured.out == ""
+    assert main(["export", "--run", "2"]) == 0  # by id it is clear
+    assert "3.00 km" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--run", "2000-01-01"], "There is no run on 2000-01-01"),
+        (["--run", "999"], "There is no run with the id 999"),
+        (["--run", "yesterday"], "Say which run: latest, a date"),
+        (["--run", "99999999999999999999"], "Say which run: latest, a date"),  # too big for an id
+    ],
+)
+def test_export_run_says_when_there_is_no_such_run(logged, capsys, args, message):
+    assert main(["export", *args]) == 2
+    captured = capsys.readouterr()
+    assert message in captured.err and captured.out == ""
+
+
+def test_export_run_with_no_runs_says_so(conn, capsys):
+    assert main(["export", "--run"]) == 2
+    assert "There are no runs yet" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("args", "named"),
+    [
+        (["--history", "12"], "--history"),
+        (["--history", "0"], "--history"),  # even a zero: it is the pack's option
+        (["--detail-weeks", "4"], "--detail-weeks"),
+        (["--max-chars", "5000"], "--max-chars"),
+        (["--prompt", "analysis"], "--prompt"),
+        (["--history", "3", "--prompt", "plan"], "--history and --prompt"),
+    ],
+)
+def test_export_run_refuses_what_only_a_pack_has(logged, capsys, args, named):
+    assert main(["export", "--run", *args]) == 2
+    captured = capsys.readouterr()
+    assert f"{named} " in captured.err and "the run alone" in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize("other", [["--last", "1"], ["--weeks", "4"], ["--since", "2026-11-01"]])
+def test_export_run_is_one_choice_with_last_weeks_and_since(logged, capsys, other):
+    with pytest.raises(SystemExit) as stopped:
+        main(["export", "--run", *other])
+    assert stopped.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_export_run_without_a_database_says_what_to_do(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "empty"))
+    assert main(["export", "--run"]) == 1
+    assert "runlog init-db" in capsys.readouterr().err
+    assert not (tmp_path / "empty").exists()
+
+
+def test_export_run_on_a_database_that_needs_updating_says_so(logged, capsys):
+    logged.execute("DELETE FROM schema_migrations WHERE version = '0004_zones_and_run_walk'")
+    logged.commit()
+    assert main(["export", "--run"]) == 1
+    assert "needs updating" in capsys.readouterr().err
+
+
+def test_the_export_help_names_every_request_you_can_put_in_front(capsys):
+    from runlog.export import available_prompts
+
+    with pytest.raises(SystemExit):
+        main(["export", "--help"])
+    text = capsys.readouterr().out
+    assert all(name in text for name in available_prompts())  # so a new one isn't left out
+
+
 # ---------------------------------------------------------------- export: history, detail and size (M8)
 
 

@@ -5,7 +5,8 @@ well when pasted into Claude. JSON is there for anything that wants the structur
 """
 
 import json
-from dataclasses import asdict
+import re
+from dataclasses import asdict, dataclass
 from datetime import date
 
 from runlog import workouts
@@ -13,6 +14,7 @@ from runlog.export.pack import (
     COMPACT,
     EASY_CEILING,
     MIN_STANDING_S,
+    SCHEMA_VERSION,
     WEEKDAYS,
     DayActivity,
     DayByDay,
@@ -29,10 +31,12 @@ from runlog.export.pack import (
     RollingTotal,
     RollingTotals,
     RunEntry,
+    RunExport,
     RunWalk,
     Totals,
     TrainingPhase,
     WeekEntry,
+    ZoneSet,
     ZoneTime,
 )
 from runlog.export.periods import EasyMix, RatingStat, WellnessStats
@@ -65,12 +69,98 @@ def render_json(pack: Pack) -> str:
     return json.dumps(asdict(pack), indent=2, ensure_ascii=False) + "\n"
 
 
+@dataclass
+class SectionInfo:
+    """One part of a rendered pack: what it is called, how much of the pack it takes, and why."""
+
+    title: str
+    characters: int
+    purpose: str
+
+
+# Why each part is in the pack, for the export page. Every heading the pack can have needs an
+# entry (a test checks), so a part added later can't go unexplained.
+RUNS_TITLE = "The runs themselves"
+SECTION_PURPOSE = {
+    "About the runner": "What you wrote about yourself and your goals in Settings.",
+    "Training phase": "Which phase you are in, and what each phase looks like in your words.",
+    "Limits the runner has set": "Your own caps, as you typed them, for a plan to stay inside.",
+    "Fixed points to plan around": "Dates and routines you can't move, until their date passes.",
+    "How to read this pack": (
+        "Explains each figure and symbol, so an AI that knows nothing about your log reads them "
+        "correctly. If Claude already has this, the Single run export leaves it out."
+    ),
+    "Data notes": "What changed in the data and when, as you typed it.",
+    "What is missing from the data": "Gaps worked out from your data, and what is never recorded.",
+    "Athlete": "Your maximum, threshold and resting heart rate, and today's zones.",
+    "What each note and rating means": "The scale of each rating you record, such as back 0 to 10.",
+    "Rolling totals": "The last 7 and 28 days, and the weeks before the pack, counted from today.",
+    "Day by day": "Each of the last 14 days, with steps and whether there was any data.",
+    "Earlier history, month by month": "The months before the pack's runs, as totals only.",
+    "Totals": "Adds up the runs in the pack: distance, time, zones, ratings and wellness.",
+    RUNS_TITLE: (
+        "Each run with its zones, ratings, notes and laps (older weeks get one line a run), "
+        "and the other activities done in between."
+    ),
+}
+# The heading of a week, or of the runs of a short pack, all count as the runs themselves.
+RUN_HEADINGS = ("Week of ", "Runs, oldest first", "Other activities")
+
+
+def describe_sections(markdown: str) -> list[SectionInfo]:
+    """The parts of a rendered pack in order, each with its size in characters.
+
+    This is for the pack without a request in front. The weeks and runs are one part.
+    """
+    sizes: dict[str, int] = {}
+    for chunk in re.split(r"(?m)^(?=## )", markdown):
+        if not chunk.startswith("## "):
+            continue  # the title and the line under it
+        title = chunk.splitlines()[0].removeprefix("## ")
+        if title.startswith(RUN_HEADINGS):
+            title = RUNS_TITLE
+        sizes[title] = sizes.get(title, 0) + len(chunk)
+    return [
+        SectionInfo(title=title, characters=size, purpose=SECTION_PURPOSE.get(title, ""))
+        for title, size in sizes.items()
+    ]
+
+
+def render_run_markdown(export: RunExport) -> str:
+    """One run as Markdown: its own block from the pack and nothing around it.
+
+    There is no key to the figures, because this is for an AI that already has the context. The
+    run's heading is the document's title, so it is one level up from where a pack puts it.
+    """
+    lines = _run_lines(
+        export.run, _notes_label(export.notes_types), _ZoneRangesShown(_zone_sets(export))
+    )
+    lines[0] = lines[0].removeprefix("##")
+    return "\n".join(lines) + "\n"
+
+
+def render_run_json(export: RunExport) -> str:
+    """One run as JSON: the same run as the pack's JSON gives it, with the zone ranges it had."""
+    document = {
+        "kind": "single_run",
+        "schema_version": SCHEMA_VERSION,
+        "generated_on": export.generated_on,
+        "run": asdict(export.run),
+        "zone_set": asdict(export.zone_set) if export.zone_set else None,
+    }
+    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+
+
+def _zone_sets(export: RunExport) -> list[ZoneSet]:
+    return [export.zone_set] if export.zone_set else []
+
+
 def render_markdown(pack: Pack, prompt: str | None = None) -> str:
     """The pack as Markdown, optionally with a request for Claude written in front of it."""
     lines: list[str] = []
     add = lines.append
     notes_label = _notes_label(pack.notes_types)
-    ranges = _ZoneRangesShown(pack)
+    ranges = _ZoneRangesShown(pack.zone_sets)
 
     header = f"# Training pack: {pack.window_start} to {pack.window_end} ({pack.selection.label}"
     if pack.history:
@@ -158,7 +248,11 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
             lines += _other_lines(pack.other_activities)
             add("")
 
-    text = "\n".join(lines).rstrip() + "\n"
+    return put_request_first(prompt, "\n".join(lines).rstrip() + "\n")
+
+
+def put_request_first(prompt: str | None, text: str) -> str:
+    """The text of a pack, with the request for Claude in front of it when there is one."""
     return f"{prompt.rstrip()}\n\n---\n\n{text}" if prompt else text
 
 
@@ -245,8 +339,8 @@ class _ZoneRangesShown:
     none were saved, so a missing line never has to be read as either.
     """
 
-    def __init__(self, pack: Pack) -> None:
-        self.pack = pack
+    def __init__(self, zone_sets: list[ZoneSet]) -> None:
+        self.zone_sets = zone_sets
         self.shown: int | None = None
         self.shown_on: str | None = None  # the date of the run that printed the set in `shown`
 
@@ -260,7 +354,7 @@ class _ZoneRangesShown:
             return [f"Zone ranges: same as {self.shown_on}"]
         self.shown = run.zone_set
         self.shown_on = run.date
-        zone_set = self.pack.zone_set(run.zone_set)
+        zone_set = next((one for one in self.zone_sets if one.number == run.zone_set), None)
         assert zone_set is not None
         bands = " · ".join(
             f"Z{band.zone} {band.low_bpm}-{band.high_bpm}" for band in zone_set.zones

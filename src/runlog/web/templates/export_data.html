@@ -1,12 +1,10 @@
 {% extends "base.html" %}
+{% from "_export_tabs.html" import tabs %}
 {% set nav = "export" %}
 {% block title %}Dashboard data · runlog{% endblock %}
 {% block content %}
   <h1>Export</h1>
-  <nav class="filters" aria-label="What to export">
-    <a href="/export">Training pack for Claude</a>
-    <a href="/export/data" aria-current="true">Dashboard data</a>
-  </nav>
+  {{ tabs("data") }}
   <p class="lead">The tables from the main page as numbers, for a spreadsheet or to paste into Claude. They cover
     your whole history, not just the twelve rows the page shows.</p>
   <p class="note">Only totals leave the database: no names, places, ids, GPS data or notes.</p>

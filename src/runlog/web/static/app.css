@@ -296,6 +296,7 @@ button.primary {
 /* ---- settings: athlete profile ---- */
 .fields-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.75rem; }
 .fields-grid small, .type-form label small { font-weight: 400; }
+.fields-grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); }
 .reset { display: grid; gap: 0.35rem; margin-top: 1rem; }
 button.secondary {
   font: inherit; font-weight: 600; padding: 0.55rem 1.1rem; border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
@@ -307,6 +308,22 @@ button.secondary:hover:not(:disabled) { border-color: var(--muted); background: 
 .export-actions { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: 1rem 0 0.5rem; }
 textarea.pack { font: 0.85rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .export-options { margin-top: 0.5rem; }
+/* The hints under the menus differ in length: don't stretch a menu to match its neighbour's. */
+.export-options .fields-grid { align-items: start; }
+.export-link { margin: 0.25rem 0 1rem; font-size: 0.9375rem; }
+
+/* ---- export page: what is in the pack ---- */
+ul.sections { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.7rem; }
+ul.sections li { display: grid; gap: 0.1rem; max-width: 42rem; }
+ul.sections .size { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 0.4rem; }
+
+/* ---- export page: which export do I want ---- */
+.export-kinds { margin: 0 0 1rem; color: var(--muted); }
+.export-kinds > summary { cursor: pointer; padding: 0.25rem 0; width: fit-content; }
+.export-kinds > summary:hover { color: var(--text); }
+.export-kinds dl { margin: 0.5rem 0 0; display: grid; gap: 0.6rem; }
+.export-kinds dt { font-weight: 600; color: var(--text); }
+.export-kinds dd { margin: 0; max-width: 42rem; }
 
 /* ---- export page: choose what to include ---- */
 .export-choice { display: grid; gap: 0.5rem; }

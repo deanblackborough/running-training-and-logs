@@ -1,0 +1,25 @@
+{# The tabs at the top of every Export page, and a short way to choose between them. #}
+{% macro tabs(current) %}
+  <nav class="filters" aria-label="What to export">
+    <a href="/export"{% if current == "pack" %} aria-current="true"{% endif %}>Training pack for Claude</a>
+    <a href="/export/run"{% if current == "run" %} aria-current="true"{% endif %}>Single run</a>
+    <a href="/export/data"{% if current == "data" %} aria-current="true"{% endif %}>Dashboard data</a>
+  </nav>
+  <details class="export-kinds">
+    <summary>Which one do I want?</summary>
+    <dl>
+      <div>
+        <dt>Single run</dt>
+        <dd>One run and nothing else, a few hundred characters. For a Claude conversation that already knows you and your training: you only need to hand it the run.</dd>
+      </div>
+      <div>
+        <dt>Training pack for Claude</dt>
+        <dd>The runs you choose, plus what Claude needs if it knows nothing about you: your profile and limits, a guide to reading the figures, rolling totals and the last 14 days. Around 10,000 characters even for one run. For a new conversation, or when you want it to look at trends.</dd>
+      </div>
+      <div>
+        <dt>Dashboard data</dt>
+        <dd>The weekly, monthly and yearly tables from the main page as plain numbers, for a spreadsheet or to paste in. No individual runs.</dd>
+      </div>
+    </dl>
+  </details>
+{% endmacro %}
