@@ -609,6 +609,7 @@
           "watch_suggestions": {},
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
           "detail": "compact"
         }
       ],
@@ -723,6 +724,7 @@
           "watch_suggestions": {},
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
           "detail": "compact"
         }
       ],
@@ -942,6 +944,7 @@
             }
           ],
           "planned_workout": null,
+          "shoe": null,
           "detail": "full"
         },
         {
@@ -1029,6 +1032,7 @@
             }
           ],
           "planned_workout": null,
+          "shoe": null,
           "detail": "full"
         }
       ],
@@ -1158,6 +1162,7 @@
           "watch_suggestions": {},
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
           "detail": "full"
         },
         {
@@ -1224,6 +1229,7 @@
           "watch_suggestions": {},
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
           "detail": "full"
         },
         {
@@ -1286,6 +1292,7 @@
           },
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
           "detail": "full"
         }
       ],
@@ -1552,5 +1559,6 @@
     "last_run": "2026-11-22",
     "days_since_last_run": 0
   },
-  "schema_version": 5
+  "shoes": [],
+  "schema_version": 6
 }

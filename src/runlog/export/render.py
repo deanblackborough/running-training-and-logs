@@ -33,6 +33,7 @@ from runlog.export.pack import (
     RunEntry,
     RunExport,
     RunWalk,
+    ShoeEntry,
     Totals,
     TrainingPhase,
     WeekEntry,
@@ -93,6 +94,7 @@ SECTION_PURPOSE = {
     "Data notes": "What changed in the data and when, as you typed it.",
     "What is missing from the data": "Gaps worked out from your data, and what is never recorded.",
     "Athlete": "Your maximum, threshold and resting heart rate, and today's zones.",
+    "Shoes": "Each pair's mileage against the distance you replace it at, and what this pack used.",
     "What each note and rating means": "The scale of each rating you record, such as back 0 to 10.",
     "Rolling totals": "The last 7 and 28 days, and the weeks before the pack, counted from today.",
     "Day by day": "Each of the last 14 days, with steps and whether there was any data.",
@@ -204,6 +206,11 @@ def render_markdown(pack: Pack, prompt: str | None = None) -> str:
         lines += _athlete_lines(pack)
         add("")
 
+    if pack.shoes:
+        add("## Shoes")
+        lines += [_shoe_line(shoe) for shoe in pack.shoes]
+        add("")
+
     if pack.legend:
         add("## What each note and rating means")
         lines += [_legend_line(item) for item in pack.legend]
@@ -283,6 +290,16 @@ def _fixed_point_line(point: FixedPointEntry) -> str:
     if point.last_day != point.first_day:
         when += f" to {_spoken_day(point.last_day)}"
     return f"- {when}: {point.text}"
+
+
+def _shoe_line(shoe: ShoeEntry) -> str:
+    """A pair of shoes: its mileage against the replace-at distance, and its share of the pack."""
+    status = shoe.status if shoe.retired_on is None else f"retired {shoe.retired_on}"
+    runs = f"{shoe.runs_in_pack} run{'' if shoe.runs_in_pack == 1 else 's'}"
+    return (
+        f"- {_one_line(shoe.name)}: {shoe.km:g} of {shoe.replace_at_km:g} km ({shoe.used_pct}%), "
+        f"{status} · in this pack {runs}, {shoe.km_in_pack:g} km"
+    )
 
 
 def _athlete_lines(pack: Pack) -> list[str]:
@@ -763,6 +780,8 @@ def _run_lines(run: RunEntry, notes_label: str, ranges: _ZoneRangesShown) -> lis
     if run.max_hr is not None:
         facts.append(f"max HR {run.max_hr}")
     lines = [f"### {header[0]} ({', '.join(facts)})"]
+    if run.shoe:
+        lines.append(f"Shoe: {_one_line(run.shoe)}")
 
     if run.run_walk:
         text = " · ".join(_split_parts(run.run_walk, pace=True))
@@ -833,6 +852,8 @@ def _compact_run_line(run: RunEntry) -> str:
         facts.append(f"climb {run.elevation_gain_m} m")
     if run.easy_pct is not None:
         facts.append(f"easy {run.easy_pct:.0f}%")
+    if run.shoe:
+        facts.append(f"shoe {_one_line(run.shoe)}")
     facts += [_rating_text(entry) for entry in run.entries]
     facts += [f"{key} {value} (watch)" for key, value in run.watch_suggestions.items()]
     if run.notes_status == "not_recorded":

@@ -49,7 +49,12 @@ COUNTED_TABLES = (
     "enrichment_types",
     "enrichments",
     "profile",
+    "shoes",
+    "activity_shoes",
 )
+# Tables added by a later migration. A backup made before it doesn't have them, and must still be
+# readable and restorable (`runlog init-db` then adds them), so they are counted only when present.
+ADDED_LATER = ("workouts", "workout_steps", "shoes", "activity_shoes")
 
 
 class BackupError(RuntimeError):
@@ -93,10 +98,17 @@ def backup_database(
 
 
 def _row_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    return {
-        table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        for table in COUNTED_TABLES
+    """How many rows each counted table has. A table a later migration adds is left out when the
+    database predates it; any other missing table is an error, as it would not be our database."""
+    present = {
+        row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     }
+    counts = {}
+    for table in COUNTED_TABLES:
+        if table not in present and table in ADDED_LATER:
+            continue
+        counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    return counts
 
 
 def _check_copy(target: Path, before: dict[str, int], after: dict[str, int]) -> None:

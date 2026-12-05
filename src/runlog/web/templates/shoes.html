@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_bar.html" import bar %}
+{% set nav = "settings" %}
+{% block title %}Shoes · runlog{% endblock %}
+{% block main_class %} class="narrow"{% endblock %}
+{% block content %}
+  {% set t = typed or {} %}
+  <p class="back"><a href="/settings">← Settings</a></p>
+  <h1>Shoes</h1>
+  <p class="lead">Garmin keeps gear in its own app and doesn't share it, so the shoes are kept here. A shoe's
+    mileage is the mileage you give it plus the runs you do in it from then on. New runs are given
+    the default shoe when they sync: change it on a run's page when you wore something else.</p>
+
+  {% if done == 'added' %}<p class="status ok" role="status">Shoe added.</p>{% endif %}
+  {% if done == 'saved' %}<p class="status ok" role="status">Shoe saved.</p>{% endif %}
+  {% if done == 'deleted' %}<p class="status ok" role="status">Shoe deleted.</p>{% endif %}
+
+  {% if uses %}
+    <div class="table-wrap">
+      <table class="shoes">
+        <thead><tr><th>Shoe</th><th>Used</th><th class="bar-column"><span class="visually-hidden">Share of the replace-at distance used</span></th><th>Runs</th><th>Last run</th></tr></thead>
+        <tbody>
+          {% for use in uses %}
+            <tr{% if not use.shoe.active %} class="retired"{% endif %}>
+              <td><a href="/shoes/{{ use.shoe.id }}">{{ use.shoe.name }}</a>
+                {% if use.shoe.is_default %}<span class="tag" title="New runs get this shoe">default</span>{% endif %}
+                {% if not use.shoe.active %}<span class="tag">retired {{ use.shoe.retired_on | nice_date }}</span>{% endif %}
+                {% if use.near_limit %}<span class="tag worn">{{ "replace soon" if use.share < 1 else "past its limit" }}</span>{% endif %}
+              </td>
+              <td>{{ "%.0f"|format(use.km) }} of {{ "%.0f"|format(use.shoe.replace_at_km) }} km</td>
+              <td class="bar-column">{{ bar(use.km, use.shoe.replace_at_km, "%.0f"|format(use.share * 100) ~ "% of the replace-at distance used", "zone-5" if use.near_limit else "accent") }}</td>
+              <td>{{ use.counted_runs + use.earlier_runs }}</td>
+              <td>{% if use.last_run %}{{ use.last_run | nice_date_text }}{% else %}–{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if not has_default %}
+      <p class="hint">No shoe is the default, so new runs get no shoe until you choose one on a run's page. Tick "Use for new runs" on a shoe to make it the default.</p>
+    {% endif %}
+  {% else %}
+    <p>No shoes yet. Add the pair you are running in, with the mileage it has now.</p>
+  {% endif %}
+
+  <h2>Add a shoe</h2>
+  {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/shoes" class="type-form">
+    <label>Name
+      <input name="name" required maxlength="60" value="{{ t.get('name', '') }}">
+    </label>
+    <div class="two">
+      <label>Mileage so far (km)
+        <input name="start_km" inputmode="decimal" placeholder="0" value="{{ t.get('start_km', '') }}">
+      </label>
+      <label>Replace at (km)
+        <input name="replace_at_km" inputmode="decimal" placeholder="650" value="{{ t.get('replace_at_km', '') }}">
+      </label>
+    </div>
+    <label>That mileage includes runs up to and including
+      <input type="date" name="as_of_date" required max="{{ today }}" value="{{ t.get('as_of_date', today) }}">
+      <small>Runs after this date are added to the mileage. Use the date of your last run in this shoe that the mileage already counts.</small>
+    </label>
+    <label class="check"><input type="checkbox" name="is_default" value="1"{% if (t and t.get('is_default')) or (not t and not has_default) %} checked{% endif %}> Use for new runs</label>
+    <button type="submit" class="primary">Add shoe</button>
+  </form>
+{% endblock %}

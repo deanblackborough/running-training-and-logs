@@ -525,3 +525,12 @@ tr.series-break td { white-space: normal; font-size: 0.8rem; font-style: italic;
 .note.missing { margin: 0.5rem 0; }
 ul.plain-list { margin: 0.25rem 0 1rem; padding-left: 1.2rem; }
 ul.plain-list li { margin: 0.3rem 0; }
+
+/* ---- shoes: the box on a run's page, and the shoes page ---- */
+.shoe-section { margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+.shoe-box { display: grid; gap: 0.6rem; }
+.shoe-pick { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
+.shoe-pick label { flex: 1 1 14rem; }
+.shoe-used { margin: 0; }
+.tag.worn { color: var(--warn-text); border-color: var(--warn-text); }
+table.shoes td.bar-column, table.shoes th.bar-column { width: 22%; min-width: 5rem; }

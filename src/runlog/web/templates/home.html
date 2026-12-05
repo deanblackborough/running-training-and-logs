@@ -35,6 +35,13 @@
         </a>
       {% endif %}
 
+      {% for use in shoe_alerts %}
+        <p class="strip" role="note">
+          <span><strong>{{ use.shoe.name }} has done {{ "%.0f"|format(use.km) }} of {{ "%.0f"|format(use.shoe.replace_at_km) }} km.</strong> <span class="muted">{{ "It is nearly time to replace it" if use.share < 1 else "It is past the distance you set for replacing it" }}.</span></span>
+          <a class="button" href="/shoes">Shoes</a>
+        </p>
+      {% endfor %}
+
       {% if diary.to_note_count %}
         <p class="strip" role="note">
           <span><strong>{{ diary.to_note_count }} {% if diary.to_note_count == 1 %}run has{% else %}runs have{% endif %} no feel or effort yet.</strong> <span class="muted">{{ diary.to_note_text }}.</span></span>

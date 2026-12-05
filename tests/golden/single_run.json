@@ -1,6 +1,6 @@
 {
   "kind": "single_run",
-  "schema_version": 5,
+  "schema_version": 6,
   "generated_on": "2026-11-22",
   "run": {
     "date": "2026-11-21",
@@ -66,6 +66,7 @@
     "watch_suggestions": {},
     "laps": [],
     "planned_workout": null,
+    "shoe": null,
     "detail": "full"
   },
   "zone_set": {

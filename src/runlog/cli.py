@@ -347,7 +347,8 @@ def cmd_restore(settings: Settings, args: argparse.Namespace) -> int:
     print(f"Restored {backup.name} to {restored.database}")
     print(
         f"{counts['activities']} activities, {counts['laps']} laps, {counts['wellness_daily']} "
-        f"wellness days, {counts['enrichments']} notes and ratings, {counts['profile']} settings."
+        f"wellness days, {counts['enrichments']} notes and ratings, {counts['profile']} settings"
+        + (f", {counts['shoes']} shoes." if "shoes" in counts else ".")
     )
     if restored.raw is not None:
         print(f"Raw files: {restored.raw.copied} copied, {restored.raw.unchanged} already there.")
