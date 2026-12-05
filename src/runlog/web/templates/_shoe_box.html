@@ -1,0 +1,33 @@
+{# The shoe a run was done in. Shown on a run's page once a shoe exists, and sent on its own to htmx
+   when the shoe is saved. `shoe` is a shoes.RunShoe (None when there is nothing to show). #}
+{% from "_bar.html" import bar %}
+{% if shoe %}
+  <form id="shoe-box" class="shoe-box" method="post" action="/activities/{{ view.id }}/shoe"
+        hx-post="/activities/{{ view.id }}/shoe" hx-target="#shoe-box" hx-swap="outerHTML">
+    <div aria-live="polite">
+      {% if shoe_message %}<p class="status ok" role="status">{{ shoe_message }}</p>{% endif %}
+      {% if shoe_error %}<p class="status error" role="alert">{{ shoe_error }}</p>{% endif %}
+    </div>
+    <div class="shoe-pick">
+      <label>Shoe
+        <select name="shoe_id">
+          <option value=""{% if shoe.selected is none %} selected{% endif %}>No shoe</option>
+          {% for shoe_id, label in shoe.choices %}
+            <option value="{{ shoe_id }}"{% if shoe_id == shoe.selected %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="secondary">Save shoe</button>
+    </div>
+    {% if shoe.use %}
+      {% set use = shoe.use %}
+      {% set used = "%.0f"|format(use.km) %}
+      {% set limit = "%.0f"|format(use.shoe.replace_at_km) %}
+      <p class="shoe-used"><a href="/shoes/{{ use.shoe.id }}">{{ use.shoe.name }}</a> has done <strong>{{ used }} km</strong> of {{ limit }}{% if not use.shoe.active %} <span class="tag">retired</span>{% endif %}</p>
+      {{ bar(use.km, use.shoe.replace_at_km, "%.0f"|format(use.share * 100) ~ "% of the replace-at distance used", "zone-5" if use.near_limit else "accent") }}
+      {% if not shoe.counted %}
+        <p class="hint">This run is dated on or before {{ use.shoe.as_of_date | nice_date }}, which this shoe's starting mileage already includes, so it is not added again.</p>
+      {% endif %}
+    {% endif %}
+  </form>
+{% endif %}

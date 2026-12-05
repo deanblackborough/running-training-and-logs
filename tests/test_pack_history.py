@@ -156,7 +156,7 @@ def test_history_is_in_the_json(log):
     assert [month["month"] for month in data["history"]] == ["2026-09", "2026-10"]
     assert data["history"][0]["totals"]["runs"] == 3
     assert "runs" not in data["history"][0]  # totals only: no single runs
-    assert data["schema_version"] == 5
+    assert data["schema_version"] == 6
 
 
 # ---------------------------------------------------------------- compact older weeks

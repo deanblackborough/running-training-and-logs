@@ -74,6 +74,12 @@
     </section>
   {% endfor %}
 
+  {% if shoe %}
+    <section class="shoe-section" aria-label="Shoe">
+      {% include "_shoe_box.html" %}
+    </section>
+  {% endif %}
+
   <section class="entry-notes">
     {% include "_enrichment_form.html" %}
   </section>

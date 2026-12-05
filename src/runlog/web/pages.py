@@ -14,7 +14,18 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from runlog import backup, charts, dashboard, diary, enrichment, notices, profile, runs, workouts
+from runlog import (
+    backup,
+    charts,
+    dashboard,
+    diary,
+    enrichment,
+    notices,
+    profile,
+    runs,
+    shoes,
+    workouts,
+)
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.export import (
@@ -121,6 +132,9 @@ def notices_for(request: Request) -> list[notices.Notice]:
 
 
 TEMPLATES.env.globals["notices_for"] = notices_for
+# Dates for the pages: one from a date, one from the ISO text the database holds.
+TEMPLATES.env.filters["nice_date"] = lambda day: format_date(day.isoformat())
+TEMPLATES.env.filters["nice_date_text"] = format_date
 
 # The colour theme is a choice kept in a cookie: "light" or "dark". With no cookie (the default,
 # "Auto") the page follows the device's own setting. The server reads it, rather than a script in
@@ -251,12 +265,14 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         with database() as conn:
             log = diary.build(conn, date.today(), before=before_day)
             sync = sync_view(conn)
+            worn = shoes.near_limit(conn)
         return TEMPLATES.TemplateResponse(
             request,
             "home.html",
             {
                 "diary": log,
                 "sync": sync,
+                "shoe_alerts": worn,
                 # The Sync now box on this page already says a sync failed, so the notice doesn't.
                 "hide_notices": (notices.FAILED,),
             },
@@ -389,6 +405,8 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         message: str | None = None,
         oob: bool = False,
         back: dict[str, str] | None = None,
+        shoe_message: str | None = None,
+        shoe_error: str | None = None,
     ) -> dict[str, Any]:
         """Everything the run page and its form need, already turned into display text."""
         activity_id = activity["garmin_activity_id"]
@@ -428,6 +446,9 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "laps": runs.get_laps(conn, activity_id) if is_run else [],
             "charts": charts.charts_for(recording_of(activity_id), is_run=is_run),
             "workout": workouts.view_of(conn, activity_id),
+            "shoe": shoes.run_shoe(conn, activity),
+            "shoe_message": shoe_message,
+            "shoe_error": shoe_error,
             "zones": zone_rows,
             "zones_have_ranges": any(zone.heart_rate for zone in zone_rows),
             "form": enrichment.build_form(conn, activity, submission),
@@ -590,6 +611,123 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         return TEMPLATES.TemplateResponse(
             request, "_field_added.html", {"form_field": enrichment.FormField(type=enrichment_type)}
         )
+
+    @app.post("/activities/{activity_id}/shoe", response_class=HTMLResponse)
+    async def save_shoe(request: Request, activity_id: int) -> Response:
+        """Record which shoe a run was done in (or that it has none)."""
+        form = {key: str(value) for key, value in (await request.form()).items()}
+        with database() as conn:
+            activity = activity_or_404(conn, activity_id)
+            if not activity["is_run"]:
+                raise HTTPException(status_code=400, detail="A shoe is only kept for a run.")
+            try:
+                shoes.set_run_shoe(conn, activity_id, shoes.choose_shoe(form.get("shoe_id", "")))
+            except shoes.ShoeError as error:
+                # Nothing is saved. htmx doesn't swap error status codes, so this is a plain 200.
+                if is_htmx(request):
+                    return TEMPLATES.TemplateResponse(
+                        request,
+                        "_shoe_box.html",
+                        {
+                            "view": {"id": activity_id},
+                            "shoe": shoes.run_shoe(conn, activity),
+                            "shoe_error": str(error),
+                        },
+                    )
+                context = activity_context(conn, activity, shoe_error=str(error))
+                return TEMPLATES.TemplateResponse(request, "activity.html", context)
+            if not is_htmx(request):
+                return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+            return TEMPLATES.TemplateResponse(
+                request,
+                "_shoe_box.html",
+                {
+                    "view": {"id": activity_id},
+                    "shoe": shoes.run_shoe(conn, activity),
+                    "shoe_message": "Saved.",
+                },
+            )
+
+    # ------------------------------------------------------------ shoes
+
+    def shoes_context(conn: sqlite3.Connection, **extra: Any) -> dict[str, Any]:
+        uses = shoes.list_uses(conn)
+        return {
+            "uses": uses,
+            "has_default": any(use.shoe.is_default and use.shoe.active for use in uses),
+            "today": date.today().isoformat(),
+            "error": None,
+            "typed": {},
+            "done": None,
+            **extra,
+        }
+
+    def shoe_edit_context(
+        conn: sqlite3.Connection, use: shoes.ShoeUse, **extra: Any
+    ) -> dict[str, Any]:
+        return {
+            "use": use,
+            "runs": shoes.run_count(conn, use.shoe.id),
+            "today": date.today().isoformat(),
+            "error": None,
+            "typed": None,
+            **extra,
+        }
+
+    @app.get("/shoes", response_class=HTMLResponse)
+    def shoes_page(request: Request, done: str | None = None) -> HTMLResponse:
+        with database() as conn:
+            context = shoes_context(
+                conn, done=done if done in ("added", "saved", "deleted") else None
+            )
+        return TEMPLATES.TemplateResponse(request, "shoes.html", context)
+
+    @app.post("/shoes", response_class=HTMLResponse)
+    async def add_shoe(request: Request) -> Response:
+        form = {key: str(value) for key, value in (await request.form()).items()}
+        with database() as conn:
+            try:
+                shoes.create_shoe(conn, form, today=date.today())
+            except shoes.ShoeError as error:
+                context = shoes_context(conn, error=str(error), typed=form)
+                return TEMPLATES.TemplateResponse(request, "shoes.html", context)
+        return RedirectResponse("/shoes?done=added", status_code=303)
+
+    @app.get("/shoes/{shoe_id}", response_class=HTMLResponse)
+    def edit_shoe_page(request: Request, shoe_id: int) -> HTMLResponse:
+        with database() as conn:
+            use = shoes.get_use(conn, shoe_id)
+            if use is None:
+                raise HTTPException(status_code=404, detail="No such shoe")
+            context = shoe_edit_context(conn, use)
+        return TEMPLATES.TemplateResponse(request, "shoe_edit.html", context)
+
+    @app.post("/shoes/{shoe_id}", response_class=HTMLResponse)
+    async def save_shoe_details(request: Request, shoe_id: int) -> Response:
+        form = {key: str(value) for key, value in (await request.form()).items()}
+        with database() as conn:
+            use = shoes.get_use(conn, shoe_id)
+            if use is None:
+                raise HTTPException(status_code=404, detail="No such shoe")
+            try:
+                shoes.update_shoe(conn, shoe_id, form, today=date.today())
+            except shoes.ShoeError as error:
+                context = shoe_edit_context(conn, use, error=str(error), typed=form)
+                return TEMPLATES.TemplateResponse(request, "shoe_edit.html", context)
+        return RedirectResponse("/shoes?done=saved", status_code=303)
+
+    @app.post("/shoes/{shoe_id}/delete", response_class=HTMLResponse)
+    def delete_shoe(request: Request, shoe_id: int) -> Response:
+        with database() as conn:
+            use = shoes.get_use(conn, shoe_id)
+            if use is None:
+                raise HTTPException(status_code=404, detail="No such shoe")
+            try:
+                shoes.delete_shoe(conn, shoe_id)
+            except shoes.ShoeError as error:
+                context = shoe_edit_context(conn, use, error=str(error))
+                return TEMPLATES.TemplateResponse(request, "shoe_edit.html", context)
+        return RedirectResponse("/shoes?done=deleted", status_code=303)
 
     # ------------------------------------------------------------ manage types
 

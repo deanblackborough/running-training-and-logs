@@ -147,7 +147,7 @@ def test_the_plan_is_in_the_json_without_any_id(log):
     )
     assert ride["planned_workout"]["name"] == "Easy 20 mins"
     assert ride["planned_workout"]["laps"][0]["in_range_pct"] == 60
-    assert data["schema_version"] == 5
+    assert data["schema_version"] == 6
     assert "garmin_activity_id" not in text and "activity_id" not in text
 
 

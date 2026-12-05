@@ -609,6 +609,10 @@
           "watch_suggestions": {},
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
+          "shoe_km": null,
+          "shoe_replace_at_km": null,
+          "shoe_km_as_of": null,
           "detail": "compact"
         }
       ],
@@ -723,6 +727,10 @@
           "watch_suggestions": {},
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
+          "shoe_km": null,
+          "shoe_replace_at_km": null,
+          "shoe_km_as_of": null,
           "detail": "compact"
         }
       ],
@@ -942,6 +950,10 @@
             }
           ],
           "planned_workout": null,
+          "shoe": null,
+          "shoe_km": null,
+          "shoe_replace_at_km": null,
+          "shoe_km_as_of": null,
           "detail": "full"
         },
         {
@@ -1029,6 +1041,10 @@
             }
           ],
           "planned_workout": null,
+          "shoe": null,
+          "shoe_km": null,
+          "shoe_replace_at_km": null,
+          "shoe_km_as_of": null,
           "detail": "full"
         }
       ],
@@ -1158,6 +1174,10 @@
           "watch_suggestions": {},
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
+          "shoe_km": null,
+          "shoe_replace_at_km": null,
+          "shoe_km_as_of": null,
           "detail": "full"
         },
         {
@@ -1224,6 +1244,10 @@
           "watch_suggestions": {},
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
+          "shoe_km": null,
+          "shoe_replace_at_km": null,
+          "shoe_km_as_of": null,
           "detail": "full"
         },
         {
@@ -1286,6 +1310,10 @@
           },
           "laps": [],
           "planned_workout": null,
+          "shoe": null,
+          "shoe_km": null,
+          "shoe_replace_at_km": null,
+          "shoe_km_as_of": null,
           "detail": "full"
         }
       ],
@@ -1552,5 +1580,6 @@
     "last_run": "2026-11-22",
     "days_since_last_run": 0
   },
-  "schema_version": 5
+  "shoes": [],
+  "schema_version": 6
 }

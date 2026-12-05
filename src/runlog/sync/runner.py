@@ -30,6 +30,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
+from runlog import shoes
 from runlog.config import Settings
 from runlog.db import connect, pending_versions
 from runlog.raw_store import RawStore
@@ -157,6 +158,11 @@ def _sync(conn: sqlite3.Connection, settings: Settings, today: date) -> SyncOutc
     after = snapshot(conn, window_start)
 
     new_ids = after.keys() - before.keys()
+    # The default shoe goes to the runs this sync brought in, and only to them: parse, fetch and
+    # backfill never choose a shoe, and a shoe the runner already picked is never replaced.
+    shoes.give_default_to_new_runs(
+        conn, [activity_id for activity_id in new_ids if after[activity_id][0]]
+    )
     outcome = SyncOutcome(
         "ok",
         "",

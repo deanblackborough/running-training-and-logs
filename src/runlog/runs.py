@@ -4,7 +4,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date
 
-from runlog import enrichment, zones
+from runlog import enrichment, shoes, zones
 from runlog.db.connection import is_row_id
 from runlog.formatting import (
     format_date,
@@ -39,6 +39,7 @@ class RunRow:
     missing: bool = False  # Garmin stopped listing it: kept, with its notes (D16)
     has_workout: bool = False  # done against a planned workout (plan M10): the "Workout" badge
     workout_name: str | None = None  # that workout's name, for the badge's hover text
+    shoe: str | None = None  # the shoe it was done in, when it has one
 
 
 @dataclass
@@ -127,6 +128,7 @@ def list_page(
     ids = [row["garmin_activity_id"] for row in activities]
     saved = _saved_summaries(conn, ids)
     planned = _workout_names(conn, ids)
+    worn = shoes.shoe_names(conn, ids)
     rows = []
     for row in activities:
         found = saved.get(row["garmin_activity_id"])
@@ -154,6 +156,7 @@ def list_page(
                 missing=row["missing_from_garmin_at"] is not None,
                 has_workout=row["garmin_activity_id"] in planned,
                 workout_name=planned.get(row["garmin_activity_id"]),
+                shoe=worn.get(row["garmin_activity_id"]),
             )
         )
     return RunPage(rows=rows, page=page, has_newer=page > 1, has_older=has_older)

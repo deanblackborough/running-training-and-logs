@@ -123,6 +123,19 @@ to add your notes.
   have to plan around: start a line with a date (`2026-12-03`, or `2026-12-03 to 2026-12-05`) and
   it drops out of the pack once the date has passed, and a line with no date always goes in.
   All of it is stored in the database, not in a file, so it never ends up in git.
+* **Shoes.** Garmin keeps gear in its own app and doesn't share it (not in its API, not in the
+  activity files), so the shoes are kept here: *Settings*, then *Shoes*. Add a pair with the
+  mileage it has now and the date of the last run that mileage includes. From then on its mileage
+  is that figure plus the runs you do in it, so changing the shoe on a run later corrects both
+  pairs. New runs are given your default shoe when they sync, and a run's page lets you pick
+  another when you wore something else. Nothing is filled in backwards: runs from before the date
+  have no shoe. Each pair has a distance you replace it at (650 km unless you change it), and the
+  main page says when a pair is within 10% of it. A pair that has runs can be retired, not
+  deleted. Each run in the pack for Claude, and in a single run export, says which shoe it was in
+  and how far that pair had gone by the end of the run against the distance you replace it at (so
+  a sore spot can be set beside the miles on the shoe at the time), and the pack has a *Shoes*
+  section with each pair's mileage today. The dashboard data leaves shoes out, because it holds
+  only totals and nothing you typed.
 * **Export.** The *Export* page has three tabs, for three different jobs:
 
   | Tab | What you get | Size | Use it when |
@@ -141,9 +154,9 @@ to add your notes.
   | *Request for Claude* | A ready-written request put in front of the data. `analysis` reviews your recent training and outlines the next two weeks. `plan` writes a training plan: fill in its `[brackets]`. |
   | *Format* | Markdown reads best pasted into Claude. JSON is the same facts as structured data, for a script. |
 
-  Read what you export before you share it: your titles and notes appear exactly as you typed
-  them. Garmin's own names for your runs, GPS data and ids are never included. The same things
-  from the command line (`runlog export --help` explains every option):
+  Read what you export before you share it: your titles, notes and shoe names appear exactly as
+  you typed them. Garmin's own names for your runs, GPS data and ids are never included. The same
+  things from the command line (`runlog export --help` explains every option):
 
   ```bash
   docker compose run --rm app runlog export --run
@@ -183,8 +196,8 @@ A change to `.env` only reaches the app when the container is made again: `docke
 
 ## Backups
 
-Your notes and ratings are the one thing that can't be fetched from Garmin again, so the app backs
-up the database by itself:
+Your notes, ratings and shoes are the things that can't be fetched from Garmin again, so the
+app backs up the database by itself:
 
 * **Every day at 06:30**, half an hour after the sync, while the app is running. If the computer was
   off then, it backs up as soon as the app is running again. It keeps the newest 14 in `data/backups/`

@@ -16,7 +16,7 @@
             {% if r.needs_notes %}<span class="badge">Needs notes</span>{% endif %}
             {% if r.missing %}<span class="tag" title="Garmin no longer lists this activity. It is kept here, with your notes.">not on Garmin</span>{% endif %}
           </span>
-          <span class="run-meta">{{ r.date_label }} · {{ r.type_label }}{% if r.garmin_name %} · {{ r.garmin_name }}{% endif %}</span>
+          <span class="run-meta">{{ r.date_label }} · {{ r.type_label }}{% if r.shoe %} · {{ r.shoe }}{% endif %}{% if r.garmin_name %} · {{ r.garmin_name }}{% endif %}</span>
           <span class="run-stats">{{ r.distance }} · {{ r.time }}{% if r.is_run %} · {{ r.pace }}{% endif %} · HR {{ r.avg_hr }}</span>
           {% if r.chips %}
             <span class="chips">{% for chip in r.chips %}<span class="chip">{{ chip }}</span>{% endfor %}</span>

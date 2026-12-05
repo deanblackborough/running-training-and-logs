@@ -53,6 +53,90 @@ def test_the_planned_workout_tables_are_part_of_the_row_check(conn):
     assert (counted["workouts"], counted["workout_steps"]) == (1, 2)
 
 
+def test_the_shoe_tables_are_part_of_the_row_check(conn):
+    add_activity(conn, 1)
+    conn.execute("INSERT INTO shoes (name, as_of_date) VALUES ('Made-up shoe', '2026-12-01')")
+    conn.execute("INSERT INTO activity_shoes (activity_id, shoe_id) VALUES (1, 1)")
+    counted = backup._row_counts(conn)
+    assert (counted["shoes"], counted["activity_shoes"]) == (1, 1)
+
+
+def test_a_backup_of_the_shoes_comes_back_in_a_restore(
+    conn, settings, tmp_path, monkeypatch, capsys
+):
+    from runlog import shoes
+
+    add_activity(conn, 1)
+    shoe_id = shoes.create_shoe(
+        conn,
+        {"name": "Made-up shoe", "start_km": "250", "as_of_date": "2026-12-01"},
+        today=datetime(2026, 12, 5).date(),
+    )
+    shoes.set_run_shoe(conn, 1, shoe_id)
+    target = backup_database(settings.db_path, tmp_path / "backups", now=NOW)
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "restored"))
+    assert main(["restore", "--from", str(target)]) == 0
+    assert "1 shoes." in capsys.readouterr().out
+    with closing(sqlite3.connect(tmp_path / "restored" / "runlog.db")) as db:
+        assert db.execute("SELECT name, start_km FROM shoes").fetchall() == [
+            ("Made-up shoe", 250.0)
+        ]
+        assert db.execute("SELECT activity_id, shoe_id FROM activity_shoes").fetchall() == [(1, 1)]
+
+
+def older_database(path, *, before="0012"):
+    """A database as an older version of the app left it: only the migrations before `before`."""
+    from importlib import resources
+    from pathlib import Path
+
+    from runlog.db import connect, migrate
+
+    folder = Path(path).parent / "older-migrations"
+    folder.mkdir(parents=True, exist_ok=True)
+    package = resources.files("runlog.db") / "migrations"
+    for entry in package.iterdir():
+        if entry.name.endswith(".sql") and entry.name[:4] < before:
+            (folder / entry.name).write_text(entry.read_text(encoding="utf-8"), encoding="utf-8")
+    with closing(connect(path)) as db:
+        migrate(db, folder)
+        db.execute(
+            "INSERT INTO activities (garmin_activity_id, start_time_utc, local_date, type, is_run)"
+            " VALUES (1, '2026-01-01T07:00:00Z', '2026-01-01', 'running', 1)"
+        )
+        db.commit()
+
+
+def test_a_backup_made_before_the_shoes_existed_can_still_be_made_and_restored(
+    tmp_path, monkeypatch, capsys
+):
+    """The backup the deploy takes just before a migration is the one to restore if it goes wrong."""
+    old = tmp_path / "old" / "runlog.db"
+    older_database(old)
+    with closing(sqlite3.connect(old)) as db:
+        assert db.execute("SELECT name FROM sqlite_master WHERE name = 'shoes'").fetchone() is None
+    target = backup_database(old, tmp_path / "backups", now=NOW)  # the new code, an old database
+    assert counts(target)["activities"] == 1
+
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "restored"))
+    assert main(["restore", "--from", str(target)]) == 0
+    out = capsys.readouterr().out
+    assert "1 activities" in out and "shoes" not in out
+    assert main(["init-db"]) == 0  # and then the app brings it up to date
+    with closing(sqlite3.connect(tmp_path / "restored" / "runlog.db")) as db:
+        assert db.execute("SELECT COUNT(*) FROM shoes").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM activities").fetchone()[0] == 1
+
+
+def test_a_file_that_is_not_our_database_is_still_refused(tmp_path, monkeypatch, capsys):
+    """Leaving out the tables a later migration adds must not make just any database acceptable."""
+    other = tmp_path / "runlog-20261122-093015.db"
+    with closing(sqlite3.connect(other)) as db:
+        db.execute("CREATE TABLE something_else (x INTEGER)")
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "restored"))
+    assert main(["restore", "--from", str(other)]) == 1
+    assert "not a database runlog can read" in capsys.readouterr().err
+
+
 def test_the_backup_opens_and_holds_the_same_enrichment_rows(populated, tmp_path):
     target = backup_database(populated.db_path, tmp_path / "backups", now=NOW)
     assert target.name == "runlog-20261122-093015.db"

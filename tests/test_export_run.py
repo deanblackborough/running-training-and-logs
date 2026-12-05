@@ -9,6 +9,7 @@ from datetime import date
 import pytest
 
 import seed
+from runlog import shoes
 from runlog.export import (
     available_prompts,
     build_pack,
@@ -217,6 +218,9 @@ def test_every_part_a_pack_can_have_is_explained(log):
         hr_zone1_floor="103", hr_zone2_floor="128", hr_zone3_floor="144",
         hr_zone4_floor="156", hr_zone5_floor="170",
     )  # fmt: skip
+    shoes.create_shoe(
+        log, {"name": "Made-up shoe", "start_km": "100", "as_of_date": "2026-10-01"}, today=TODAY
+    )
     seen = set()
     for options in ({"weeks": 4, "history_months": 2}, {"last": 1}):
         text = render_markdown(build_pack(log, today=TODAY, **options))

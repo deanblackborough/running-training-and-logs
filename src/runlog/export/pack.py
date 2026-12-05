@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
-from runlog import dashboard, enrichment, profile, rollups, workouts
+from runlog import dashboard, enrichment, profile, rollups, shoes, workouts
 from runlog.enrichment import EnrichmentType
 from runlog.export import periods, units
 from runlog.export.periods import Highlights, PeriodContext
@@ -35,10 +35,11 @@ from runlog.zones import (
     run_zone_times_of,
 )
 
-# 5: review fixes (M11): notes split into ratings and text, the watch's share of a rating, a lap's
-# average against its step's range, what is not recorded, the easy ceiling. 4: planned workouts
-# (M10). 3: months of history, zone sets, easy... (M8).
-SCHEMA_VERSION = 5
+# 6: shoes (a shoe on each run, and a list of them). 5: review fixes (M11): notes split into
+# ratings and text, the watch's share of a rating, a lap's average against its step's range, what
+# is not recorded, the easy ceiling. 4: planned workouts (M10). 3: months of history, zone sets,
+# easy... (M8).
+SCHEMA_VERSION = 6
 MAX_WEEKS = 104
 MAX_RUNS = 500  # the most `last` can ask for: 104 weeks at 4 runs a week, rounded up
 MAX_HISTORY_MONTHS = 240  # twenty years: more than any history there will be
@@ -66,8 +67,9 @@ MAX_MARKED_LEFTOVER_M = 750
 # What the app has no place to record, or does not put in the pack. The pack says so, because a
 # reader can't tell "nothing happened" from "nothing is recorded". An item is dropped when the
 # runner has set up a type with one of its keys: then it is recorded, run by run.
+SHOE_KEYS = ("shoes", "shoe", "gear")
 NOT_RECORDED = (
-    ("shoes", ("shoes", "shoe", "gear")),
+    ("shoes", SHOE_KEYS),
     ("the route (coordinates are left out on purpose)", ("route",)),
     ("fuel and drink", ("fuel", "nutrition", "drink")),
     ("the weather and temperature", ("weather", "conditions", "temperature")),
@@ -114,11 +116,13 @@ def reading_guide(
     easy_ceiling: bool = False,
     limits: bool = False,
     fixed_points: bool = False,
+    shoes: bool = False,
 ) -> list[str]:
     """How to read the pack. It names the types that count as notes, so a type you add appears.
 
     `easy_ceiling` says the Athlete section gives today's top of zone 2, so the guide can point
     at it. `limits` and `fixed_points` say the runner has typed some, so the guide explains them.
+    `shoes` says the runner keeps a list of shoes, so the guide explains the Shoes section.
     """
     notes = ", ".join(note_keys) if note_keys else "none set up"
     guide = [
@@ -224,6 +228,19 @@ def reading_guide(
             "typed them. A line with a date is only here until that date has passed, and a line "
             "with no date is standing and always here. A day with a fixed point may leave no "
             "room for a run, whatever the data from earlier weeks says."
+        )
+    if shoes:
+        guide.append(
+            "Shoe, on a run, is the pair the runner wore, as they named it, and how far that "
+            "pair had gone once the run was done, against the distance the runner plans to "
+            "replace it at (for example 412.6 of 650 km). A pair's mileage is the mileage the "
+            "runner gave it when they added it, plus the runs done in it since. A run from "
+            "before then is already inside that starting mileage, so how far the pair had gone "
+            "at that run is not known: it shows the pair's mileage on the date the runner gave, "
+            "which includes the run (for example 25.5 of 650 km by 2026-12-05, which includes "
+            "this run). The Shoes section gives each pair's mileage today, and how many runs and "
+            "kilometres of this pack were in it. A run with no shoe has none recorded, which "
+            "says nothing about what was worn."
         )
     guide += [
         f"Notes means everything the runner adds themselves: {notes}. The pack counts the runs "
@@ -432,6 +449,14 @@ class RunEntry:
     watch_suggestions: dict[str, int] = field(default_factory=dict)
     laps: list[LapLine] = field(default_factory=list)
     planned_workout: PlannedWorkoutEntry | None = None  # None: none that we can see (or compact)
+    shoe: str | None = None  # the pair worn, as the runner named it. None: none recorded
+    # How far that pair had gone once this run was done, and the distance the runner replaces it
+    # at. None: no shoe. A run in the mileage the runner gave the pair has the date that mileage is
+    # for in shoe_km_as_of, and the figure then includes the run (how far it had gone at the run
+    # itself isn't known). None there: the figure is the mileage after this run
+    shoe_km: float | None = None
+    shoe_replace_at_km: float | None = None
+    shoe_km_as_of: str | None = None
     # "compact": a run in an older week. Its laps, zones, split, cadence and training figures are
     # left out to save space, which is not the same as not recorded.
     detail: str = FULL
@@ -624,6 +649,20 @@ class FixedPointEntry:
 
 
 @dataclass
+class ShoeEntry:
+    """A pair of shoes: how far it has gone, and how much of that is in this pack."""
+
+    name: str  # as the runner named it
+    km: float  # the mileage they gave it, plus the runs done in it since
+    replace_at_km: float  # the distance they plan to replace it at
+    used_pct: int  # km as a share of replace_at_km
+    status: str  # "in use", "nearly at its limit", "past its limit" or "retired"
+    retired_on: str | None
+    runs_in_pack: int
+    km_in_pack: float
+
+
+@dataclass
 class Selection:
     """What was asked for: the last N runs, the last N weeks, or everything since a date."""
 
@@ -655,6 +694,8 @@ class Pack:
     weeks: list[WeekEntry]
     rolling: RollingTotals
     daily: DayByDay
+    # The pairs in use, and any retired pair a run in the pack was done in. Empty: no shoes kept
+    shoes: list[ShoeEntry] = field(default_factory=list)
     schema_version: int = SCHEMA_VERSION
 
     @property
@@ -805,11 +846,13 @@ def build_pack(
         conn, [row["garmin_activity_id"] for row in run_rows if row["local_date"] >= detail_from]
     )
 
+    worn = shoes.shoes_at_runs(conn, run_ids_in_pack)
     runs: list[RunEntry] = []
     ranges_by_run: list[tuple[RunEntry, ZoneRanges]] = []
     for row in run_rows:
         compact = row["local_date"] < detail_from
         entry = _run_entry(row, saved, laps, notes_start, compact)
+        _set_shoe(entry, worn.get(row["garmin_activity_id"]))
         if not compact:
             entry.planned_workout = _planned_workout(conn, row["garmin_activity_id"])
         runs.append(entry)
@@ -913,6 +956,8 @@ def build_pack(
             )
 
     used_type_keys = {entry.key for run in runs for entry in run.entries}
+    shoe_entries = _shoe_entries(shoes.list_uses(conn), runs)
+    kept_shoes = bool(conn.execute("SELECT 1 FROM shoes LIMIT 1").fetchone())
     athlete = _athlete(values)
     limit_lines = _typed_lines(values.get(profile.LIMITS, ""))
     fixed_point_entries = _fixed_points(values, today)
@@ -935,6 +980,7 @@ def build_pack(
             easy_ceiling=EASY_CEILING in athlete,
             limits=bool(limit_lines),
             fixed_points=bool(fixed_point_entries),
+            shoes=bool(shoe_entries),
         ),
         data_notes=[*_data_notes(values, notes_start, note_keys), *extra_notes],
         missing_data=_missing_data(
@@ -946,7 +992,7 @@ def build_pack(
             today=today,
             first_run_reached=first_run if history_start == first_run else None,
         ),
-        not_recorded=_not_recorded(types),
+        not_recorded=_not_recorded(types, shoes_kept=kept_shoes),
         notes_types=note_keys,
         legend=_legend(types, used_type_keys),
         totals=totals,
@@ -965,6 +1011,7 @@ def build_pack(
             },
         ),
         daily=_day_by_day(conn, today=today),
+        shoes=shoe_entries,
     )
 
 
@@ -1066,6 +1113,7 @@ def build_run(conn: sqlite3.Connection, *, today: date, activity_id: int) -> Run
         compact=False,
     )
     entry.planned_workout = _planned_workout(conn, activity_id)
+    _set_shoe(entry, shoes.shoes_at_runs(conn, [activity_id]).get(activity_id))
     ranges = ranges_of(row)
     zone_sets = _assign_zone_sets([(entry, ranges)]) if ranges is not None else []
     return RunExport(
@@ -1661,6 +1709,7 @@ def _missing_data(
     no_laps = sum(1 for run in in_full if not run.laps)
     if no_laps:
         notes.append(f"Laps are missing for {no_laps} of the {len(in_full)} runs shown in full.")
+    notes += _shoe_gap(conn, runs)
     notes += _wellness_gaps(conn, context, span_start, today)
     if first_run_reached is not None:
         notes.append(
@@ -1696,10 +1745,74 @@ def _wellness_gaps(
     return notes
 
 
-def _not_recorded(types: list[EnrichmentType]) -> list[str]:
-    """What the app has no place for, minus anything the runner has since set up a type for."""
+def _not_recorded(types: list[EnrichmentType], *, shoes_kept: bool = False) -> list[str]:
+    """What the app has no place for, minus anything the runner has since set up a type for.
+
+    Shoes are recorded once the runner keeps a list of them, so they are no longer listed here.
+    """
     active = {t.key for t in types if t.active}
-    return [text for text, keys in NOT_RECORDED if not active.intersection(keys)]
+    return [
+        text
+        for text, keys in NOT_RECORDED
+        if not active.intersection(keys) and not (shoes_kept and keys == SHOE_KEYS)
+    ]
+
+
+def _set_shoe(entry: RunEntry, worn: shoes.ShoeAtRun | None) -> None:
+    """Say which shoe the run was done in, and how far it had gone by the end of the run."""
+    if worn is None:
+        return
+    entry.shoe = worn.name
+    entry.shoe_km = round(worn.km, 1)
+    entry.shoe_replace_at_km = round(worn.replace_at_km, 1)
+    entry.shoe_km_as_of = worn.as_of.isoformat() if worn.as_of else None
+
+
+def _shoe_gap(conn: sqlite3.Connection, runs: list[RunEntry]) -> list[str]:
+    """Says how many runs have a shoe, when the runner keeps shoes and some runs have none."""
+    first = conn.execute("SELECT MIN(as_of_date) FROM shoes").fetchone()[0]
+    with_shoe = sum(1 for run in runs if run.shoe)
+    if first is None or with_shoe == len(runs):
+        return []
+    return [
+        f"A shoe is recorded for {with_shoe} of the {len(runs)} runs in this pack. The runner "
+        f"only started recording shoes after {first}, so earlier runs have none, and a later run "
+        "has none where no shoe was chosen."
+    ]
+
+
+def _shoe_entries(uses: list[shoes.ShoeUse], runs: list[RunEntry]) -> list[ShoeEntry]:
+    """The pairs in use, and any retired pair that a run in the pack was done in."""
+    in_pack: dict[str, list[RunEntry]] = {}
+    for run in runs:
+        if run.shoe:
+            in_pack.setdefault(run.shoe, []).append(run)
+    entries = []
+    for use in uses:
+        worn = in_pack.get(use.shoe.name, [])
+        if not use.shoe.active and not worn:
+            continue
+        if not use.shoe.active:
+            status = "retired"
+        elif use.share >= 1:
+            status = "past its limit"
+        elif use.near_limit:
+            status = "nearly at its limit"
+        else:
+            status = "in use"
+        entries.append(
+            ShoeEntry(
+                name=use.shoe.name,
+                km=round(use.km, 1),
+                replace_at_km=round(use.shoe.replace_at_km, 1),
+                used_pct=round(use.share * 100),
+                status=status,
+                retired_on=use.shoe.retired_on.isoformat() if use.shoe.retired_on else None,
+                runs_in_pack=len(worn),
+                km_in_pack=round(sum(run.distance_km or 0 for run in worn), 1),
+            )
+        )
+    return entries
 
 
 def _note_counts(runs: list[RunEntry]) -> NoteCounts:

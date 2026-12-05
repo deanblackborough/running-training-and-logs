@@ -13,7 +13,7 @@ from datetime import date, timedelta
 import pytest
 
 from fit_factory import lap, make_fit_zip
-from runlog import backup, profile
+from runlog import backup, profile, shoes
 from runlog.cli import main
 from runlog.config import load_settings
 from runlog.db import connect
@@ -39,6 +39,8 @@ def mine(conn):
         "enrichments": rows(conn, "enrichments"),
         "types": rows(conn, "enrichment_types"),
         "profile": rows(conn, "profile", "key"),
+        "shoes": rows(conn, "shoes"),
+        "run_shoes": rows(conn, "activity_shoes", "activity_id"),
     }
 
 
@@ -79,6 +81,22 @@ def lived_in(conn, keyed, source):
         current_phase="base",
         phase_base="Mostly easy.",
     )
+    # Two shoes, one the default: run 11 in the default and run 22 in the other, chosen by hand.
+    default = shoes.create_shoe(
+        conn,
+        {
+            "name": "Made-up Pegasus",
+            "start_km": "300",
+            "as_of_date": "2026-10-01",
+            "is_default": "1",
+        },
+        today=TODAY,
+    )
+    other = shoes.create_shoe(
+        conn, {"name": "Made-up Speedgoat", "as_of_date": "2026-10-01"}, today=TODAY
+    )
+    shoes.set_run_shoe(conn, 11, default)
+    shoes.set_run_shoe(conn, 22, other)
     save(conn, 11, "title", text="Out by the river")
     save(conn, 11, "notes", text="legs felt heavy\nthen fine")
     save(conn, 11, "feel", num=2)
@@ -231,7 +249,14 @@ def test_a_sync_after_a_restore_carries_on_with_no_duplicates_and_no_lost_notes(
             r[0] for r in restored.execute("SELECT garmin_activity_id FROM activities ORDER BY 1")
         ]
         assert ids == [11, 22, 33, 44]
-        assert mine(restored) == lived_in
+        after = mine(restored)
+        # The new run was given the default shoe (it is the only change); the runs that were
+        # already there kept the shoes they had, and everything else of the runner's is as it was.
+        assert after["run_shoes"][:2] == lived_in["run_shoes"]
+        assert [(run, shoe) for run, shoe, _ in after["run_shoes"]] == [(11, 1), (22, 2), (44, 1)]
+        assert {k: v for k, v in after.items() if k != "run_shoes"} == {
+            k: v for k, v in lived_in.items() if k != "run_shoes"
+        }
 
 
 def test_the_backup_taken_before_a_change_still_has_the_old_notes(
