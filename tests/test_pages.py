@@ -1920,7 +1920,7 @@ def test_the_request_for_claude_can_be_left_out(client, conn):
 def test_the_export_page_can_show_json(client, conn):
     seeded_run(conn, 1, recent_day())
     data = json.loads(textarea_text(client.get("/export?format=json").text))
-    assert data["schema_version"] == 5
+    assert data["schema_version"] == 6
     assert sum(len(week["runs"]) for week in data["weeks"]) == 1
 
 
@@ -2055,7 +2055,7 @@ def test_the_pack_can_be_downloaded_as_a_file(client, conn):
     assert js.headers["content-type"].startswith("application/json") and js.headers[
         "content-disposition"
     ].endswith('.json"')
-    assert json.loads(js.text)["schema_version"] == 5
+    assert json.loads(js.text)["schema_version"] == 6
 
 
 def test_a_bad_download_request_is_a_readable_400(client, conn):

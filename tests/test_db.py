@@ -29,6 +29,7 @@ def test_a_fresh_database_gets_every_migration(settings):
         "0009_planned_workouts",
         "0010_training_effect_label",
         "0011_auth",
+        "0012_shoes",
     ]
     assert {
         "activities",
@@ -41,13 +42,15 @@ def test_a_fresh_database_gets_every_migration(settings):
         "profile",
         "sync_runs",
         "auth",
+        "shoes",
+        "activity_shoes",
         "schema_migrations",
     } <= tables
 
 
 def test_migrating_twice_changes_nothing(conn):
     assert migrate(conn) == []
-    assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 11
+    assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 12
     assert conn.execute("SELECT COUNT(*) FROM enrichment_types").fetchone()[0] == 6
 
 
@@ -247,7 +250,7 @@ def test_status_counts_what_is_there(conn, settings):
     add_activity(conn, 1, is_run=1)
     add_activity(conn, 2, is_run=0)
     assert read_status(settings.db_path) == {
-        "schema_version": "0011_auth",
+        "schema_version": "0012_shoes",
         "activities": 2,
         "runs": 1,
         "enrichment_types": 6,
