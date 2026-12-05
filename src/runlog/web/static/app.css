@@ -271,6 +271,16 @@ input[type="text"], input[type="password"], input[type="number"], input[type="da
   width: 100%; font: inherit; padding: 0.55rem 0.65rem; color: var(--text); background: var(--bg);
   border: 1px solid var(--border); border-radius: 10px;
 }
+/* A native select is drawn by the browser: Safari ignores its padding and height, so it came out
+   thinner than the inputs and buttons beside it. Drawn by us instead, with the arrow made from two
+   gradients (no image to fetch, and it follows the theme), it is the same height as a button. */
+select {
+  appearance: none; -webkit-appearance: none; min-height: 2.75rem; padding-right: 2.2rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 1.2rem) 50%, calc(100% - 0.85rem) 50%;
+  background-size: 0.36rem 0.36rem; background-repeat: no-repeat;
+}
 input.note { margin-top: 0.5rem; font-size: 0.9rem; }
 input.number { max-width: 12rem; }
 textarea { resize: vertical; }
