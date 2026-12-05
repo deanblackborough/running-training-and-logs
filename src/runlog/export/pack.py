@@ -231,11 +231,16 @@ def reading_guide(
         )
     if shoes:
         guide.append(
-            "Shoe, on a run, is the pair the runner wore, as they named it. The Shoes section "
-            "gives each pair's mileage (the mileage the runner gave it when they added it, plus "
-            "the runs done in it since) beside the distance they plan to replace it at, and how "
-            "many runs and kilometres of this pack were in it. A run with no shoe has none "
-            "recorded, which says nothing about what was worn."
+            "Shoe, on a run, is the pair the runner wore, as they named it, and how far that "
+            "pair had gone once the run was done, against the distance the runner plans to "
+            "replace it at (for example 412.6 of 650 km). A pair's mileage is the mileage the "
+            "runner gave it when they added it, plus the runs done in it since. A run from "
+            "before then is already inside that starting mileage, so how far the pair had gone "
+            "at that run is not known: it shows the pair's mileage on the date the runner gave, "
+            "which includes the run (for example 25.5 of 650 km by 2026-12-05, which includes "
+            "this run). The Shoes section gives each pair's mileage today, and how many runs and "
+            "kilometres of this pack were in it. A run with no shoe has none recorded, which "
+            "says nothing about what was worn."
         )
     guide += [
         f"Notes means everything the runner adds themselves: {notes}. The pack counts the runs "
@@ -445,6 +450,13 @@ class RunEntry:
     laps: list[LapLine] = field(default_factory=list)
     planned_workout: PlannedWorkoutEntry | None = None  # None: none that we can see (or compact)
     shoe: str | None = None  # the pair worn, as the runner named it. None: none recorded
+    # How far that pair had gone once this run was done, and the distance the runner replaces it
+    # at. None: no shoe. A run in the mileage the runner gave the pair has the date that mileage is
+    # for in shoe_km_as_of, and the figure then includes the run (how far it had gone at the run
+    # itself isn't known). None there: the figure is the mileage after this run
+    shoe_km: float | None = None
+    shoe_replace_at_km: float | None = None
+    shoe_km_as_of: str | None = None
     # "compact": a run in an older week. Its laps, zones, split, cadence and training figures are
     # left out to save space, which is not the same as not recorded.
     detail: str = FULL
@@ -834,13 +846,13 @@ def build_pack(
         conn, [row["garmin_activity_id"] for row in run_rows if row["local_date"] >= detail_from]
     )
 
-    worn = shoes.shoe_names(conn, run_ids_in_pack)
+    worn = shoes.shoes_at_runs(conn, run_ids_in_pack)
     runs: list[RunEntry] = []
     ranges_by_run: list[tuple[RunEntry, ZoneRanges]] = []
     for row in run_rows:
         compact = row["local_date"] < detail_from
         entry = _run_entry(row, saved, laps, notes_start, compact)
-        entry.shoe = worn.get(row["garmin_activity_id"])
+        _set_shoe(entry, worn.get(row["garmin_activity_id"]))
         if not compact:
             entry.planned_workout = _planned_workout(conn, row["garmin_activity_id"])
         runs.append(entry)
@@ -1101,7 +1113,7 @@ def build_run(conn: sqlite3.Connection, *, today: date, activity_id: int) -> Run
         compact=False,
     )
     entry.planned_workout = _planned_workout(conn, activity_id)
-    entry.shoe = shoes.shoe_names(conn, [activity_id]).get(activity_id)
+    _set_shoe(entry, shoes.shoes_at_runs(conn, [activity_id]).get(activity_id))
     ranges = ranges_of(row)
     zone_sets = _assign_zone_sets([(entry, ranges)]) if ranges is not None else []
     return RunExport(
@@ -1744,6 +1756,16 @@ def _not_recorded(types: list[EnrichmentType], *, shoes_kept: bool = False) -> l
         for text, keys in NOT_RECORDED
         if not active.intersection(keys) and not (shoes_kept and keys == SHOE_KEYS)
     ]
+
+
+def _set_shoe(entry: RunEntry, worn: shoes.ShoeAtRun | None) -> None:
+    """Say which shoe the run was done in, and how far it had gone by the end of the run."""
+    if worn is None:
+        return
+    entry.shoe = worn.name
+    entry.shoe_km = round(worn.km, 1)
+    entry.shoe_replace_at_km = round(worn.replace_at_km, 1)
+    entry.shoe_km_as_of = worn.as_of.isoformat() if worn.as_of else None
 
 
 def _shoe_gap(conn: sqlite3.Connection, runs: list[RunEntry]) -> list[str]:

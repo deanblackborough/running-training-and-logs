@@ -164,6 +164,61 @@ def shoe_names(conn: sqlite3.Connection, activity_ids: Iterable[int]) -> dict[in
     return {row["activity_id"]: row["name"] for row in rows}
 
 
+@dataclass(frozen=True)
+class ShoeAtRun:
+    """The shoe a run was done in, and how far that shoe had gone.
+
+    Normally `km` is the mileage once the run was done. A run dated on or before the shoe's as-of
+    date is already inside its starting mileage, so how far the shoe had gone at that run can't be
+    worked out: `km` is then the starting mileage and `as_of` is the date it is for, which is
+    after the run and includes it.
+    """
+
+    name: str
+    km: float
+    replace_at_km: float
+    as_of: date | None  # None: km is the mileage after this run
+
+
+# Each run's running total for its shoe, worked out over all the shoe's runs in the order they
+# were done (two runs that start together go by their ids), then cut down to the runs asked for.
+# A run dated on or before the shoe's as-of date adds nothing, because the starting mileage
+# already holds it: how far the shoe had gone at such a run is not known, so it gets the starting
+# mileage and the date that is for.
+_AT_RUN_SQL = """
+SELECT activity_id, name, replace_at_km, counted, as_of_date,
+       start_km + cumulative_m / 1000.0 AS km, start_km
+  FROM (
+    SELECT x.activity_id, s.name, s.start_km, s.replace_at_km, s.as_of_date,
+           a.local_date > s.as_of_date AS counted,
+           SUM(CASE WHEN a.local_date > s.as_of_date THEN COALESCE(a.distance_m, 0) ELSE 0 END)
+             OVER (PARTITION BY s.id ORDER BY a.start_time_utc, a.garmin_activity_id
+                   ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cumulative_m
+      FROM activity_shoes x
+      JOIN shoes s ON s.id = x.shoe_id
+      JOIN activities a ON a.garmin_activity_id = x.activity_id
+  )
+ WHERE activity_id IN ({marks})
+"""
+
+
+def shoes_at_runs(conn: sqlite3.Connection, activity_ids: Iterable[int]) -> dict[int, ShoeAtRun]:
+    """For each of these runs that has a shoe: its name and its mileage once the run was done."""
+    ids = list(activity_ids)
+    if not ids:
+        return {}
+    rows = conn.execute(_AT_RUN_SQL.format(marks=", ".join("?" for _ in ids)), ids)
+    return {
+        row["activity_id"]: ShoeAtRun(
+            name=row["name"],
+            km=row["km"] if row["counted"] else row["start_km"],
+            replace_at_km=row["replace_at_km"],
+            as_of=None if row["counted"] else date.fromisoformat(row["as_of_date"]),
+        )
+        for row in rows
+    }
+
+
 def shoe_of(conn: sqlite3.Connection, activity_id: int) -> int | None:
     """The id of the shoe a run was done in, or None when it has none."""
     row = conn.execute(

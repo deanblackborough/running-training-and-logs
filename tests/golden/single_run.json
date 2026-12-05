@@ -67,6 +67,9 @@
     "laps": [],
     "planned_workout": null,
     "shoe": null,
+    "shoe_km": null,
+    "shoe_replace_at_km": null,
+    "shoe_km_as_of": null,
     "detail": "full"
   },
   "zone_set": {

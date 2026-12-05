@@ -292,6 +292,19 @@ def _fixed_point_line(point: FixedPointEntry) -> str:
     return f"- {when}: {point.text}"
 
 
+def _shoe_text(run: RunEntry, *, compact: bool = False) -> str:
+    """The pair a run was done in, with how far it had gone by the end of the run."""
+    name = _one_line(run.shoe or "")
+    if run.shoe_km is None or run.shoe_replace_at_km is None:
+        return name
+    figure = f"{run.shoe_km:g} of {run.shoe_replace_at_km:g} km"
+    if run.shoe_km_as_of:
+        # In the mileage the runner gave the pair: the figure is for a later date, run included.
+        when = f" by {run.shoe_km_as_of}" + ("" if compact else ", which includes this run")
+        return f"{name} ({figure}{when})"
+    return f"{name} ({figure}{'' if compact else ' after this run'})"
+
+
 def _shoe_line(shoe: ShoeEntry) -> str:
     """A pair of shoes: its mileage against the replace-at distance, and its share of the pack."""
     status = shoe.status if shoe.retired_on is None else f"retired {shoe.retired_on}"
@@ -781,7 +794,7 @@ def _run_lines(run: RunEntry, notes_label: str, ranges: _ZoneRangesShown) -> lis
         facts.append(f"max HR {run.max_hr}")
     lines = [f"### {header[0]} ({', '.join(facts)})"]
     if run.shoe:
-        lines.append(f"Shoe: {_one_line(run.shoe)}")
+        lines.append(f"Shoe: {_shoe_text(run)}")
 
     if run.run_walk:
         text = " · ".join(_split_parts(run.run_walk, pace=True))
@@ -853,7 +866,7 @@ def _compact_run_line(run: RunEntry) -> str:
     if run.easy_pct is not None:
         facts.append(f"easy {run.easy_pct:.0f}%")
     if run.shoe:
-        facts.append(f"shoe {_one_line(run.shoe)}")
+        facts.append(f"shoe {_shoe_text(run, compact=True)}")
     facts += [_rating_text(entry) for entry in run.entries]
     facts += [f"{key} {value} (watch)" for key, value in run.watch_suggestions.items()]
     if run.notes_status == "not_recorded":
