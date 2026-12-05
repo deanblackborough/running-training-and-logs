@@ -396,7 +396,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         start = profile.get_enrichment_start_date(conn)
         title = runs.get_title(conn, activity_id)
         type_label = format_type(activity["type"])
-        hero_value, _, hero_unit = format_km(activity["distance_m"]).partition(" ")
+        hero = _hero(activity)
         older, newer = runs.neighbours(conn, activity)
         view = {
             "id": activity_id,
@@ -406,7 +406,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             # An ordinary run isn't labelled "Running" on every page: only the other kinds are.
             "type_note": type_label if type_label != "Running" else None,
             "is_run": is_run,
-            "hero": {"value": hero_value, "unit": hero_unit},
+            "hero": hero,
             "older": older,
             "newer": newer,
             "missing_since": (
@@ -418,7 +418,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 is_run, activity["local_date"], runs.has_notes(conn, activity_id), start
             ),
             "easy": runs.easy_breakdown(activity) if is_run else None,
-            "meta": _meta(activity, is_run),
+            "meta": _meta(activity, is_run, time_is_hero=bool(hero and hero["is_time"])),
             "more": _more(activity, is_run),
         }
         zone_rows = runs.zone_rows(activity) if is_run else []
@@ -443,10 +443,33 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             ),
         }
 
-    def _meta(activity: sqlite3.Row, is_run: bool) -> list[tuple[str, str]]:
-        """The four figures under Easy as (value, label): time, pace, heart rate and climb."""
-        meta = [(format_duration(activity["duration_s"]), "time")]
-        if is_run:
+    def _has_distance(activity: sqlite3.Row) -> bool:
+        return bool(activity["distance_m"] and activity["distance_m"] > 0)
+
+    def _hero(activity: sqlite3.Row) -> dict[str, Any] | None:
+        """The big figure at the top: the distance, or the time when there is no distance.
+
+        An indoor ride has no distance, and a dash in type that size is just a black bar. None
+        when there is neither, so the page leaves the space out.
+        """
+        if _has_distance(activity):
+            value, _, unit = format_km(activity["distance_m"]).partition(" ")
+            return {"value": value, "unit": unit, "is_time": False}
+        if activity["duration_s"]:
+            unit = "h" if activity["duration_s"] >= 3600 else "min"
+            return {"value": format_duration(activity["duration_s"]), "unit": unit, "is_time": True}
+        return None
+
+    def _meta(
+        activity: sqlite3.Row, is_run: bool, *, time_is_hero: bool = False
+    ) -> list[tuple[str, str]]:
+        """The figures under Easy as (value, label): time, pace, heart rate and climb.
+
+        The time is left out when the big figure above already is the time, and so is a pace
+        for an activity with no distance, which could only be a dash.
+        """
+        meta = [] if time_is_hero else [(format_duration(activity["duration_s"]), "time")]
+        if is_run and _has_distance(activity):
             pace = format_pace(activity["distance_m"], activity["duration_s"])
             meta.append((pace.removesuffix(" /km"), "pace /km"))
         if activity["avg_hr"] is not None:

@@ -597,6 +597,59 @@ def test_the_run_page_shows_the_numbers_and_the_laps(client, conn):
     assert re.search(r"<td>0.01 km</td><td>0:04</td>\s*<td>–</td>", text)  # no pace for 9 m
 
 
+def hero_of(page):
+    match = re.search(r'<p class="hero">(.*?)</p>', page, re.S)
+    return match.group(1) if match else None
+
+
+def test_an_activity_with_no_distance_leads_with_its_time(client, conn):
+    """An indoor ride has no distance: a dash in the big type is just a black bar."""
+    add_run(conn, 1, "2026-12-04", type_key="indoor_cycling", is_run=0, distance=None,
+            duration=1158.0, avg_hr=109, max_hr=127, name="Easy 22 mins")  # fmt: skip
+    page = client.get("/activities/1").text
+    assert hero_of(page) == '19:18<span class="unit">min</span>'
+    assert "–" not in hero_of(page)
+    meta = re.search(r'<dl class="meta">(.*?)</dl>', page, re.S).group(1)
+    assert "<dt>time</dt>" not in meta  # it is the big figure already
+    assert "<dd>109</dd>" in meta and "average heart rate · 127 max" in meta
+
+
+def test_an_activity_with_a_distance_of_zero_leads_with_its_time_too(client, conn):
+    add_run(
+        conn, 1, "2026-12-04", type_key="indoor_cycling", is_run=0, distance=0.0, duration=600.0
+    )
+    assert hero_of(client.get("/activities/1").text) == '10:00<span class="unit">min</span>'
+
+
+def test_a_long_activity_with_no_distance_says_hours(client, conn):
+    add_run(
+        conn, 1, "2026-12-04", type_key="indoor_cycling", is_run=0, distance=None, duration=3734.0
+    )
+    assert hero_of(client.get("/activities/1").text) == '1:02:14<span class="unit">h</span>'
+
+
+def test_an_activity_with_a_distance_still_leads_with_it(client, conn):
+    add_run(conn, 1, "2026-12-04", type_key="cycling", is_run=0, distance=40000.0, duration=5400.0)
+    page = client.get("/activities/1").text
+    assert hero_of(page) == '40.00<span class="unit">km</span>'
+    assert "<dt>time</dt>" in re.search(r'<dl class="meta">(.*?)</dl>', page, re.S).group(1)
+
+
+def test_an_activity_with_no_distance_and_no_time_leaves_the_big_figure_out(client, conn):
+    add_run(
+        conn, 1, "2026-12-04", type_key="indoor_cycling", is_run=0, distance=None, duration=None
+    )
+    page = client.get("/activities/1")
+    assert page.status_code == 200 and hero_of(page.text) is None
+
+
+def test_a_run_with_no_distance_has_no_pace_tile_of_dashes(client, conn):
+    add_run(conn, 1, "2026-12-04", distance=None, duration=1800.0)
+    page = client.get("/activities/1").text
+    assert hero_of(page) == '30:00<span class="unit">min</span>'
+    assert "pace /km" not in page.split('<dl class="meta">')[1].split("</dl>")[0]
+
+
 def test_a_walk_has_no_laps_or_pace(client, conn):
     add_run(conn, 1, type_key="walking", is_run=0)
     add_laps(conn, 1, (1000.0, 600.0, False))  # even if laps were somehow there

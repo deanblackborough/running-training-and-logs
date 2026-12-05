@@ -40,7 +40,9 @@
     <p id="run-garmin-name" class="muted">{% if view.garmin_name %}Garmin calls it: {{ view.garmin_name }}{% endif %}</p>
   </header>
 
-  <p class="hero">{{ view.hero.value }}{% if view.hero.unit %}<span class="unit">{{ view.hero.unit }}</span>{% endif %}</p>
+  {% if view.hero %}
+    <p class="hero">{{ view.hero.value }}{% if view.hero.unit %}<span class="unit">{{ view.hero.unit }}</span>{% endif %}</p>
+  {% endif %}
 
   {# Easy first, because how much of a run was easy is what matters most. Zone 3 is useful base
      work too, so the whole split is shown, and none of it is a target. #}
