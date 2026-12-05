@@ -93,7 +93,7 @@ step "Sending it to $HOST:$DIR (the NAS asks for your password)"
 
 step "Updating on the NAS (the NAS asks for your password again, for sudo)"
 "${SSH[@]}" -t "$HOST" "cd '$DIR' && sudo sh scripts/nas-update.sh '$COMMIT'" \
-    || die "the update on the NAS did not finish. Read the messages above: they say how far it got."
+    || die "the update on the NAS did not finish. The new files are on the NAS but the app is only changed if the messages above got as far as 'Restarting'. Read them: they say how far it got. Running this again is safe."
 
 step "Done"
 echo "The NAS is running $COMMIT."

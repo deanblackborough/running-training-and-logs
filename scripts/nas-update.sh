@@ -24,6 +24,23 @@ fail() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
 [ -f compose.yaml ] || fail "there is no compose.yaml in $(pwd)"
 [ -f .env ] || fail "there is no .env in $(pwd)"
 
+# A command run over ssh gets a short PATH, without the folder DSM keeps docker in, so docker
+# works when you log in yourself and is "not found" here. Look in the places DSM puts it.
+DOCKER_DIRS="/usr/local/bin /var/packages/ContainerManager/target/usr/bin /var/packages/Docker/target/usr/bin"
+if ! command -v docker > /dev/null 2>&1; then
+    for dir in $DOCKER_DIRS; do
+        if [ -x "$dir/docker" ]; then
+            PATH="$PATH:$dir"
+            export PATH
+            break
+        fi
+    done
+fi
+command -v docker > /dev/null 2>&1 \
+    || fail "docker was not found on this PATH or in: $DOCKER_DIRS. Nothing was changed. Log in to the NAS yourself, run 'which docker', and add that folder to DOCKER_DIRS at the top of scripts/nas-update.sh."
+docker compose version > /dev/null 2>&1 \
+    || fail "'docker compose' does not work here (needs Docker Compose v2). Nothing was changed."
+
 # How many syncs are running right now: a number, or "unknown" if the app is stopped or can't say.
 running_syncs() {
     if [ -z "$(docker compose ps -q app)" ]; then
