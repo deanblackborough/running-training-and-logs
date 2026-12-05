@@ -357,11 +357,23 @@ def cmd_restore(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def write_export(text: str, args: argparse.Namespace) -> None:
+    """Print an export, or write it to the file asked for."""
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(f"Wrote {args.output} ({len(text):,} characters)", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+
+
 def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
     """Print the export pack: your recent training, ready to paste into Claude."""
+    if args.run is not None:
+        return cmd_export_run(settings, args)
     # Imported here so the other commands start fast.
     from runlog.db import pending_versions
     from runlog.export import (
+        DEFAULT_DETAIL_WEEKS,
         PackTooLarge,
         PromptError,
         build_pack,
@@ -380,7 +392,10 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
         choice = {"since": args.since}
     elif args.weeks is not None:
         choice = {"weeks": args.weeks}
-    detail = {"history_months": args.history, "detail_weeks": args.detail_weeks}
+    detail = {
+        "history_months": 0 if args.history is None else args.history,
+        "detail_weeks": DEFAULT_DETAIL_WEEKS if args.detail_weeks is None else args.detail_weeks,
+    }
     try:
         check_choice(today=date.today(), **choice, **detail)
         if args.max_chars is not None and args.max_chars < 1:
@@ -422,11 +437,50 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
         print(error, file=sys.stderr)
         return 1
 
-    if args.output:
-        Path(args.output).write_text(text, encoding="utf-8")
-        print(f"Wrote {args.output} ({len(text):,} characters)", file=sys.stderr)
-    else:
-        sys.stdout.write(text)
+    write_export(text, args)
+    return 0
+
+
+def cmd_export_run(settings: Settings, args: argparse.Namespace) -> int:
+    """Print one run on its own, for an AI that already has the context."""
+    from runlog.db import pending_versions
+    from runlog.export import build_run, find_run, render_run_json, render_run_markdown
+
+    # Everything below belongs to a pack. Saying so beats quietly ignoring it.
+    clash = [
+        flag
+        for flag, value in (
+            ("--history", args.history),
+            ("--detail-weeks", args.detail_weeks),
+            ("--max-chars", args.max_chars),
+            ("--prompt", args.prompt),
+        )
+        if value is not None
+    ]
+    if clash:
+        print(
+            f"--run gives the run alone, so {' and '.join(clash)} "
+            f"{'does' if len(clash) == 1 else 'do'}n't apply to it",
+            file=sys.stderr,
+        )
+        return 2
+    if not settings.db_path.exists():
+        print("There is no database yet. Run `runlog init-db` first.", file=sys.stderr)
+        return 1
+
+    with closing(connect(settings.db_path)) as conn:
+        if pending_versions(conn):
+            print("The database needs updating. Run `runlog init-db` first.", file=sys.stderr)
+            return 1
+        try:
+            today = date.today()
+            export = build_run(conn, today=today, activity_id=find_run(conn, args.run, today=today))
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 2
+    write_export(
+        render_run_json(export) if args.format == "json" else render_run_markdown(export), args
+    )
     return 0
 
 
@@ -546,48 +600,94 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.set_defaults(func=cmd_reconcile)
 
     export = commands.add_parser(
-        "export", help="print your recent training as a pack to paste into Claude"
+        "export",
+        help="print training as text to paste into Claude: one run, or a pack of many",
+        description="Print your training as text for Claude. There are two kinds.\n"
+        "\n"
+        "A single run (--run) is the run itself, about 300 characters: for an AI that already\n"
+        "has your context.\n"
+        "\n"
+        "A pack is the default: the runs you choose plus what an AI with no context needs to\n"
+        "read them (your profile, a guide to the figures, rolling totals and the last 14 days),\n"
+        "so even one run is around 10,000 characters.\n"
+        "\n"
+        "Your titles and notes go in exactly as you typed them, so read the text before you\n"
+        "share it.",
+        epilog="examples:\n"
+        "  runlog export --run                           the latest run, on its own\n"
+        "  runlog export --run 2026-11-22                one day's run, on its own\n"
+        "  runlog export --last 2 --prompt analysis      a pack of 2 runs plus a request\n"
+        "  runlog export --weeks 12 --history 12         12 weeks, then 12 months of totals\n"
+        "  runlog export --weeks 12 --max-chars 40000    keep the pack under a size",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    # What goes in the pack: the last few runs, some weeks, or everything since a date.
+    # What goes in: one run on its own, or for a pack the last few runs, some weeks, or
+    # everything since a date.
     what = export.add_mutually_exclusive_group()
-    what.add_argument("--last", type=int, metavar="N", help="just the last N runs, for example 1")
+    what.add_argument(
+        "--run",
+        nargs="?",
+        const="latest",
+        metavar="WHICH",
+        help="one run on its own and nothing around it: no profile, guide, totals or days. "
+        "WHICH is latest (the default), a date like 2026-11-22, or a run's id (the number in "
+        "its page address in the app). Only --format and --output go with it",
+    )
+    what.add_argument(
+        "--last",
+        type=int,
+        metavar="N",
+        help="a pack of the last N runs, each in full, plus other activities since the oldest "
+        "so the load is complete (for example 1)",
+    )
     what.add_argument(
         "--weeks",
         type=int,
         metavar="N",
-        help=f"the last N weeks (the default is {DEFAULT_EXPORT_WEEKS})",
+        help=f"a pack of the last N weeks (the default is {DEFAULT_EXPORT_WEEKS})",
     )
     what.add_argument(
-        "--since", type=iso_date, metavar="DATE", help="everything since a date, like 2026-11-01"
+        "--since",
+        type=iso_date,
+        metavar="DATE",
+        help="a pack of everything since a date, like 2026-11-01",
     )
     export.add_argument(
         "--history",
         type=history_months,
-        default=0,
+        default=None,
         metavar="MONTHS",
-        help="also add this many calendar months of earlier history before the weeks, as totals "
-        "only, or 'all' (default: none)",
+        help="pack only: add this many calendar months from before the pack's runs, as one line "
+        "of totals per month and no individual runs, or 'all' (default: none)",
     )
     export.add_argument(
         "--detail-weeks",
         type=int,
-        default=12,
+        default=None,
         metavar="N",
-        help="how many of the newest weeks are shown in full, older ones get one line per run "
-        "(default 12)",
+        help="pack only: how many of the newest weeks show every lap and zone, older weeks get "
+        "one line per run (default 12)",
     )
     export.add_argument(
         "--max-chars",
         type=int,
         metavar="N",
-        help="keep the pack under this many characters, cutting detail from the oldest weeks and "
-        "months first, or fail saying how big it is",
+        help="pack only: keep the pack under this many characters, cutting detail from the "
+        "oldest weeks and months first, or fail saying how big it is",
     )
-    export.add_argument("--format", choices=("md", "json"), default="md", help="default md")
+    export.add_argument(
+        "--format",
+        choices=("md", "json"),
+        default="md",
+        help="md reads best when pasted into Claude (the default). json is the same facts as "
+        "structured data, for a script, and takes no --prompt",
+    )
     export.add_argument(
         "--prompt",
         metavar="NAME",
-        help="put a request for Claude in front of the pack, for example: analysis",
+        help="pack only, md only: put a ready-written request in front of the pack. analysis "
+        "reviews the training and outlines the next two weeks. plan writes a training plan "
+        "(you fill in the [brackets])",
     )
     export.add_argument("--output", metavar="FILE", help="write to a file instead of printing")
     export.set_defaults(func=cmd_export)

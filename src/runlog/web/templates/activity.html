@@ -61,6 +61,9 @@
       <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
     {% endfor %}
   </dl>
+  {% if view.is_run %}
+    <p class="export-link"><a href="/export/run?run={{ view.id }}">Export this run</a> <span class="muted">for a Claude conversation that already knows you</span></p>
+  {% endif %}
 
   {% for chart in charts if chart.kind == "heart-rate" %}
     <section class="effort">

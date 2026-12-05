@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_export_tabs.html" import tabs %}
+{% set nav = "export" %}
+{% block title %}Export a run · runlog{% endblock %}
+{% block content %}
+  <h1>Export</h1>
+  {{ tabs("run") }}
+  <p class="lead">One run and nothing around it, for a Claude conversation that already knows you and your
+    training: what the watch recorded, then your own ratings and notes.</p>
+
+  <p class="note">Your title and notes appear exactly as you typed them, so read it through before you share it, in
+    case you typed a name or a place. Garmin's own name for the run, GPS data and ids are never included.</p>
+
+  <form method="get" action="/export/run" class="type-form export-options">
+    <div class="fields-grid wide">
+      <label>Which run
+        <select name="run">
+          {% for choice in runs %}
+            <option value="{{ choice.id }}"{% if choice.id == chosen %} selected{% endif %}>{{ choice.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Format
+        <select name="format">
+          <option value="md"{% if format == 'md' %} selected{% endif %}>Markdown</option>
+          <option value="json"{% if format == 'json' %} selected{% endif %}>JSON</option>
+        </select>
+      </label>
+    </div>
+    <p class="hint">Markdown reads best when pasted into Claude. JSON holds the same facts as structured data, for a
+      script. The list shows your newest runs: to export an older one, use the "Export this run" link on its page.</p>
+    <button type="submit" class="secondary">Update</button>
+  </form>
+
+  {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+
+  {% if text %}
+    <div class="export-actions">
+      <button type="button" id="copy-pack" class="primary">Copy to clipboard</button>
+      <a href="/export/run/download?{{ download | e }}">Download as a file</a>
+      <span id="copy-status" role="status"></span>
+    </div>
+    <p class="hint" id="pack-size">{{ "{:,}".format(text | length) }} characters, roughly
+      {{ "{:,}".format(((text | length) / 4) | round(-1) | int) }} tokens.</p>
+    <textarea id="pack-text" class="pack" readonly rows="{{ [text.count('\n') + 2, 6] | max }}" aria-label="The run">{{ text }}</textarea>
+    <script src="/static/copy.js" defer></script>
+
+    <details class="more">
+      <summary>What's in it, and what isn't</summary>
+      <p><strong>In it:</strong> the run's date, distance, time, pace and heart rate; the split between running and
+        walking; the heart rate ranges it had and the time in each zone; your own ratings and notes; the laps; the
+        planned workout it was done against, if there was one; and Garmin's training effect, label and load.</p>
+      <p><strong>Not in it:</strong> your profile, goals, limits and fixed points, the guide to reading the figures,
+        the weeks around the run, rolling totals and the last 14 days. Claude has to know these already.</p>
+      <p><strong>Reading it without the guide:</strong> a value marked (watch) is the watch's own answer that you
+        haven't confirmed. A lap marked + is the short leftover at the end of the run, so its pace isn't comparable
+        with the full laps. "Not recorded" means you didn't enter a value: it never means zero.</p>
+    </details>
+  {% endif %}
+{% endblock %}

@@ -23,12 +23,20 @@ from runlog.export import (
     MAX_WEEKS,
     available_prompts,
     build_pack,
+    build_run,
     check_choice,
     dashboard_data,
     dashboard_render,
+    describe_prompt,
+    describe_sections,
+    find_run,
     load_prompt,
+    put_request_first,
+    recent_runs,
     render_json,
     render_markdown,
+    render_run_json,
+    render_run_markdown,
 )
 from runlog.formatting import (
     format_date,
@@ -774,6 +782,24 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
 
     # ------------------------------------------------------------ export
 
+    def export_parts(
+        conn: sqlite3.Connection,
+        choice: dict[str, Any],
+        prompt: str,
+        output_format: str,
+        history_months: int = 0,
+    ) -> tuple[str, list[Any], int]:
+        """The text, the parts the pack is made of with their sizes, and the size of the request.
+
+        The parts and the request are for Markdown only: JSON has neither.
+        """
+        pack = build_pack(conn, today=date.today(), history_months=history_months, **choice)
+        if output_format == "json":
+            return render_json(pack), [], 0
+        body = render_markdown(pack)
+        text = put_request_first(load_prompt(prompt) if prompt != "none" else None, body)
+        return text, describe_sections(body), len(text) - len(body)
+
     def export_text(
         conn: sqlite3.Connection,
         choice: dict[str, Any],
@@ -781,10 +807,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         output_format: str,
         history_months: int = 0,
     ) -> str:
-        pack = build_pack(conn, today=date.today(), history_months=history_months, **choice)
-        if output_format == "json":
-            return render_json(pack)
-        return render_markdown(pack, load_prompt(prompt) if prompt != "none" else None)
+        return export_parts(conn, choice, prompt, output_format, history_months)[0]
 
     def export_by(params: Mapping[str, str]) -> str:
         """Which choice was made: the last runs, the last weeks, or since a date.
@@ -857,8 +880,10 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "history": history,
             "prompt": prompt,
             "format": format,
-            "prompts": available_prompts(),
+            "prompts": [(name, describe_prompt(name)) for name in available_prompts()],
             "text": None,
+            "sections": [],
+            "request_size": 0,
             "error": None,
             "download": None,
         }
@@ -867,7 +892,9 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                 choice = export_choice(by, last, weeks, since)
                 chosen_prompt, chosen_format = export_options(prompt, format)
                 months = export_history(history)
-                context["text"] = export_text(conn, choice, chosen_prompt, chosen_format, months)
+                context["text"], context["sections"], context["request_size"] = export_parts(
+                    conn, choice, chosen_prompt, chosen_format, months
+                )
                 # Only the choice made goes in the link, so it stays short.
                 link = {"by": by, by: {"last": last, "weeks": weeks, "since": since}[by]}
                 if months:
@@ -903,6 +930,75 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             text,
             media_type=f"{media_type}; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # ------------------------------------------------------------ export: one run
+
+    def run_export(
+        conn: sqlite3.Connection, which: str, output_format: str
+    ) -> tuple[int, Any, str]:
+        """The run asked for, on its own: its id, the run and its text. Raises ValueError."""
+        if output_format not in ("md", "json"):
+            raise ValueError("Choose Markdown or JSON.")
+        today = date.today()
+        activity_id = find_run(conn, which, today=today)
+        export = build_run(conn, today=today, activity_id=activity_id)
+        render = render_run_json if output_format == "json" else render_run_markdown
+        return activity_id, export, render(export)
+
+    def run_choices(conn: sqlite3.Connection, chosen: int | None) -> list[dict[str, Any]]:
+        """The runs to pick from, newest first, the chosen one among them even if it is old."""
+        return [
+            {
+                "id": choice.id,
+                "label": " · ".join(
+                    part
+                    for part in (
+                        format_date(choice.date),
+                        f"{choice.distance_km:.2f} km" if choice.distance_km else "",
+                        choice.duration,
+                    )
+                    if part
+                ),
+            }
+            for choice in recent_runs(conn, today=date.today(), include=chosen)
+        ]
+
+    @app.get("/export/run", response_class=HTMLResponse)
+    def export_run_page(request: Request, run: str = "latest", format: str = "md") -> HTMLResponse:
+        context: dict[str, Any] = {
+            "format": format,
+            "text": None,
+            "error": None,
+            "download": None,
+            "runs": [],
+            "chosen": None,
+        }
+        with database() as conn:
+            try:
+                context["chosen"], _, context["text"] = run_export(conn, run, format)
+                context["download"] = urlencode({"run": context["chosen"], "format": format})
+            except ValueError as error:
+                context["error"] = str(error)
+            context["runs"] = run_choices(conn, context["chosen"])
+        return TEMPLATES.TemplateResponse(request, "export_run.html", context)
+
+    @app.get("/export/run/download")
+    def export_run_download(run: str = "latest", format: str = "md") -> Response:
+        with database() as conn:
+            try:
+                _, export, text = run_export(conn, run, format)
+            except ValueError as error:
+                raise HTTPException(status_code=400, detail=str(error)) from None
+        extension, media_type = (
+            ("json", "application/json") if format == "json" else ("md", "text/markdown")
+        )
+        return Response(
+            text,
+            media_type=f"{media_type}; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="run-{export.run.date}.{extension}"'
+            },
         )
 
     # ------------------------------------------------------------ export: dashboard data

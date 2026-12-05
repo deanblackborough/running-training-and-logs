@@ -1,14 +1,13 @@
 {% extends "base.html" %}
+{% from "_export_tabs.html" import tabs %}
 {% set nav = "export" %}
 {% block title %}Export · runlog{% endblock %}
 {% block content %}
   <h1>Export</h1>
-  <nav class="filters" aria-label="What to export">
-    <a href="/export" aria-current="true">Training pack for Claude</a>
-    <a href="/export/data">Dashboard data</a>
-  </nav>
-  <p class="lead">Your recent training as a pack to paste into Claude: the watch's numbers, your own ratings
-    and notes, and what Claude needs to read them correctly.</p>
+  {{ tabs("pack") }}
+  <p class="lead">The runs you choose, plus what Claude needs to read them if it knows nothing about you: the
+    watch's numbers, your own ratings and notes, your profile, and a guide to the figures. Around 10,000 characters
+    even for one run. If Claude already has that context, use <a href="/export/run">Single run</a> instead.</p>
 
   <p class="note">Your titles and notes, and what you wrote under "About you and your training" in Settings, appear
     exactly as you typed them, so read the pack through before you share it, in case you typed a name or a place.
@@ -16,7 +15,7 @@
 
   <form method="get" action="/export" class="type-form export-options">
     <fieldset class="field export-choice">
-      <legend>What to include</legend>
+      <legend>Which runs</legend>
       <div class="pick">
         <input type="radio" id="by-last" name="by" value="last"{% if by == 'last' %} checked{% endif %}>
         <label for="by-last">The last</label>
@@ -34,7 +33,8 @@
         <label for="by-since">Everything since</label>
         <input type="date" name="since" value="{{ since }}" aria-label="Start date">
       </div>
-      <p class="hint">Other activities since your oldest chosen run are included too, so the load is complete.</p>
+      <p class="hint">Runs are shown in full, with laps and zones, for the newest 12 weeks, and as one line each
+        before that. Other activities since your oldest chosen run are included too, so the load is complete.</p>
     </fieldset>
     <div class="fields-grid">
       <label>Earlier history, month by month
@@ -44,20 +44,29 @@
           <option value="24"{% if history == '24' %} selected{% endif %}>The 24 months before</option>
           <option value="all"{% if history == 'all' %} selected{% endif %}>All of it</option>
         </select>
+        <small class="hint">Adds one line of totals for each month before your runs, for the long view. It has no
+          individual runs.</small>
       </label>
       <label>Start with a request for Claude
         <select name="prompt">
           <option value="none"{% if prompt == 'none' %} selected{% endif %}>No, just the data</option>
-          {% for name in prompts %}
+          {% for name, description in prompts %}
             <option value="{{ name }}"{% if prompt == name %} selected{% endif %}>Yes: {{ name }}</option>
           {% endfor %}
         </select>
+        <small class="hint">Puts a ready-written request in front of the data, so one paste does both.
+          {% for name, description in prompts if description %}
+            <strong>{{ name }}</strong> {{ description }}.
+          {% endfor %}
+          Markdown only.</small>
       </label>
       <label>Format
         <select name="format">
           <option value="md"{% if format == 'md' %} selected{% endif %}>Markdown</option>
           <option value="json"{% if format == 'json' %} selected{% endif %}>JSON</option>
         </select>
+        <small class="hint">Markdown reads best when pasted into Claude. JSON holds the same facts as structured
+          data, for a script.</small>
       </label>
     </div>
     <button type="submit" class="secondary">Update</button>
@@ -74,6 +83,27 @@
     </div>
     <p class="hint" id="pack-size">{{ "{:,}".format(text | length) }} characters, roughly
       {{ "{:,}".format(((text | length) / 4) | round(-2) | int) }} tokens.</p>
+
+    {% if sections %}
+      <details class="more">
+        <summary>What's in this pack, and how much space each part takes</summary>
+        <ul class="sections">
+          {% if request_size %}
+            <li>
+              <span><strong>Your request</strong> <span class="size">{{ "{:,}".format(request_size) }} characters</span></span>
+              <span class="muted">The request in front of the data. Choose "No, just the data" to leave it out.</span>
+            </li>
+          {% endif %}
+          {% for part in sections %}
+            <li>
+              <span><strong>{{ part.title }}</strong> <span class="size">{{ "{:,}".format(part.characters) }} characters</span></span>
+              {% if part.purpose %}<span class="muted">{{ part.purpose }}</span>{% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% endif %}
+
     <textarea id="pack-text" class="pack" readonly rows="28" aria-label="The export pack">{{ text }}</textarea>
     <script src="/static/copy.js" defer></script>
   {% endif %}

@@ -1,0 +1,104 @@
+{
+  "kind": "single_run",
+  "schema_version": 5,
+  "generated_on": "2026-11-22",
+  "run": {
+    "date": "2026-11-21",
+    "weekday": "Sat",
+    "title": "Long one by the river",
+    "distance_km": 14.0,
+    "duration_s": 5000.0,
+    "duration": "1:23:20",
+    "pace": "5:57",
+    "avg_hr": 148,
+    "max_hr": 170,
+    "cadence_spm": null,
+    "elevation_gain_m": null,
+    "aerobic_training_effect": null,
+    "anaerobic_training_effect": null,
+    "training_load": null,
+    "training_label": null,
+    "run_walk": null,
+    "zones": [
+      {
+        "zone": 1,
+        "seconds": 500,
+        "time": "8:20"
+      },
+      {
+        "zone": 2,
+        "seconds": 2600,
+        "time": "43:20"
+      },
+      {
+        "zone": 3,
+        "seconds": 1500,
+        "time": "25:00"
+      },
+      {
+        "zone": 4,
+        "seconds": 400,
+        "time": "6:40"
+      },
+      {
+        "zone": 5,
+        "seconds": 0,
+        "time": "0:00"
+      }
+    ],
+    "zone_set": 1,
+    "below_zone1_s": null,
+    "below_zone1": null,
+    "no_reading_s": null,
+    "no_reading": null,
+    "easy_s": 3100,
+    "easy": "51:40",
+    "easy_pct": 62.0,
+    "notes_status": "recorded",
+    "entries": [
+      {
+        "key": "notes",
+        "kind": "text",
+        "value": "felt strong\nlast 3 km easy",
+        "note": null
+      }
+    ],
+    "watch_suggestions": {},
+    "laps": [],
+    "planned_workout": null,
+    "detail": "full"
+  },
+  "zone_set": {
+    "number": 1,
+    "first_date": "2026-11-21",
+    "last_date": "2026-11-21",
+    "below_zone1_under_bpm": 98,
+    "zones": [
+      {
+        "zone": 1,
+        "low_bpm": 98,
+        "high_bpm": 122
+      },
+      {
+        "zone": 2,
+        "low_bpm": 123,
+        "high_bpm": 138
+      },
+      {
+        "zone": 3,
+        "low_bpm": 139,
+        "high_bpm": 150
+      },
+      {
+        "zone": 4,
+        "low_bpm": 151,
+        "high_bpm": 164
+      },
+      {
+        "zone": 5,
+        "low_bpm": 165,
+        "high_bpm": 177
+      }
+    ]
+  }
+}

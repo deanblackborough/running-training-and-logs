@@ -2173,3 +2173,179 @@ def test_the_request_menu_offers_the_plan_request_too(client, conn):
     text = textarea_text(client.get("/export?prompt=plan").text)
     assert text.startswith("I'm sharing a data pack from my own running log")
     assert "training plan for the next [number of weeks] weeks" in text
+
+
+# ---------------------------------------------------------------- the export page: one run
+
+
+def run_page_text(client, query=""):
+    return textarea_text(client.get(f"/export/run{query}").text)
+
+
+def test_the_single_run_page_gives_the_latest_run_on_its_own(client, conn):
+    seeded_run(conn, 1, recent_day(5))
+    seeded_run(conn, 2, recent_day(2))
+    seeded.add_run(conn, 3, recent_day(1), type_key="cycling", is_run=0)  # not a run
+    page = client.get("/export/run")
+    assert page.status_code == 200
+    text = textarea_text(page.text)
+    assert text.startswith(f"# {recent_day(2)} (") and "feel 3 · back 2" in text
+    assert "Training pack" not in text and "How to read" not in text
+    assert seeded.GARMIN_NAME not in page.text
+    assert re.search(r'id="pack-size">[\d,]+ characters', page.text)
+    assert 'id="copy-pack"' in page.text and "/static/copy.js" in page.text
+
+
+def test_the_single_run_page_lists_the_newest_runs_with_the_chosen_one_selected(client, conn):
+    seeded.add_run(conn, 1, recent_day(5), distance=5000.0)
+    seeded.add_run(conn, 2, recent_day(2), distance=8000.0)
+    page = client.get("/export/run").text
+    options = re.findall(r'<option value="(\d+)"( selected)?>([^<]*)</option>', page)
+    assert [(number, bool(chosen)) for number, chosen, _ in options] == [("2", True), ("1", False)]
+    assert "8.00 km" in options[0][2] and "5.00 km" in options[1][2]
+    assert recent_day(2)[:4] in options[0][2]  # a date you can read, with the year
+    chosen = client.get("/export/run?run=1").text
+    assert re.search(r'<option value="1" selected>', chosen)
+    assert "5.00 km" in textarea_text(chosen) and "8.00 km" not in textarea_text(chosen)
+
+
+def test_an_older_run_is_offered_when_it_was_asked_for(client, conn):
+    for number in range(1, 36):  # more than the list shows
+        seeded.add_run(conn, number, (date.today() - timedelta(days=100 - number)).isoformat())
+    assert not re.search(r'<option value="1"', client.get("/export/run").text)
+    page = client.get("/export/run?run=1").text
+    assert re.search(r'<option value="1" selected>', page)
+    assert textarea_text(page).startswith(f"# {(date.today() - timedelta(days=99)).isoformat()} (")
+
+
+def test_the_single_run_page_can_show_json(client, conn):
+    seeded_run(conn, 1, recent_day())
+    data = json.loads(run_page_text(client, "?format=json"))
+    assert data["kind"] == "single_run" and data["run"]["date"] == recent_day()
+    assert "weeks" not in data
+
+
+def test_the_single_run_can_be_downloaded(client, conn):
+    seeded_run(conn, 1, recent_day())
+    page = client.get("/export/run").text
+    link = html.unescape(re.search(r'href="(/export/run/download\?[^"]*)"', page).group(1))
+    response = client.get(link)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/markdown; charset=utf-8"
+    assert response.headers["content-disposition"] == (
+        f'attachment; filename="run-{recent_day()}.md"'
+    )
+    assert response.text == textarea_text(page)
+    as_json = client.get("/export/run/download?run=1&format=json")
+    assert as_json.headers["content-type"] == "application/json; charset=utf-8"
+    assert as_json.headers["content-disposition"].endswith(f'run-{recent_day()}.json"')
+    assert json.loads(as_json.text)["run"]["date"] == recent_day()
+
+
+@pytest.mark.parametrize(
+    ("query", "message"),
+    [
+        ("?run=999", "There is no run with the id 999"),
+        ("?run=2020-01-01", "There is no run on 2020-01-01"),
+        ("?run=banana", "Say which run"),
+        ("?format=xml", "Choose Markdown or JSON"),
+    ],
+)
+def test_a_single_run_that_cannot_be_given_says_why(client, conn, query, message):
+    seeded_run(conn, 1, recent_day())
+    page = client.get(f"/export/run{query}")
+    assert page.status_code == 200
+    assert message in html.unescape(page.text) and 'role="alert"' in page.text
+    assert textarea_text(page.text) is None
+    assert client.get(f"/export/run/download{query}").status_code == 400
+    assert re.search(r'<option value="1"', page.text)  # the list is still there to choose from
+
+
+def test_the_single_run_page_with_no_runs_says_so(client, conn):
+    page = client.get("/export/run")
+    assert page.status_code == 200 and "There are no runs yet" in page.text
+    assert textarea_text(page.text) is None and "<option" in page.text  # only the format menu
+    assert 'name="run"' in page.text and not re.search(r'<option value="\d+"', page.text)
+
+
+def test_two_runs_on_one_day_are_told_apart_in_the_list(client, conn):
+    seeded.add_run(conn, 1, recent_day(), hour=7, distance=5000.0)
+    seeded.add_run(conn, 2, recent_day(), hour=17, distance=3000.0)
+    page = client.get("/export/run").text
+    assert "3.00 km" in textarea_text(page)  # the later one is the latest
+    assert re.search(r'<option value="2" selected>', page) and re.search(
+        r'<option value="1">', page
+    )
+    assert "5.00 km" in run_page_text(client, "?run=1")
+
+
+def test_a_runs_own_page_links_to_its_export(client, conn):
+    seeded_run(conn, 7, recent_day())
+    seeded.add_run(conn, 8, recent_day(), type_key="cycling", is_run=0)
+    assert 'href="/export/run?run=7"' in client.get("/activities/7").text
+    assert "/export/run" not in client.get("/activities/8").text  # only a run has one
+    link = client.get("/export/run?run=7")
+    assert link.status_code == 200 and textarea_text(link.text).startswith(f"# {recent_day()} (")
+
+
+@pytest.mark.parametrize(
+    ("path", "current"),
+    [
+        ("/export", "Training pack for Claude"),
+        ("/export/run", "Single run"),
+        ("/export/data", "Dashboard data"),
+    ],
+)
+def test_every_export_page_has_the_same_three_tabs(client, conn, path, current):
+    seeded_run(conn, 1, recent_day())
+    page = client.get(path).text
+    tabs = re.search(r'<nav class="filters".*?</nav>', page, re.S).group(0)
+    assert re.findall(r'href="([^"]+)"', tabs) == ["/export", "/export/run", "/export/data"]
+    assert re.findall(r'<a [^>]*aria-current="true"[^>]*>([^<]*)</a>', tabs) == [current]
+    assert "Which one do I want?" in page  # and the way to choose between them
+
+
+# ---------------------------------------------------------------- the export page: what each option does
+
+
+def test_every_option_on_the_pack_page_says_what_it_does(client, conn):
+    page = " ".join(html.unescape(client.get("/export").text).split())  # one line, one space
+    assert "Which runs" in page and "for the newest 12 weeks" in page
+    assert "Adds one line of totals for each month" in page and "It has no individual runs" in page
+    assert "Puts a ready-written request in front of the data" in page and "Markdown only." in page
+    assert "Markdown reads best when pasted into Claude" in page
+    assert 'href="/export/run"' in page  # the way to the smaller export
+
+
+def test_the_request_menu_says_what_each_request_asks_for(client, conn):
+    page = html.unescape(client.get("/export").text)
+    assert "<strong>analysis</strong> reviews my recent training" in page
+    assert "<strong>plan</strong> writes me a training plan" in page
+    assert "fill in the [brackets]" in page
+
+
+def test_the_pack_page_lists_how_much_space_each_part_takes(client, conn):
+    seeded_run(conn, 1, recent_day())
+    page = client.get("/export?by=last&last=1&prompt=none").text
+    text = textarea_text(page)
+    assert "What's in this pack" in html.unescape(page)
+    guide = text[text.index("## How to read this pack") : text.index("## Data notes")]
+    assert f"{len(guide):,} characters" in page
+    assert "Your request" not in page  # none was chosen
+    runs = re.search(r"The runs themselves</strong> <span class=\"size\">([\d,]+) characters", page)
+    assert runs and int(runs.group(1).replace(",", "")) == len(text) - text.index("## Runs, oldest")
+    assert "an AI that knows nothing about your log" in html.unescape(page)
+
+
+def test_the_parts_list_counts_the_request_too(client, conn):
+    seeded_run(conn, 1, recent_day())
+    page = client.get("/export?by=last&last=1&prompt=analysis").text
+    text = textarea_text(page)
+    request = text[: text.index("\n\n---\n\n") + len("\n\n---\n\n")]
+    assert f'Your request</strong> <span class="size">{len(request):,} characters' in page
+
+
+def test_json_has_no_parts_list(client, conn):
+    seeded_run(conn, 1, recent_day())
+    page = client.get("/export?by=last&last=1&format=json&prompt=none").text
+    assert textarea_text(page) is not None and "What's in this pack" not in page

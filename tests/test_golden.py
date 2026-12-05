@@ -17,7 +17,15 @@ from pathlib import Path
 
 import pytest
 
-from runlog.export import build_pack, render_json, render_markdown
+from runlog.export import (
+    build_pack,
+    build_run,
+    find_run,
+    render_json,
+    render_markdown,
+    render_run_json,
+    render_run_markdown,
+)
 from seed import make_long_log, set_profile
 
 GOLDEN = Path(__file__).parent / "golden"
@@ -89,6 +97,22 @@ def test_a_pack_with_the_analysis_request_in_front(long_log):
     )
 
 
+def single_run(conn):
+    """The run of 2026-11-21: it has a title and its own zone ranges."""
+    return build_run(conn, today=TODAY, activity_id=find_run(conn, "2026-11-21", today=TODAY))
+
+
+def test_a_single_run_in_markdown(long_log):
+    """For an AI that already has the context: the run itself, with no pack around it."""
+    check_golden("single_run.md", render_run_markdown(single_run(long_log)))
+
+
+def test_a_single_run_in_json(long_log):
+    text = render_run_json(single_run(long_log))
+    json.loads(text)  # it is valid, whatever else changes
+    check_golden("single_run.json", text)
+
+
 def test_the_golden_files_hold_no_garmin_names_or_places(long_log):
     for path in GOLDEN.iterdir():
         text = path.read_text(encoding="utf-8")
@@ -103,5 +127,7 @@ def test_every_golden_file_is_used_by_a_test():
         "long_pack.json",
         "last_two_runs.md",
         "last_run_with_analysis_request.md",
+        "single_run.md",
+        "single_run.json",
     }
     assert {path.name for path in GOLDEN.iterdir()} == used
