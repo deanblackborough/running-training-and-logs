@@ -84,6 +84,59 @@ def test_a_backup_of_the_shoes_comes_back_in_a_restore(
         assert db.execute("SELECT activity_id, shoe_id FROM activity_shoes").fetchall() == [(1, 1)]
 
 
+def test_the_plan_tables_are_part_of_the_row_check(conn):
+    add_activity(conn, 1)
+    conn.execute(
+        "INSERT INTO plan_sessions (plan_date, position, type, title)"
+        " VALUES ('2026-12-07', 1, 'easy', 'Made-up session')"
+    )
+    conn.execute("INSERT INTO plan_weeks (week_start, label) VALUES ('2026-12-07', 'made up')")
+    conn.execute("INSERT INTO plan_links (activity_id, session_id) VALUES (1, 1)")
+    counted = backup._row_counts(conn)
+    assert (counted["plan_sessions"], counted["plan_weeks"], counted["plan_links"]) == (1, 1, 1)
+
+
+def test_a_backup_of_the_plan_comes_back_in_a_restore(
+    conn, settings, tmp_path, monkeypatch, capsys
+):
+    from runlog import plan
+
+    add_activity(conn, 1)
+    session_id = plan.create_session(
+        conn, {"date": "2026-12-07", "type": "long", "title": "Made-up long", "distance_km": "18"}
+    )
+    plan.set_week_label(conn, datetime(2026, 12, 7).date(), "made up")
+    plan.link_activity(conn, 1, session_id)
+    target = backup_database(settings.db_path, tmp_path / "backups", now=NOW)
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "restored"))
+    assert main(["restore", "--from", str(target)]) == 0
+    with closing(sqlite3.connect(tmp_path / "restored" / "runlog.db")) as db:
+        assert db.execute("SELECT title, distance_km FROM plan_sessions").fetchall() == [
+            ("Made-up long", 18.0)
+        ]
+        assert db.execute("SELECT label FROM plan_weeks").fetchall() == [("made up",)]
+        assert db.execute("SELECT activity_id, session_id FROM plan_links").fetchall() == [(1, 1)]
+
+
+def test_a_backup_made_before_the_plan_existed_can_still_be_made_and_restored(
+    tmp_path, monkeypatch
+):
+    old = tmp_path / "old" / "runlog.db"
+    older_database(old, before="0013")  # the shoes are there, the plan is not
+    with closing(sqlite3.connect(old)) as db:
+        assert db.execute("SELECT name FROM sqlite_master WHERE name = 'shoes'").fetchone()
+        assert (
+            db.execute("SELECT name FROM sqlite_master WHERE name = 'plan_sessions'").fetchone()
+            is None
+        )
+    target = backup_database(old, tmp_path / "backups", now=NOW)
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(tmp_path / "restored"))
+    assert main(["restore", "--from", str(target)]) == 0
+    assert main(["init-db"]) == 0
+    with closing(sqlite3.connect(tmp_path / "restored" / "runlog.db")) as db:
+        assert db.execute("SELECT COUNT(*) FROM plan_sessions").fetchone()[0] == 0
+
+
 def older_database(path, *, before="0012"):
     """A database as an older version of the app left it: only the migrations before `before`."""
     from importlib import resources

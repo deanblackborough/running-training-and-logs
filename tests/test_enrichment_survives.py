@@ -13,7 +13,7 @@ from datetime import date, timedelta
 import pytest
 
 from fit_factory import lap, make_fit_zip
-from runlog import backup, profile, shoes
+from runlog import backup, plan, profile, shoes
 from runlog.cli import main
 from runlog.config import load_settings
 from runlog.db import connect
@@ -41,6 +41,9 @@ def mine(conn):
         "profile": rows(conn, "profile", "key"),
         "shoes": rows(conn, "shoes"),
         "run_shoes": rows(conn, "activity_shoes", "activity_id"),
+        "plan_sessions": rows(conn, "plan_sessions"),
+        "plan_weeks": rows(conn, "plan_weeks", "week_start"),
+        "plan_links": rows(conn, "plan_links", "activity_id"),
     }
 
 
@@ -97,6 +100,28 @@ def lived_in(conn, keyed, source):
     )
     shoes.set_run_shoe(conn, 11, default)
     shoes.set_run_shoe(conn, 22, other)
+    # A plan: two sessions in one week, a name for the week, and each run linked by hand.
+    easy = plan.create_session(
+        conn,
+        {
+            "date": days_ago(3).isoformat(),
+            "type": "easy",
+            "title": "Made-up easy",
+            "distance_km": "8",
+        },
+    )
+    long = plan.create_session(
+        conn,
+        {
+            "date": days_ago(5).isoformat(),
+            "type": "long",
+            "title": "Made-up long",
+            "distance_km": "18",
+        },
+    )
+    plan.set_week_label(conn, days_ago(5) - timedelta(days=days_ago(5).weekday()), "made up")
+    plan.link_activity(conn, 11, easy)
+    plan.link_activity(conn, 22, long)
     save(conn, 11, "title", text="Out by the river")
     save(conn, 11, "notes", text="legs felt heavy\nthen fine")
     save(conn, 11, "feel", num=2)
