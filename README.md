@@ -14,7 +14,13 @@ This is an independent personal project. It is not affiliated with, endorsed by 
 Garmin, and Garmin is a trademark of Garmin Ltd. or its subsidiaries. Each person uses their own
 Garmin Personal API key, for their own data, under the terms Garmin shows when the key is made.
 
+### Training log overview
+
 ![dashboard.png](dashboard.png)
+
+### Plan overview
+
+![planning.png](planning.png)
 
 ## What you need
 
@@ -108,6 +114,24 @@ to add your notes.
   the top step to the run before and the run after.
 * **Runs.** Every run, newest first, with a switch to show all activities (rides and walks too).
   A run that still needs notes says so.
+* **Plan.** A training plan you keep beside what you ran, one week at a time. The plan is written
+  by Claude (or any chat) and pasted in: *Import a plan* gives you the exact table to ask for, with
+  a Copy button, and the *plan* request on the Export page ends with the same words. Paste what
+  comes back, press *Preview*, and every row is shown with what would happen to it (new, changed,
+  unchanged, or what is wrong with it). The table is strict, so nothing is guessed: a row with a
+  problem is shown with the reason, and while any row has one nothing is saved. A paste replaces
+  the weeks it covers (a session that has a run linked to it is never removed), or you can choose
+  to only add and update. A week doesn't need a plan, and you can add, edit or delete one session
+  by hand. The Plan page shows a week from Monday: each session with its type, distance and effort,
+  with the runs you linked to it beside it as the log's dots, and the runs that were not in the
+  plan on their own days. The sessions' edges use the heart rate zone colours (blue for easy and
+  long, amber for structured, raspberry for a test or a race), and the dot is how the run went.
+  **Nothing is linked for you**: a run's page offers the session planned for that day with a
+  *Link it* button, and a list of the sessions within three days to choose another, and *Unlink*
+  takes it off again. A run's page shows the planned session only when one is linked, and nothing
+  about the plan appears on the charts (a structured workout is already in Garmin's data). Types
+  are easy, long, structured, test, race, bike and rest; strength is not in the log. The plan is
+  yours like the notes and the shoes: a sync never touches it, and it is in the backups.
 * **Totals.** The tiles and the weeks, months and Easy tables, with every figure behind them: the
   last weeks, months and years, and how the time split between the zones.
 * **Light or dark.** The switch at the right of the menu is *Auto*, *Light* or *Dark*. Auto follows
@@ -151,7 +175,7 @@ to add your notes.
   | --- | --- |
   | *Which runs* | The last N runs, the last N weeks, or everything since a date. Runs in the newest 12 weeks are shown in full, older ones as one line each. Other activities in the range are included so the load is complete. |
   | *Earlier history* | One line of totals per month before the runs, for the long view. No individual runs. |
-  | *Request for Claude* | A ready-written request put in front of the data. `analysis` reviews your recent training and outlines the next two weeks. `plan` writes a training plan: fill in its `[brackets]`. |
+  | *Request for Claude* | A ready-written request put in front of the data. `analysis` reviews your recent training and outlines the next two weeks. `plan` writes a training plan and asks for it back as a table you can paste into *Plan*: fill in its `[brackets]`. |
   | *Format* | Markdown reads best pasted into Claude. JSON is the same facts as structured data, for a script. |
 
   Read what you export before you share it: your titles, notes and shoe names appear exactly as
@@ -196,7 +220,7 @@ A change to `.env` only reaches the app when the container is made again: `docke
 
 ## Backups
 
-Your notes, ratings and shoes are the things that can't be fetched from Garmin again, so the
+Your notes, ratings, shoes and plan are the things that can't be fetched from Garmin again, so the
 app backs up the database by itself:
 
 * **Every day at 06:30**, half an hour after the sync, while the app is running. If the computer was
