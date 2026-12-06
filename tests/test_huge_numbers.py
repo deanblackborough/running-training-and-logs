@@ -34,6 +34,12 @@ def test_only_numbers_that_fit_in_sqlite_can_be_ids():
         ("POST", "/activities/{n}/enrichments"),
         ("GET", "/types/{n}"),
         ("POST", "/types/{n}"),
+        ("GET", "/plan/sessions/{n}"),
+        ("POST", "/plan/sessions/{n}"),
+        ("POST", "/plan/sessions/{n}/delete"),
+        ("POST", "/plan/sessions/{n}/link"),
+        ("POST", "/plan/sessions/{n}/unlink"),
+        ("POST", "/activities/{n}/plan"),
     ],
 )
 def test_an_id_too_big_for_sqlite_is_a_missing_thing(client, method, path, number):
@@ -56,3 +62,21 @@ def test_page_numbers_are_kept_inside_what_the_list_can_use(conn):
 def test_a_field_type_id_too_big_for_sqlite_is_a_missing_type(client, conn, number):
     add_run(conn, 1, "2026-11-10")  # the run exists: it is the type that does not
     assert client.get(f"/activities/1/field?type_id={number}").status_code == 404
+
+
+@pytest.mark.parametrize("number", [HUGE, JUST_PAST])
+def test_a_session_or_run_id_in_a_plan_form_is_a_message_never_a_crash(client, conn, number):
+    from runlog import plan
+
+    add_run(conn, 1, "2026-01-06")
+    session_id = plan.create_session(
+        conn, {"date": "2026-01-06", "type": "easy", "title": "Made-up", "distance_km": "8"}
+    )
+    for path, data in (
+        ("/activities/1/plan", {"session_id": number}),
+        (f"/plan/sessions/{session_id}/link", {"activity_id": number}),
+        (f"/plan/sessions/{session_id}/unlink", {"activity_id": number}),
+    ):
+        response = client.post(path, data=data, headers={"HX-Request": "true"})
+        assert response.status_code == 200, path
+    assert plan.session_of(conn, 1) is None

@@ -27,5 +27,6 @@ If the pack has "Limits the runner has set", those are my own caps: keep the pla
 3. **Hard sessions.** Keep them few. Say what each one is for and where it sits in the week so that I'm recovered for it.
 4. **Looking after me.** Say what to do if my back or Achilles ratings rise, if a run feels much harder than it should, or if a week goes wrong: what to drop first, and when to ease off.
 5. **What to record.** What I should note after each run so that the next plan can be better.
+6. **The plan as a table.** After the plan, the same plan again as one table, in exactly the format described at the end of this message, so that I can paste it straight into my running log.
 
 Please say clearly when something is a guess and when it is something the data actually shows. If something important is missing, ask me before you write the plan.

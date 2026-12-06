@@ -1927,8 +1927,11 @@ def test_the_export_page_can_show_json(client, conn):
 def test_the_weeks_choice_changes_the_window(client, conn):
     seeded_run(conn, 1, recent_day(2))
     seeded_run(conn, 2, recent_day(20))
-    assert recent_day(20) not in textarea_text(client.get("/export?weeks=1&prompt=none").text)
-    assert recent_day(20) in textarea_text(client.get("/export?weeks=4&prompt=none").text)
+    # A run's own heading, not just its date: the date can also turn up as the name of a week in
+    # the rolling totals (the Monday of that week), and that is there whatever the window is.
+    heading = f"### {recent_day(20)} ("
+    assert heading not in textarea_text(client.get("/export?weeks=1&prompt=none").text)
+    assert heading in textarea_text(client.get("/export?weeks=4&prompt=none").text)
 
 
 @pytest.mark.parametrize(

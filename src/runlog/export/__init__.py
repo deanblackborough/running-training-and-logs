@@ -16,7 +16,13 @@ from runlog.export.pack import (
     find_run,
     recent_runs,
 )
-from runlog.export.prompts import PromptError, available_prompts, describe_prompt, load_prompt
+from runlog.export.prompts import (
+    PromptError,
+    available_prompts,
+    describe_prompt,
+    load_prompt,
+    request_text,
+)
 from runlog.export.render import (
     SectionInfo,
     describe_sections,
@@ -51,6 +57,7 @@ __all__ = [
     "find_run",
     "load_prompt",
     "put_request_first",
+    "request_text",
     "recent_runs",
     "render_json",
     "render_markdown",

@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% from "_bar.html" import bar %}
+{% from "_plan.html" import ran, day_label %}
+{% set nav = "plan" %}
+{% block title %}Plan, {{ week.title }} · runlog{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <h1>Plan</h1>
+    <p class="head-actions"><a class="button" href="/plan/import">Import a plan</a><a class="button" href="/plan/sessions/new?date={{ add_date }}">Add a session</a></p>
+  </div>
+
+  {% if message %}<p class="status ok" role="status">{{ message }}</p>{% endif %}
+
+  <div class="log-grid">
+    <div class="log-main">
+      <nav class="week-nav" aria-label="Weeks">
+        <a href="{{ week.older.url }}">← {{ week.older.text }}</a>
+        <div class="week-name"><h2>{{ week.title }}</h2>{% if week.label %}<span class="tag">{{ week.label }}</span>{% endif %}{% if week.is_this_week %}<span class="tag">this week</span>{% elif not week.has_plan %}<span class="tag">no plan</span>{% endif %}</div>
+        <a href="{{ week.newer.url }}">{{ week.newer.text }} →</a>
+      </nav>
+
+      {% if week.has_plan %}
+        {% set figures = week.figures %}
+        <dl class="week-figures">
+          <div><dt>Planned</dt><dd>{{ figures.planned }} <small>km</small></dd></div>
+          <div><dt>{{ figures.run_word }}</dt><dd>{{ figures.run }} <small>km</small></dd></div>
+          <div><dt>Sessions done</dt><dd>{{ figures.done }} <small>of {{ figures.total }}</small></dd></div>
+        </dl>
+        {% if figures.planned_km %}
+          {{ bar(figures.linked_km, figures.planned_km, figures.note, "week-bar") }}
+        {% endif %}
+        <p class="hint week-note">{{ figures.note }}</p>
+
+        <ol class="plan-days">
+          {% for day in week.days %}
+            <li class="plan-day{% if day.is_today %} today{% endif %}">
+              {{ day_label(day) }}
+              {% for session in day.sessions %}
+                {% if session.type == "rest" %}
+                  <div class="session t-rest">
+                    <p class="s-head"><span class="type-tag">Rest</span><span class="s-title">{{ session.title }}</span></p>
+                    {% if session.notes %}<p class="s-notes">{{ session.notes }}</p>{% endif %}
+                    <p class="s-edit"><a href="{{ session.edit_url }}">Edit<span class="visually-hidden"> {{ session.title }}</span></a></p>
+                  </div>
+                {% else %}
+                  <div class="session t-{{ session.type }}">
+                    <p class="s-head"><span class="type-tag">{{ session.type_label }}</span><span class="s-title">{{ session.title }}</span>{% if session.figures %}<span class="s-figs">{{ session.figures }}</span>{% endif %}</p>
+                    {% if session.details %}<p class="s-sub">{{ session.details }}</p>{% endif %}
+                    {% if session.notes %}<p class="s-notes">{{ session.notes }}</p>{% endif %}
+                    <p class="s-edit"><a href="{{ session.edit_url }}">Edit<span class="visually-hidden"> {{ session.title }}</span></a></p>
+                  </div>
+                  {% if session.runs %}
+                    {% for line in session.runs %}{{ ran(line) }}{% endfor %}
+                  {% elif session.state == "none" %}
+                    <p class="did none"><span>No run linked</span><a href="{{ session.link_url }}">Link a run<span class="visually-hidden"> to {{ session.title }}</span></a></p>
+                  {% elif session.state == "today" %}
+                    <p class="did later"><span>Today</span></p>
+                  {% else %}
+                    <p class="did later"><span>Not yet</span></p>
+                  {% endif %}
+                {% endif %}
+              {% else %}
+                {% if not day.others %}<p class="rest-line">Nothing planned</p>{% endif %}
+              {% endfor %}
+              {% for line in day.others %}{{ ran(line) }}{% endfor %}
+            </li>
+          {% endfor %}
+        </ol>
+
+        <ul class="legend key" aria-label="How to read the colours">
+          <li><span class="swatch zone-2" aria-hidden="true"></span>meant to be easy or long</li>
+          <li><span class="swatch zone-4" aria-hidden="true"></span>structured</li>
+          <li><span class="swatch zone-5" aria-hidden="true"></span>test or race</li>
+          <li><span class="swatch zone-1" aria-hidden="true"></span>bike, or rest</li>
+          <li><span class="swatch round zone-3" aria-hidden="true"></span>the dot is how the run went: its size is the distance, its colour the heart rate zone</li>
+        </ul>
+
+        <details class="plan-other"{% if label_error %} open{% endif %}>
+          <summary>{% if week.label %}Rename this week{% else %}Name this week{% endif %}</summary>
+          <form class="plan-pick" method="post" action="/plan/weeks/{{ week.monday.isoformat() }}/label">
+            <label>Week name
+              <input name="label" maxlength="40" value="{{ typed_label if typed_label is defined else week.label }}">
+              <small>A word or two, such as test or step-back. Leave it empty to take the name away.</small>
+            </label>
+            <button type="submit" class="secondary">Save name</button>
+          </form>
+          {% if label_error %}<p class="status error" role="alert">{{ label_error }}</p>{% endif %}
+        </details>
+      {% else %}
+        <p class="note empty-note">Nothing is planned for this week. Plans don't have to cover every week: add a session by hand, or import a plan from your chat.{% if week.nearest %} The nearest week with a plan is <a href="{{ week.nearest.url }}">{{ week.nearest.text }}</a>.{% endif %}</p>
+
+        {% if week.other_runs %}
+          <h2 class="small-h">Runs this week</h2>
+          <ol class="plan-days">
+            {% for day in week.days if day.others %}
+              <li class="plan-day runs-only">
+                {{ day_label(day) }}
+                {% for line in day.others %}{{ ran(line) }}{% endfor %}
+              </li>
+            {% endfor %}
+          </ol>
+          <p class="hint">Runs here have nothing to link to. To count one against a session in another week, open the run and pick the session there.</p>
+        {% endif %}
+      {% endif %}
+    </div>
+
+    <aside class="rail" aria-label="Weeks with a plan">
+      <section class="box">
+        <h2>Weeks with a plan</h2>
+        {% if week.rail %}
+          <ul class="plan-weeks">
+            {% for item in week.rail %}
+              <li{% if item.viewing %} class="current" aria-current="page"{% endif %}>
+                <a href="{{ item.url }}">{{ item.name }}</a>
+                <span class="feel" role="img" aria-label="{{ item.done }} of {{ item.total }} sessions done">{% for number in range(item.total) %}<i{% if number < item.done %} class="on"{% endif %}></i>{% endfor %}</span>
+                {% if item.note %}<small class="muted">{{ item.note }}</small>{% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+          <p class="hint">Weeks you didn't plan aren't listed. Use the arrows to visit them.</p>
+        {% else %}
+          <p class="hint">No week near this one has a plan.</p>
+        {% endif %}
+      </section>
+      <p class="rail-links"><a href="/plan/import">Import a plan →</a><br><a href="/plan/sessions/new?date={{ add_date }}">Add a session →</a></p>
+    </aside>
+  </div>
+{% endblock %}

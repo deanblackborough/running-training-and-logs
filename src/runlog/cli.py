@@ -380,9 +380,9 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
         build_pack,
         build_within,
         check_choice,
-        load_prompt,
         render_json,
         render_markdown,
+        request_text,
     )
 
     # One of --last, --weeks or --since. With none of them, the last 8 weeks.
@@ -412,7 +412,7 @@ def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
         return 1
 
     try:
-        prompt = load_prompt(args.prompt) if args.prompt else None
+        prompt = request_text(args.prompt) if args.prompt else None
         with closing(connect(settings.db_path)) as conn:
             if pending_versions(conn):
                 print("The database needs updating. Run `runlog init-db` first.", file=sys.stderr)

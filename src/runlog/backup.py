@@ -51,10 +51,21 @@ COUNTED_TABLES = (
     "profile",
     "shoes",
     "activity_shoes",
+    "plan_sessions",
+    "plan_weeks",
+    "plan_links",
 )
 # Tables added by a later migration. A backup made before it doesn't have them, and must still be
 # readable and restorable (`runlog init-db` then adds them), so they are counted only when present.
-ADDED_LATER = ("workouts", "workout_steps", "shoes", "activity_shoes")
+ADDED_LATER = (
+    "workouts",
+    "workout_steps",
+    "shoes",
+    "activity_shoes",
+    "plan_sessions",
+    "plan_weeks",
+    "plan_links",
+)
 
 
 class BackupError(RuntimeError):

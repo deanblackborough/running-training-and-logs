@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% from "_plan.html" import ran %}
+{% set nav = "plan" %}
+{% block title %}{{ "Edit session" if session else "Add a session" }} · Plan · runlog{% endblock %}
+{% block main_class %} class="narrow"{% endblock %}
+{% block content %}
+  {# What is in the boxes: what was typed when the form came back with a problem, else the saved
+     session (or, for a new one, the date and type it starts with). #}
+  {% set v = typed or values %}
+  <p class="back"><a href="{{ page.week_url if session else '/plan' }}">← Back to the plan</a></p>
+  <h1>{{ "Edit session" if session else "Add a session" }}</h1>
+  {% if session %}<p class="lead">{{ page.day_text }}</p>{% endif %}
+
+  {% if message %}<p class="status ok" role="status">{{ message }}</p>{% endif %}
+  {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+
+  <form class="type-form" method="post" action="{{ '/plan/sessions/' ~ session.id if session else '/plan/sessions' }}">
+    <div class="two">
+      <label>Date
+        <input type="date" name="date" required value="{{ v.get('date', '') }}">
+      </label>
+      <label>Type
+        <select name="type">
+          {% for value, label in types %}
+            <option value="{{ value }}"{% if v.get('type') == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <label>Title
+      <input name="title" required maxlength="100" value="{{ v.get('title', '') }}">
+    </label>
+    <div class="two">
+      <label>Distance (km)
+        <input name="distance_km" inputmode="decimal" value="{{ v.get('distance_km', '') }}">
+      </label>
+      <label>Time (minutes)
+        <input name="duration_min" inputmode="numeric" value="{{ v.get('duration_min', '') }}">
+        <small>Leave one of the two empty when the session is set by the other. A rest day has neither.</small>
+      </label>
+    </div>
+    <label>Intensity
+      <input name="intensity" maxlength="60" value="{{ v.get('intensity', '') }}">
+      <small>In your own zones, in a few words: Z1-Z2, Z3 upper, threshold.</small>
+    </label>
+    <div class="two">
+      <label>Heart rate max (bpm)
+        <input name="target_hr_max" inputmode="numeric" value="{{ v.get('target_hr_max', '') }}">
+      </label>
+      <label>Fuel (g of carbohydrate an hour)
+        <input name="fuel_g_per_h" inputmode="numeric" value="{{ v.get('fuel_g_per_h', '') }}">
+      </label>
+    </div>
+    <label>Notes
+      <textarea name="notes" rows="3" maxlength="1000">{{ v.get('notes', '') }}</textarea>
+    </label>
+    <button type="submit" class="primary">{{ "Save session" if session else "Add session" }}</button>
+  </form>
+
+  {% if session %}
+    <h2 id="link">Runs linked to this session</h2>
+    {% if link_error %}<p class="status error" role="alert">{{ link_error }}</p>{% endif %}
+    {% if page.runs %}
+      <ul class="linked-runs">
+        {% for line in page.runs %}
+          <li>
+            {{ ran(line) }}
+            <form method="post" action="/plan/sessions/{{ session.id }}/unlink">
+              <input type="hidden" name="activity_id" value="{{ line.id }}">
+              <button type="submit" class="secondary">Unlink<span class="visually-hidden"> {{ line.text }}</span></button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+      <p class="hint">A session can have more than one run, for a long run the watch recorded in two parts. Unlinking keeps the run and what you wrote about it.</p>
+    {% else %}
+      <p class="muted">No run is linked to this session.</p>
+    {% endif %}
+
+    {% if not page.can_link %}
+      <p class="hint">A rest day has nothing to link a run to.</p>
+    {% elif page.candidates %}
+      <form class="plan-pick" method="post" action="/plan/sessions/{{ session.id }}/link">
+        <label>{{ "Run" if session.type != "bike" else "Ride" }} to link
+          <select name="activity_id">
+            {% for activity_id, label in page.candidates %}<option value="{{ activity_id }}">{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="secondary">Link</button>
+      </form>
+      <p class="hint">Listed: {{ "runs" if session.type != "bike" else "rides and other activities that aren't runs" }} within three days of this session that aren't linked to a session yet. You can also link a run from its own page.</p>
+    {% else %}
+      <p class="hint">There is no {{ "run" if session.type != "bike" else "ride" }} within three days of this session that isn't already linked. You can also link one from its own page.</p>
+    {% endif %}
+
+    <form method="post" action="/plan/sessions/{{ session.id }}/delete" class="reset">
+      <h2>Delete this session</h2>
+      <p class="hint">Any linked run is kept and unlinked. This can't be undone.</p>
+      <button type="submit" class="secondary">Delete session</button>
+    </form>
+  {% endif %}
+{% endblock %}

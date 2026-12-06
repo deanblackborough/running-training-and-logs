@@ -21,6 +21,8 @@ from runlog import (
     diary,
     enrichment,
     notices,
+    plan,
+    plan_view,
     profile,
     runs,
     shoes,
@@ -41,13 +43,13 @@ from runlog.export import (
     describe_prompt,
     describe_sections,
     find_run,
-    load_prompt,
     put_request_first,
     recent_runs,
     render_json,
     render_markdown,
     render_run_json,
     render_run_markdown,
+    request_text,
 )
 from runlog.formatting import (
     format_date,
@@ -62,6 +64,7 @@ from runlog.formatting import (
 )
 from runlog.garmin.fit import FitError, Recording, fit_from_zip, read_recording
 from runlog.raw_store import RawStore
+from runlog.rollups import monday_of
 from runlog.sync import background, runner
 from runlog.sync.parse import apply_heart_rate_zones
 from runlog.web.security import is_https
@@ -208,6 +211,8 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             yield conn
         finally:
             conn.close()
+
+    app.state.database = database  # the plan pages open the database the same way
 
     # Sync now: one background runner for the whole app. It lives on the app so tests can reach it.
     sync_runner = background.BackgroundSync(settings)
@@ -407,6 +412,8 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         back: dict[str, str] | None = None,
         shoe_message: str | None = None,
         shoe_error: str | None = None,
+        plan_message: str | None = None,
+        plan_error: str | None = None,
     ) -> dict[str, Any]:
         """Everything the run page and its form need, already turned into display text."""
         activity_id = activity["garmin_activity_id"]
@@ -449,6 +456,9 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "shoe": shoes.run_shoe(conn, activity),
             "shoe_message": shoe_message,
             "shoe_error": shoe_error,
+            "plan": plan_view.run_plan(conn, activity),
+            "plan_message": plan_message,
+            "plan_error": plan_error,
             "zones": zone_rows,
             "zones_have_ranges": any(zone.heart_rate for zone in zone_rows),
             "form": enrichment.build_form(conn, activity, submission),
@@ -532,10 +542,18 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         activity_id: int,
         first_text: str = Query("", alias="from"),
         last_text: str = Query("", alias="to"),
+        plan_text: str = Query("", alias="plan"),
     ) -> HTMLResponse:
-        """One run. Opened from a list of runs, its back link returns to that list."""
+        """One run. Opened from a list of runs or from the plan, its back link returns there."""
         back = None
-        if first_text and last_text:
+        if plan_text:
+            try:
+                week = monday_of(date.fromisoformat(plan_text))
+            except ValueError:
+                pass  # a bad date only loses the way back, never the run
+            else:
+                back = {"url": plan_view.week_url(week), "label": "Back to the plan"}
+        elif first_text and last_text:
             try:
                 first, last = checked_range(first_text, last_text)
             except HTTPException:
@@ -647,6 +665,41 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                     "shoe_message": "Saved.",
                 },
             )
+
+    def plan_box(
+        request: Request, conn: sqlite3.Connection, activity: sqlite3.Row, **extra: str
+    ) -> HTMLResponse:
+        """Just the plan box of a run's page, for htmx to put in its place."""
+        context = {
+            "view": {"id": activity["garmin_activity_id"], "is_run": bool(activity["is_run"])},
+            "plan": plan_view.run_plan(conn, activity),
+            **extra,
+        }
+        return TEMPLATES.TemplateResponse(request, "_plan_box.html", context)
+
+    @app.post("/activities/{activity_id}/plan", response_class=HTMLResponse)
+    async def save_plan_link(request: Request, activity_id: int) -> Response:
+        """Link a run to a planned session, or (with no session chosen) take its link away.
+
+        Only ever asked for by the person, with the button or the list on the run's page: the app
+        never links a run by itself.
+        """
+        form = {key: str(value) for key, value in (await request.form()).items()}
+        with database() as conn:
+            activity = activity_or_404(conn, activity_id)
+            try:
+                session_id = plan.choose_session(form.get("session_id", ""))
+                plan.link_activity(conn, activity_id, session_id)
+            except plan.PlanError as error:
+                # Nothing is changed. htmx doesn't swap error status codes, so this is a plain 200.
+                if is_htmx(request):
+                    return plan_box(request, conn, activity, plan_error=str(error))
+                context = activity_context(conn, activity, plan_error=str(error))
+                return TEMPLATES.TemplateResponse(request, "activity.html", context)
+            if not is_htmx(request):
+                return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+            message = "Linked to the plan." if session_id is not None else "Unlinked."
+            return plan_box(request, conn, activity, plan_message=message)
 
     # ------------------------------------------------------------ shoes
 
@@ -958,7 +1011,7 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
         if output_format == "json":
             return render_json(pack), [], 0
         body = render_markdown(pack)
-        text = put_request_first(load_prompt(prompt) if prompt != "none" else None, body)
+        text = put_request_first(request_text(prompt) if prompt != "none" else None, body)
         return text, describe_sections(body), len(text) - len(body)
 
     def export_text(

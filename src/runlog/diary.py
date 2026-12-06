@@ -211,12 +211,17 @@ def _runs_by_day(conn: sqlite3.Connection, start: date, end: date) -> dict[date,
     return found
 
 
-def _zone_tone(avg_hr: int | None, ranges: ZoneRanges | None) -> str:
+def zone_tone(avg_hr: int | None, ranges: ZoneRanges | None) -> str:
     """Easy, zone 3 or zone 4 and up, from the run's average heart rate and its own zones."""
     if avg_hr is None or ranges is None:
         return "none"
     zone = sum(avg_hr >= one.low_bpm for one in ranges.zones)  # 0 is below zone 1
     return MIX_TONES[0] if zone <= 2 else MIX_TONES[1] if zone == 3 else MIX_TONES[2]
+
+
+def dot_radius(km: float) -> float:
+    """A run's dot: its radius grows with the square root of the distance, up to MAX_RADIUS."""
+    return min(3 + math.sqrt(km) * 3.0, MAX_RADIUS)
 
 
 def _day(day: date, found: list[_Run], needing_ids: set[int], today: date) -> Day:
@@ -233,9 +238,9 @@ def _day(day: date, found: list[_Run], needing_ids: set[int], today: date) -> Da
         if measured
         else None
     )
-    tone = _zone_tone(avg_hr, longest.ranges)
+    tone = zone_tone(avg_hr, longest.ranges)
     no_feel = any(one.id in needing_ids for one in found)
-    radius = min(3 + math.sqrt(km) * 3.0, MAX_RADIUS)
+    radius = dot_radius(km)
     pieces = [name, f"{km:.1f} km"]
     if len(found) > 1:
         pieces.append(f"{len(found)} runs")
