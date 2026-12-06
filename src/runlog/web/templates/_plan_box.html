@@ -1,0 +1,57 @@
+{# The plan on a run's page: the session this run was done against, or the session planned for the
+   day with a button to link it. Shown only when there is something to show, and sent on its own to
+   htmx when a link is made or taken away. `plan` is a plan_view.RunPlan (None for nothing).
+
+   Nothing is ever linked by itself. The button, or the list under it, is the only way. #}
+<div id="plan-box" class="plan-box" aria-live="polite">
+  {% if plan_message %}<p class="status ok" role="status">{{ plan_message }}</p>{% endif %}
+  {% if plan_error %}<p class="status error" role="alert">{{ plan_error }}</p>{% endif %}
+  {% if plan %}
+    {% if plan.linked %}
+      {% set card = plan.linked %}
+      <section class="plan-card t-{{ card.type }}" aria-label="Planned session">
+        <h2>From your plan</h2>
+        <p class="pc-title">{{ card.title }}</p>
+        {% if card.facts %}
+          <dl class="plan-facts">
+            {% for label, value in card.facts %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+          </dl>
+        {% endif %}
+        {% if card.notes %}<p class="pc-notes">{{ card.notes }}</p>{% endif %}
+        <div class="pc-actions">
+          <span class="muted">{{ card.type_label }} · {{ card.day_text }}</span>
+          <a href="{{ card.edit_url }}">Edit session</a>
+          <form method="post" action="/activities/{{ view.id }}/plan" hx-post="/activities/{{ view.id }}/plan" hx-target="#plan-box" hx-swap="outerHTML">
+            <input type="hidden" name="session_id" value="">
+            <button type="submit" class="secondary">Unlink</button>
+          </form>
+        </div>
+      </section>
+    {% elif plan.suggestion %}
+      {% set card = plan.suggestion %}
+      <div class="strip" role="note">
+        <span><strong>This day's plan was {{ card.title }}{% if card.figures %}, {{ card.figures }}{% endif %}.</strong> <span class="muted">This {{ "run" if view.is_run else "activity" }} isn't linked to it.</span></span>
+        <form method="post" action="/activities/{{ view.id }}/plan" hx-post="/activities/{{ view.id }}/plan" hx-target="#plan-box" hx-swap="outerHTML">
+          <input type="hidden" name="session_id" value="{{ card.id }}">
+          <button type="submit" class="secondary">Link it</button>
+        </form>
+      </div>
+    {% endif %}
+
+    <details class="plan-other">
+      <summary>{{ "Link to a different session" if plan.linked or plan.suggestion else "Link to a session" }}</summary>
+      <form class="plan-pick" method="post" action="/activities/{{ view.id }}/plan" hx-post="/activities/{{ view.id }}/plan" hx-target="#plan-box" hx-swap="outerHTML">
+        <label>Planned session
+          <select name="session_id">
+            <option value=""{% if plan.selected is none %} selected{% endif %}>Not linked</option>
+            {% for session_id, label in plan.choices %}
+              <option value="{{ session_id }}"{% if session_id == plan.selected %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="secondary">Save link</button>
+      </form>
+      <p class="hint">Sessions within three days of this run are listed.</p>
+    </details>
+  {% endif %}
+</div>

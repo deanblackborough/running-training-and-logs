@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_bar.html" import bar, stacked_bar %}
-{% set nav = "runs" if back.url.startswith("/runs") else "log" %}
+{% set nav = "runs" if back.url.startswith("/runs") else ("plan" if back.url.startswith("/plan") else "log") %}
 {% block title %}{{ view.title }} · runlog{% endblock %}
 {% block main_class %} class="narrow entry"{% endblock %}
 
@@ -39,6 +39,10 @@
     <p class="lede"><span id="run-title">{{ view.title }}</span>{% if view.type_note %} · {{ view.type_note }}{% endif %} <span id="needs-badge">{% if view.needs_notes %}<span class="badge">Needs notes</span>{% endif %}</span></p>
     <p id="run-garmin-name" class="muted">{% if view.garmin_name %}Garmin calls it: {{ view.garmin_name }}{% endif %}</p>
   </header>
+
+  {# The planned session this run was done against, or the one planned for its day. Nothing when
+     the run has no plan, so a run with no plan looks as it always did. #}
+  {% include "_plan_box.html" %}
 
   {% if view.hero %}
     <p class="hero">{{ view.hero.value }}{% if view.hero.unit %}<span class="unit">{{ view.hero.unit }}</span>{% endif %}</p>

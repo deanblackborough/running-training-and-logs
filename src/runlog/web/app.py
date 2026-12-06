@@ -14,6 +14,7 @@ from runlog.config import Settings, load_settings
 from runlog.sync.schedule import Scheduler
 from runlog.web.gate import add_gate
 from runlog.web.pages import TEMPLATES, register_pages
+from runlog.web.plan_pages import register_plan_pages
 from runlog.web.security import add_security
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -65,6 +66,7 @@ def create_app(settings: Settings | None = None, *, schedule: bool = False) -> F
         return {"status": "ok"}
 
     register_pages(app, settings)
+    register_plan_pages(app, app.state.database)
 
     @app.exception_handler(StarletteHTTPException)
     async def error_page(request: Request, error: StarletteHTTPException) -> HTMLResponse:

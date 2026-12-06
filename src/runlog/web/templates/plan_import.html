@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% set nav = "plan" %}
+{% block title %}Import a plan · Plan · runlog{% endblock %}
+{% block main_class %} class="narrow wide-import"{% endblock %}
+{% block content %}
+  <p class="back"><a href="/plan">← Plan</a></p>
+  <h1>Import a plan</h1>
+  <p class="lead">Ask your chat for the plan as a table, paste it here and check the preview. Nothing is saved until you press Save, and nothing is saved at all while a row has a problem.</p>
+
+  <details class="format-box"{% if not preview %} open{% endif %}>
+    <summary>What to ask your chat for</summary>
+    <p class="hint">The Export page's plan request already ends with these words. Use them when you ask a chat for a plan, or for a change to one, without an export.</p>
+    <textarea id="pack-text" class="pack" readonly rows="18" aria-label="What to ask your chat for">{{ format_text }}</textarea>
+    <p class="pc-actions"><button type="button" id="copy-pack" class="secondary">Copy</button><span id="copy-status" role="status"></span></p>
+  </details>
+  <script src="/static/copy.js" defer></script>
+
+  <form class="type-form" method="post" action="/plan/import">
+    <label>Pasted plan
+      <textarea class="pack paste" name="text" rows="9" spellcheck="false" aria-label="Pasted plan">{{ text }}</textarea>
+    </label>
+    <fieldset class="field">
+      <legend>When a week is already planned</legend>
+      <label class="check"><input type="radio" name="mode" value="replace"{% if mode != "add" %} checked{% endif %}> Replace the weeks in this paste. Sessions in those weeks that aren't in the paste are removed, unless a run is linked to them.</label>
+      <label class="check"><input type="radio" name="mode" value="add"{% if mode == "add" %} checked{% endif %}> Only add and update. Leave everything else alone.</label>
+    </fieldset>
+    <button type="submit" class="secondary">Preview</button>
+  </form>
+
+  {% if error and not preview %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+
+  {% if preview %}
+    <h2>Preview</h2>
+    {% if error %}<p class="status error" role="alert">{{ error }}</p>{% endif %}
+    {% if preview.errors %}
+      <div class="status error" role="alert">
+        <p>The table can't be read, so nothing would be saved:</p>
+        <ul>{% for problem in preview.errors %}<li>{{ problem }}</li>{% endfor %}</ul>
+      </div>
+    {% else %}
+      {% if preview.problems %}
+        <p class="status error" role="alert">{{ preview.problems }} {{ "row has a problem" if preview.problems == 1 else "rows have problems" }}. Fix {{ "it" if preview.problems == 1 else "them" }} in the paste and preview again. Nothing is saved while a row has a problem.</p>
+      {% endif %}
+      <p class="range-totals">{{ preview.rows }} row{{ "" if preview.rows == 1 else "s" }} in {{ preview.weeks | length }} week{{ "" if preview.weeks | length == 1 else "s" }}: {{ preview.new }} new, {{ preview.changed }} changed, {{ preview.unchanged }} unchanged{% if preview.problems %}, <strong>{{ preview.problems }} with {{ "a problem" if preview.problems == 1 else "problems" }}</strong>{% endif %}.
+        {% if preview.removed %}{{ preview.removed }} saved session{{ " would" if preview.removed == 1 else "s would" }} be removed.{% endif %}
+        {% if preview.kept %}{{ preview.kept }} saved session{{ " has" if preview.kept == 1 else "s have" }} a run linked, so {{ "it stays" if preview.kept == 1 else "they stay" }}.{% endif %}</p>
+
+      <div class="table-wrap">
+        <table class="preview">
+          <thead><tr><th>Date</th><th>Type</th><th>Session</th><th>Distance</th><th>Time</th><th>Intensity</th><th>HR max</th><th>Fuel</th><th>What happens</th></tr></thead>
+          <tbody>
+            {% for week in preview.weeks %}
+              <tr class="week-row"><th scope="rowgroup" colspan="9">{{ week.name }}{% if week.label %} <span class="tag">{{ week.label }}</span>{% endif %}{% if week.label_note %} <span class="muted">{{ week.label_note }}</span>{% endif %}{% if week.sessions %} <span class="muted">{{ week.sessions }} session{{ "" if week.sessions == 1 else "s" }}{% if week.distance %} · {{ week.distance }}{% endif %}</span>{% endif %}</th></tr>
+              {% for item in week.items %}
+                {% set cells = item.cells %}
+                <tr{% if item.status == "problem" %} class="bad"{% elif item.status == "removed" %} class="removed"{% endif %}>
+                  <td>{{ cells.date }}</td><td>{{ cells.type }}</td><td>{{ cells.title }}</td><td>{{ cells.distance }}</td><td>{{ cells.time }}</td><td>{{ cells.intensity }}</td><td>{{ cells.heart_rate }}</td><td>{{ cells.fuel }}</td>
+                  <td>
+                    {%- if item.status == "problem" -%}
+                      <span class="tag bad-tag">problem</span>{% for problem in item.problems %} <span class="error-inline">{{ problem }}</span>{% endfor %}
+                    {%- elif item.status == "changed" -%}
+                      <span class="tag changed">changed</span> <span class="muted">{{ item.notes | join(", ") }}</span>
+                    {%- elif item.status == "unchanged" -%}
+                      <span class="tag">unchanged</span>{% if item.linked %} <span class="muted">{{ item.linked }} run{{ "" if item.linked == 1 else "s" }} linked</span>{% endif %}
+                    {%- elif item.status == "new" -%}
+                      <span class="tag">new</span>
+                    {%- else -%}
+                      <span class="tag">{{ item.status }}</span> <span class="muted">{{ item.notes | join(", ") }}</span>
+                    {%- endif -%}
+                  </td>
+                </tr>
+              {% endfor %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+
+    {# A separate form: the text is posted again and read again, so what is saved is what was shown. #}
+    <form class="actions-line" method="post" action="/plan/import/save">
+      <input type="hidden" name="text" value="{{ text }}">
+      <input type="hidden" name="mode" value="{{ preview.mode }}">
+      <button type="submit" class="primary"{% if not preview.ok %} disabled{% endif %}>{% if preview.ok %}Save {{ preview.saved_count }} session{{ "" if preview.saved_count == 1 else "s" }}{% else %}Save{% endif %}</button>
+      <span class="hint">{% if preview.ok %}Saving shows the first week of the plan.{% else %}Fix the paste and press Preview again to save it.{% endif %}</span>
+    </form>
+  {% endif %}
+{% endblock %}

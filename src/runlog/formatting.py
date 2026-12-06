@@ -1,6 +1,6 @@
 """Turning numbers into the text shown on the pages. No dependencies, easy to test."""
 
-from datetime import UTC, date, datetime, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 
 # Below this a "pace" means nothing (for example a 9 m final lap).
 MIN_DISTANCE_FOR_PACE_M = 100
@@ -43,6 +43,29 @@ def format_short_date(iso_date: str) -> str:
     """'2026-11-28' -> 'Sat 28 Nov'."""
     day = date.fromisoformat(iso_date)
     return f"{day:%a} {day.day} {day:%b}"
+
+
+def format_week_range(monday: date, *, year: bool = False) -> str:
+    """The week that starts on `monday`: '11 – 17 Jan', or '28 Dec – 3 Jan' across a month.
+
+    With `year`, the year follows ('11 – 17 Jan 2027'), and both years show when the week crosses
+    New Year.
+    """
+    sunday = monday + timedelta(days=6)
+    if monday.month == sunday.month:
+        text = f"{monday.day} – {sunday.day} {sunday:%b}"
+    else:
+        text = f"{monday.day} {monday:%b} – {sunday.day} {sunday:%b}"
+    if not year:
+        return text
+    if monday.year != sunday.year:
+        return f"{monday.day} {monday:%b} {monday.year} – {sunday.day} {sunday:%b} {sunday.year}"
+    return f"{text} {sunday.year}"
+
+
+def format_plain_km(kilometres: float) -> str:
+    """8.0 -> '8', 8.5 -> '8.5', 8.25 -> '8.25': a planned distance, with no trailing zeros."""
+    return f"{kilometres:.2f}".rstrip("0").rstrip(".")
 
 
 def format_long_date(iso_date: str, today: date | None = None) -> str:

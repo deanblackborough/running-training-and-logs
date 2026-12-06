@@ -1,0 +1,15 @@
+{# Pieces of the plan pages that more than one page draws. #}
+
+{# A run as one dot, as the diary draws it (size is distance, colour is the zone of its average
+   heart rate), with its figures. It links to the run, and the run's page links back to the plan. #}
+{% macro ran(line) -%}
+<a class="did" href="{{ line.link }}" aria-label="{{ line.text }}">
+  <svg class="dot-cell" viewBox="0 0 44 44" aria-hidden="true"><circle class="dot {{ line.tone }}" cx="22" cy="22" r="{{ line.radius }}"/></svg>
+  <span class="did-text"><span class="did-top"><b>{{ line.headline }}</b>{% if line.tag %}<span class="tag">{{ line.tag }}</span>{% endif %}</span><span>{{ line.meta }}</span></span>
+</a>
+{%- endmacro %}
+
+{# The day's name and date. #}
+{% macro day_label(day) -%}
+<div class="day-label"><b>{{ day.weekday }}</b><span>{{ day.date_text }}</span>{% if day.is_today %}<span class="tag">today</span>{% endif %}</div>
+{%- endmacro %}

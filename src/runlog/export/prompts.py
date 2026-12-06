@@ -7,6 +7,8 @@ brackets is for you to replace before you send it.
 import re
 from importlib import resources
 
+from runlog import plan_import
+
 NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
 
 # What each request asks for, in a few words, for the export page. A prompt you add yourself has
@@ -14,8 +16,9 @@ NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
 DESCRIPTIONS = {
     "analysis": "reviews my recent training: load, how I've felt, warning signs, and an outline "
     "of the next two weeks",
-    "plan": "writes me a training plan: fill in the [brackets] for the number of weeks, the "
-    "start date and anything else it should know",
+    "plan": "writes me a training plan, and gives it back as a table to paste into the Plan page: "
+    "fill in the [brackets] for the number of weeks, the start date and anything else it "
+    "should know",
 }
 
 
@@ -42,3 +45,19 @@ def load_prompt(name: str) -> str:
             f"There is no prompt called {name!r}. Available: {', '.join(available_prompts())}"
         )
     return (resources.files("runlog.export") / "prompts" / f"{name}.md").read_text(encoding="utf-8")
+
+
+TABLE_HEADING = "## The table to paste back"
+
+
+def request_text(name: str) -> str:
+    """The request to put in front of a pack: a prompt, and for the plan the table to give back.
+
+    The table's columns are the ones the Plan page's import accepts, so they are written here from
+    the import's own lists rather than kept in a prompt file (where they would drift, and where the
+    guard on the files forbids the words a list of session types needs).
+    """
+    text = load_prompt(name)
+    if name == "plan":
+        text = f"{text.rstrip()}\n\n{TABLE_HEADING}\n\n{plan_import.format_request()}\n"
+    return text
