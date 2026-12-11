@@ -54,12 +54,13 @@
         <li><span class="swatch round zone-3" aria-hidden="true"></span>zone 3</li>
         <li><span class="swatch round zone-4" aria-hidden="true"></span>zone 4 or higher</li>
         <li>dot size is the distance</li>
+        <li><span class="swatch round other" aria-hidden="true"></span>other activity, inside the run's dot on a run day</li>
         <li><svg class="key-ring" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.5"/></svg>no feel or effort yet</li>
         <li><span class="swatch today" aria-hidden="true"></span>today</li>
       </ul>
 
       <table class="calendar">
-        <caption class="visually-hidden">The weeks of running, newest first</caption>
+        <caption class="visually-hidden">The weeks of training, newest first</caption>
         <thead>
           <tr>
             <th scope="col" class="week-label">Week</th>
@@ -78,10 +79,12 @@
                 <th scope="row" class="week-label">{% if week.link %}<a href="{{ week.link }}">{{ week.label }}</a>{% else %}{{ week.label }}{% endif %}{% if week.so_far %}<small>so far</small>{% endif %}</th>
                 {% for day in week.days %}
                   <td class="day{% if day.is_today %} today{% endif %}{% if day.is_future %} future{% endif %}">
-                    {%- if day.runs -%}
+                    {%- if day.circles -%}
                       <a href="{{ day.link }}" title="{{ day.text }}" aria-label="{{ day.text }}"><svg class="dot-cell" viewBox="0 0 44 44" aria-hidden="true">
+                        {#- Biggest first, so each smaller circle sits on top of the one before it. The ring is last: it has no fill, so it hides nothing. #}
+                        {%- for circle in day.circles %}<circle class="dot {{ circle.tone }}" cx="22" cy="22" r="{{ circle.radius | round(1) }}"/>{% endfor -%}
                         {%- if day.no_feel %}<circle class="ring" cx="22" cy="22" r="{{ day.ring_radius | round(1) }}"/>{% endif -%}
-                        <circle class="dot {{ day.tone }}" cx="22" cy="22" r="{{ day.radius | round(1) }}"/></svg></a>
+                      </svg></a>
                     {%- elif day.text -%}
                       <span class="visually-hidden">{{ day.text }}</span><span class="rest" aria-hidden="true"></span>
                     {%- endif -%}
