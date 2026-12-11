@@ -1,11 +1,18 @@
-"""The home page as a diary (plan M12, decisions D55 and D56): weeks as rows, runs as dots.
+"""The home page as a diary (plan M12, decisions D55 and D56): weeks as rows, activities as dots.
 
 Each row is a Monday-to-Sunday week: seven days, each a dot when there was a run (its size is the
 distance, its colour is the zone of the run's average heart rate), then the week's total and how
 its time split between Easy, zone 3 and zones 4 and up. A side rail has this year, the years and
 the last four weeks. The adding up is done by `rollups`, the same code as the Totals page and the
 export pack, so a week here is the same week there. This module only picks the figures and turns
-them into display text, and has the one new query: the runs of each day.
+them into display text, and has the one new query: the activities of each day.
+
+Anything that isn't a run (a walk, a ride, a gym session) is a small grey circle of its own.
+A day's circles share one cell and are stacked biggest first, so the smaller ones sit on top of the
+bigger ones. On a day with a run the grey circle is held to about half the run's size, so it is a
+core in the run's dot and the zone colour still shows round it. A circle too close in size to the
+one under it would vanish behind it, so it is not drawn at all (`stack`); the day's hover text still
+names every activity.
 
 A dot's colour is the zone of the run's average heart rate, in the zones that run's own file kept
 (D22): a run without saved zones gets a grey dot, never today's zones. Zones 4 and 5 are one colour
@@ -15,12 +22,18 @@ text.
 
 import math
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
 from runlog import enrichment, profile, rollups, runs
 from runlog.dashboard import first_run_day, runs_link, series_breaks, week_label
-from runlog.formatting import format_duration, format_km, format_pace, format_short_date
+from runlog.formatting import (
+    format_duration,
+    format_km,
+    format_pace,
+    format_short_date,
+    format_type,
+)
 from runlog.rollups import PeriodTotals
 from runlog.zones import BOUNDARY_COLUMNS, ZoneRanges, ranges_from_boundaries
 
@@ -34,6 +47,21 @@ DOT_CELL = 44
 MAX_RADIUS = 17.0
 RING_GAP = 4.0
 
+# Other activities are small grey circles, from OTHER_MIN_RADIUS up to OTHER_MAX_RADIUS with the
+# distance. One with no distance (a gym session, an indoor ride the watch counted none for) gets
+# the minimum, which is the size most of them are, so it has to be big enough to notice by itself.
+OTHER_MIN_RADIUS = 7.0
+OTHER_MAX_RADIUS = 10.0
+# On a day with a run the grey circle is the core of the run's dot, so the run's colour (its zone)
+# still shows round it: at most this share of the run's size, and never under MIN_CORE_RADIUS.
+OTHER_SHARE_OF_RUN = 0.55
+MIN_CORE_RADIUS = 3.0
+
+# Stacked circles: one less than MIN_STEP smaller than the circle under it would show as a hairline
+# or not at all, so it is left out.
+MIN_STEP = 2.0
+OTHER_TONE = "other"
+
 ZONE_WORDS = {
     "zone-2": "easy range",
     "zone-3": "zone 3",
@@ -43,15 +71,26 @@ ZONE_WORDS = {
 
 
 @dataclass
+class Circle:
+    """One circle in a day's cell: the day's runs together, or one other activity."""
+
+    radius: float
+    tone: str  # "zone-2", "zone-3", "zone-4" or "none" for the runs; "other" for anything else
+    is_run: bool
+
+
+@dataclass
 class Day:
-    """One day of a week: a rest day, a day still to come, or the day's runs as one dot."""
+    """One day of a week: a rest day, a day still to come, or the day's activities as circles."""
 
     day: date
     runs: int = 0
-    link: str = ""  # the run itself, or the day's list when there were several
-    radius: float = 0.0
+    others: int = 0  # activities that aren't runs
+    link: str = ""  # the activity itself, or the day's list when there were several
+    circles: list[Circle] = field(default_factory=list)  # biggest first: draw them in this order
+    radius: float = 0.0  # the runs' circle, as drawn: 0 when the day had no run
     ring_radius: float = 0.0
-    tone: str = "none"  # "zone-2", "zone-3", "zone-4" or "none": the dot's colour class
+    tone: str = "none"  # "zone-2", "zone-3", "zone-4" or "none": the runs' colour class
     no_feel: bool = False  # no feel or effort yet: draws the dashed ring
     is_today: bool = False
     is_future: bool = False
@@ -139,7 +178,7 @@ def build(conn: sqlite3.Connection, today: date, *, before: date | None = None) 
     weeks = rollups.weeks(rows, start, end)
     needing = runs.without_feel_or_effort(conn, start=profile.get_enrichment_start_date(conn))
     needing_ids = {row["garmin_activity_id"] for row in needing}
-    days = _runs_by_day(conn, start, end)
+    days = _activities_by_day(conn, start, end)
 
     return Diary(
         months=_months(weeks, days, needing_ids, today),
@@ -183,29 +222,39 @@ def _newer_link(before: date | None, last_monday: date, this_monday: date) -> st
 
 
 @dataclass
-class _Run:
+class _Activity:
     id: int
+    is_run: bool
+    kind: str  # "walking", "indoor cycling": for the words a screen reader and a hover say
     km: float
+    duration_s: float | None
     avg_hr: int | None
     ranges: ZoneRanges | None
 
 
-def _runs_by_day(conn: sqlite3.Connection, start: date, end: date) -> dict[date, list[_Run]]:
-    """The runs of each day from `start` to `end`, with the zones each one kept."""
+def _activities_by_day(
+    conn: sqlite3.Connection, start: date, end: date
+) -> dict[date, list[_Activity]]:
+    """The activities of each day from `start` to `end`, runs or not, with the zones of each run."""
     boundaries = ", ".join(BOUNDARY_COLUMNS)
-    found: dict[date, list[_Run]] = {}
+    found: dict[date, list[_Activity]] = {}
     for row in conn.execute(
-        f"SELECT garmin_activity_id, local_date, distance_m, avg_hr, {boundaries}"
-        " FROM activities WHERE is_run = 1 AND local_date BETWEEN ? AND ?"
+        "SELECT garmin_activity_id, local_date, is_run, type, distance_m, duration_s, avg_hr,"
+        f" {boundaries} FROM activities WHERE local_date BETWEEN ? AND ?"
         " ORDER BY start_time_utc",
         (start.isoformat(), end.isoformat()),
     ):
         found.setdefault(date.fromisoformat(row["local_date"]), []).append(
-            _Run(
+            _Activity(
                 row["garmin_activity_id"],
+                bool(row["is_run"]),
+                format_type(row["type"]).lower(),
                 (row["distance_m"] or 0) / 1000,
+                row["duration_s"],
                 row["avg_hr"],
-                ranges_from_boundaries([row[column] for column in BOUNDARY_COLUMNS]),
+                ranges_from_boundaries([row[column] for column in BOUNDARY_COLUMNS])
+                if row["is_run"]
+                else None,
             )
         )
     return found
@@ -224,41 +273,101 @@ def dot_radius(km: float) -> float:
     return min(3 + math.sqrt(km) * 3.0, MAX_RADIUS)
 
 
-def _day(day: date, found: list[_Run], needing_ids: set[int], today: date) -> Day:
+def other_radius(km: float) -> float:
+    """An activity that isn't a run, on its own: the minimum, growing slowly with the distance."""
+    return min(OTHER_MIN_RADIUS + math.sqrt(km) * 1.2, OTHER_MAX_RADIUS)
+
+
+def stack(circles: list[Circle]) -> list[Circle]:
+    """The day's circles in the order to draw them: biggest first, so smaller ones sit on top.
+
+    A circle that is less than MIN_STEP smaller than the one under it would hide behind it, so it
+    is left out: at the same size the run is kept and the other activity is not drawn. The run is
+    never the one left out: a run that nearly matches a bigger grey circle takes its place.
+    """
+    stacked: list[Circle] = []
+    for circle in sorted(circles, key=lambda one: (-one.radius, not one.is_run)):
+        if stacked and circle.radius > stacked[-1].radius - MIN_STEP:
+            if not (circle.is_run and not stacked[-1].is_run):
+                continue
+            stacked.pop()  # the run stays and the grey circle it nearly matches goes
+        stacked.append(circle)
+    return stacked
+
+
+def _other_words(one: _Activity) -> str:
+    """ "walking 3.5 km", or "strength training 45:12" when it had no distance, or just the kind."""
+    if one.km > 0:
+        return f"{one.kind} {one.km:.1f} km"
+    if one.duration_s:
+        return f"{one.kind} {format_duration(one.duration_s)}"
+    return one.kind
+
+
+def _day(day: date, found: list[_Activity], needing_ids: set[int], today: date) -> Day:
     if day > today:
         return Day(day, is_future=True)
     name = f"{format_short_date(day.isoformat())}{' (today)' if day == today else ''}"
     if not found:
         return Day(day, is_today=day == today, text=f"{name}: no run")
-    km = sum(one.km for one in found)
-    longest = max(found, key=lambda one: one.km)
-    measured = [one for one in found if one.avg_hr is not None and one.km > 0]
-    avg_hr = (
-        round(sum(one.avg_hr * one.km for one in measured) / sum(one.km for one in measured))
-        if measured
-        else None
-    )
-    tone = zone_tone(avg_hr, longest.ranges)
-    no_feel = any(one.id in needing_ids for one in found)
-    radius = dot_radius(km)
-    pieces = [name, f"{km:.1f} km"]
-    if len(found) > 1:
-        pieces.append(f"{len(found)} runs")
-    pieces.append(
-        f"average heart rate {avg_hr} ({ZONE_WORDS[tone]})" if avg_hr else "no heart rate"
-    )
-    if no_feel:
-        pieces.append("no feel or effort yet")
+    the_runs = [one for one in found if one.is_run]
+    others = [one for one in found if not one.is_run]
+
+    circles = [Circle(other_radius(one.km), OTHER_TONE, is_run=False) for one in others]
+    parts = []
+    tone, no_feel = "none", False
+    if the_runs:
+        km = sum(one.km for one in the_runs)
+        longest = max(the_runs, key=lambda one: one.km)
+        measured = [one for one in the_runs if one.avg_hr is not None and one.km > 0]
+        avg_hr = (
+            round(sum(one.avg_hr * one.km for one in measured) / sum(one.km for one in measured))
+            if measured
+            else None
+        )
+        tone = zone_tone(avg_hr, longest.ranges)
+        no_feel = any(one.id in needing_ids for one in the_runs)
+        run_radius = dot_radius(km)
+        core = max(run_radius * OTHER_SHARE_OF_RUN, MIN_CORE_RADIUS)
+        circles = [
+            circle if circle.is_run else replace(circle, radius=min(circle.radius, core))
+            for circle in circles
+        ]
+        circles.append(Circle(run_radius, tone, is_run=True))
+        pieces = [f"{km:.1f} km"]
+        if len(the_runs) > 1:
+            pieces.append(f"{len(the_runs)} runs")
+        pieces.append(
+            f"average heart rate {avg_hr} ({ZONE_WORDS[tone]})" if avg_hr else "no heart rate"
+        )
+        if no_feel:
+            pieces.append("no feel or effort yet")
+        parts.append(", ".join(pieces))
+    else:
+        parts.append("no run")
+    parts.extend(_other_words(one) for one in others)
+
+    circles = stack(circles)
+    run_circle = next((circle for circle in circles if circle.is_run), None)
+    radius = run_circle.radius if run_circle else 0.0
+    if len(found) == 1:
+        link = f"/activities/{found[0].id}"
+    elif others:  # the day's list shows only runs unless it is asked for all of them
+        link = f"{runs_link(day, day)}&show=all"
+    else:
+        link = runs_link(day, day)
     return Day(
         day=day,
-        runs=len(found),
-        link=f"/activities/{found[0].id}" if len(found) == 1 else runs_link(day, day),
+        runs=len(the_runs),
+        others=len(others),
+        link=link,
+        circles=circles,
         radius=radius,
-        ring_radius=radius + RING_GAP,
+        ring_radius=radius + RING_GAP if run_circle else 0.0,
         tone=tone,
         no_feel=no_feel,
         is_today=day == today,
-        text=": ".join([pieces[0], ", ".join(pieces[1:])]),
+        text=f"{name}: {'; '.join(parts)}",
     )
 
 
@@ -277,7 +386,7 @@ def _mix(period: PeriodTotals) -> tuple[list[tuple[float, str]], str]:
 
 def _months(
     weeks: list[PeriodTotals],
-    days: dict[date, list[_Run]],
+    days: dict[date, list[_Activity]],
     needing_ids: set[int],
     today: date,
 ) -> list[Month]:

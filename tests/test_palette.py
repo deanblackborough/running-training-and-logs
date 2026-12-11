@@ -105,6 +105,23 @@ def test_a_warning_notice_is_readable(theme):
     assert contrast(found["warn-text"], found["warn-bg"]) >= 4.5
 
 
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("layer", ["bg", "surface"])
+def test_the_grey_of_other_activities_stands_out_on_the_page_in_both_themes(theme, layer):
+    """A shape needs 3:1 (WCAG non-text). The zone grey fails it on the light paper (2.3:1), which
+    is why other activities have a grey of their own."""
+    found = tokens(theme)
+    assert contrast(found["other"], found[layer]) >= 3.0
+
+
+def test_the_grey_of_other_activities_is_not_a_zone_colour_or_text():
+    for theme in ("light", "dark"):
+        found = tokens(theme)
+        zones = {found[name] for name in ("zone-2", "zone-3", "zone-4", "zone-5")}
+        assert found["other"] not in zones
+    assert tokens("light")["other"] != tokens("light")["zone-grey"]  # the pale one was too faint
+
+
 def test_the_stylesheet_asks_for_a_dark_set_only_once():
     assert (
         CSS.count("@media (prefers-color-scheme: dark)") == 1

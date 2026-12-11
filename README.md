@@ -101,8 +101,13 @@ to add your notes.
   distance, its colour the heart rate zone of the run's average: blue for easy, green for zone 3,
   amber for zone 4 and up), with the week's total and how its time split between Easy, zone 3 and
   zones 4 and up. A dashed ring marks a run you haven't given a feel or effort yet, and a box
-  marks today. The latest run is at the top, and the years and the last four weeks are beside the
-  weeks. Point at a dot to see its figures; *Earlier weeks* goes back as far as your first run.
+  marks today. Anything that isn't a run (a walk, a ride, a gym session) is a small grey circle.
+  On a day with a run it is a core inside the run's dot, about half its size, so the zone colour
+  still shows round it. When a day has more than one, the smaller circle sits on top of the bigger
+  one; a circle the same size as the one under it (or too close to show) is not drawn, and a run is
+  always drawn. The latest run is at the top, and the years and the last four weeks are beside the
+  weeks. Point at a dot to see its figures (a day with more than one activity lists them all, drawn
+  or not); *Earlier weeks* goes back as far as your first run.
 * **A run.** Click a dot (or *Open* on the latest entry) to see the run. It leads with the
   distance, then how much of it was easy (Easy is everything below the top of heart rate zone 2,
   shown beside zone 3, which is useful base work too), then time, pace, heart rate and climb, and

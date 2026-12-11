@@ -202,6 +202,224 @@ def test_every_dot_says_its_figures_in_words_because_colour_is_never_the_only_th
     assert "no zones saved for this run" in grey.text
 
 
+# ---------------------------------------------------------------- other activities
+
+
+def add_other(conn, activity_id, day, kind="walking", *, distance=3000.0, duration=2400.0, **extra):
+    """A walk, a ride or a gym session: an activity that is not a run."""
+    add_run(
+        conn,
+        activity_id,
+        day,
+        type_key=kind,
+        is_run=0,
+        distance=distance,
+        duration=duration,
+        avg_hr=None,
+        **extra,
+    )
+
+
+def radii(day):
+    """What the day draws, biggest first, as (colour class, radius) pairs."""
+    return [(circle.tone, circle.radius) for circle in day.circles]
+
+
+def test_a_day_with_only_a_walk_is_a_small_grey_circle_that_links_to_the_walk(conn):
+    add_run(conn, 1, "2026-11-20")  # the log needs a first run
+    add_other(conn, 2, "2026-11-25", distance=3500.0)
+    day = days_of(build(conn))[date(2026, 11, 25)]
+    assert (day.runs, day.others, day.link) == (0, 1, "/activities/2")
+    assert [(circle.tone, circle.is_run) for circle in day.circles] == [("other", False)]
+    assert radii(day) == [("other", diary.other_radius(3.5))]
+    assert not day.no_feel and day.radius == 0  # there is no run to ring
+    assert day.text == "Wed 25 Nov: no run; walking 3.5 km"
+
+
+def test_a_day_with_no_activity_at_all_still_says_no_run(conn):
+    add_run(conn, 1, "2026-11-20")
+    day = days_of(build(conn))[date(2026, 11, 25)]
+    assert (day.circles, day.others, day.text) == ([], 0, "Wed 25 Nov: no run")
+
+
+def test_a_grey_circle_on_its_own_is_big_enough_to_notice_and_still_grows_a_little_with_distance():
+    assert diary.OTHER_MIN_RADIUS >= 7  # most are indoor sessions with no distance at all
+    assert diary.other_radius(0) == diary.OTHER_MIN_RADIUS
+    assert diary.other_radius(2) < diary.other_radius(5)
+    assert diary.other_radius(60) == diary.other_radius(200) == diary.OTHER_MAX_RADIUS
+    assert diary.OTHER_MAX_RADIUS < diary.MAX_RADIUS  # never as big as a run's biggest dot
+
+
+def test_an_activity_with_no_distance_gets_the_smallest_circle_and_says_how_long_it_was(conn):
+    add_run(conn, 1, "2026-11-20")
+    add_other(conn, 2, "2026-11-25", "strength_training", distance=0.0, duration=2712.0)
+    day = days_of(build(conn))[date(2026, 11, 25)]
+    assert radii(day) == [("other", diary.OTHER_MIN_RADIUS)]
+    assert day.text == "Wed 25 Nov: no run; strength training 45:12"
+
+
+def test_on_a_run_day_the_grey_circle_is_a_core_in_the_runs_dot_so_the_zone_colour_shows(conn):
+    add_run(conn, 1, "2026-11-25", distance=8000.0, **in_zones(1, 1, 1, 1, 1, **ZONES_A))
+    add_other(conn, 2, "2026-11-25", "cycling", distance=47000.0)  # a big ride: own size 10
+    day = days_of(build(conn))[date(2026, 11, 25)]
+    run, core = day.circles
+    assert (run.is_run, core.is_run) == (True, False)  # the run is underneath, the core on top
+    assert core.radius == pytest.approx(run.radius * diary.OTHER_SHARE_OF_RUN)
+    assert run.radius - core.radius >= 4  # a band of the run's colour you can see
+    assert core.radius < diary.other_radius(47.0)  # held down to fit: the run keeps its colour
+
+
+def test_a_core_is_never_bigger_than_the_grey_circle_would_be_on_its_own(conn):
+    add_run(conn, 1, "2026-11-25", distance=25000.0)  # the run's biggest dot, 17
+    add_other(conn, 2, "2026-11-25", "walking", distance=0.0)
+    core = days_of(build(conn))[date(2026, 11, 25)].circles[1]
+    assert core.radius == diary.OTHER_MIN_RADIUS  # 7, not 55% of 17
+
+
+def test_a_very_short_run_leaves_no_room_for_a_core_so_the_run_is_what_shows(conn):
+    add_run(conn, 1, "2026-11-25", distance=100.0)  # a dot of about 4
+    add_other(conn, 2, "2026-11-25", "walking", distance=3000.0)
+    day = days_of(build(conn))[date(2026, 11, 25)]
+    assert [circle.is_run for circle in day.circles] == [True]
+    assert day.others == 1 and "walking 3.0 km" in day.text  # but the day still says so
+
+
+def test_the_runs_stay_one_circle_and_the_other_activities_are_counted_and_named(conn):
+    add_run(conn, 1, "2026-11-25", hour=7, distance=3000.0)
+    add_run(conn, 2, "2026-11-25", hour=18, distance=2000.0)
+    add_other(conn, 3, "2026-11-25", "walking", distance=15000.0)
+    add_other(conn, 4, "2026-11-25", "indoor_cycling", distance=0.0)
+    day = days_of(build(conn))[date(2026, 11, 25)]
+    # Both grey circles are held to the same core, so one is drawn and the day still counts both.
+    assert (day.runs, day.others, len(day.circles)) == (2, 2, 2)
+    assert sum(circle.is_run for circle in day.circles) == 1
+    assert day.radius == diary.dot_radius(5.0)  # the two runs add up, as they always did
+    assert day.text == (
+        "Wed 25 Nov: 5.0 km, 2 runs, average heart rate 150 (no zones saved for this run); "
+        "walking 15.0 km; indoor cycling 40:00"
+    )
+
+
+def test_a_big_run_leaves_room_for_two_grey_circles_one_on_top_of_the_other(conn):
+    add_run(conn, 1, "2026-11-25", distance=25000.0)  # 17: a core of up to 9.35
+    add_other(conn, 2, "2026-11-25", "walking", distance=15000.0)  # own size 10, held to 9.35
+    add_other(conn, 3, "2026-11-25", "yoga", distance=0.0)  # own size 7
+    sizes = [circle.radius for circle in days_of(build(conn))[date(2026, 11, 25)].circles]
+    assert sizes == [17.0, pytest.approx(9.35), 7.0]  # biggest first, each on top of the last
+
+
+def test_two_circles_the_same_size_show_only_one_but_the_day_still_names_both(conn):
+    add_other(conn, 1, "2026-11-25", "walking", distance=3000.0)
+    add_other(conn, 2, "2026-11-25", "rowing", distance=3000.0)
+    add_other(conn, 3, "2026-11-25", "tennis_v2", distance=3000.0)
+    day = days_of(build(conn))[date(2026, 11, 25)]
+    assert radii(day) == [("other", diary.other_radius(3.0))]  # one circle, not three
+    assert day.others == 3  # the day still knows, and says so
+    assert day.text == "Wed 25 Nov: no run; walking 3.0 km; rowing 3.0 km; tennis v2 3.0 km"
+    assert day.link == "/runs?from=2026-11-25&to=2026-11-25&show=all"  # one click to all three
+
+
+def test_at_the_same_size_the_run_is_drawn_and_the_other_activity_is_not():
+    run = diary.Circle(6.0, "zone-2", is_run=True)
+    walk = diary.Circle(6.0, "other", is_run=False)
+    for order in ([run, walk], [walk, run]):
+        assert diary.stack(list(order)) == [run]
+
+
+def test_a_circle_less_than_a_step_smaller_is_left_out_because_it_would_be_a_hairline():
+    base = diary.Circle(6.0, "zone-3", is_run=True)
+    hairline = diary.Circle(6.0 - diary.MIN_STEP + 0.1, "other", is_run=False)
+    far_enough = diary.Circle(6.0 - diary.MIN_STEP, "other", is_run=False)
+    assert diary.stack([base, hairline]) == [base]
+    assert diary.stack([base, far_enough]) == [base, far_enough]
+
+
+def test_a_circle_is_left_out_when_it_is_close_to_the_one_drawn_not_to_one_that_was_left_out():
+    sizes = [7.0, 6.0, 5.2, 4.9]  # 6.0 and 5.2 are close to 7.0, so they go; 4.9 is not
+    walks = [diary.Circle(size, "other", is_run=False) for size in sizes]
+    assert [circle.radius for circle in diary.stack(walks)] == [7.0, 4.9]
+
+
+def test_a_run_is_never_the_circle_left_out_a_grey_one_it_nearly_matches_goes_instead():
+    run = diary.Circle(6.0, "zone-2", is_run=True)
+    ride = diary.Circle(7.0, "other", is_run=False)  # a long ride's biggest circle
+    assert diary.stack([ride, run]) == [run]
+    gym = diary.Circle(3.5, "other", is_run=False)
+    assert diary.stack([ride, run, gym]) == [run, gym]
+
+
+def test_stacking_leaves_the_circles_it_was_given_as_they_were():
+    walk = diary.Circle(6.0, "other", is_run=False)
+    run = diary.Circle(6.0, "zone-2", is_run=True)
+    diary.stack([walk, run])
+    assert (walk.radius, run.radius) == (6.0, 6.0)
+
+
+def test_a_ring_goes_round_the_runs_circle_as_drawn_and_other_activities_never_get_one(conn):
+    set_profile(conn, enrichment_start_date="2020-01-01")
+    add_run(conn, 1, "2026-11-25", distance=1000.0)
+    add_other(conn, 2, "2026-11-25", "cycling", distance=47000.0)
+    add_other(conn, 3, "2026-11-26", "walking")
+    days = days_of(build(conn))
+    ridden = days[date(2026, 11, 25)]
+    run_circle = next(circle for circle in ridden.circles if circle.is_run)
+    assert ridden.no_feel and ridden.radius == run_circle.radius
+    assert ridden.ring_radius == run_circle.radius + diary.RING_GAP
+    assert not days[date(2026, 11, 26)].no_feel
+
+
+def test_a_day_with_a_run_and_something_else_links_to_the_days_whole_list(conn):
+    add_run(conn, 1, "2026-11-24")
+    add_run(conn, 2, "2026-11-25")
+    add_other(conn, 3, "2026-11-25")
+    add_other(conn, 4, "2026-11-26")
+    days = days_of(build(conn))
+    assert days[date(2026, 11, 24)].link == "/activities/1"
+    assert days[date(2026, 11, 25)].link == "/runs?from=2026-11-25&to=2026-11-25&show=all"
+    assert days[date(2026, 11, 26)].link == "/activities/4"  # a lone walk is just that walk
+
+
+def test_the_weeks_figures_still_count_only_runs_so_other_activities_change_no_total(conn):
+    add_run(conn, 1, "2026-11-24", distance=8000.0)
+    before = next(week for week in weeks_of(build(conn)) if week.label == "23–29 Nov")
+    add_other(conn, 2, "2026-11-24", "cycling", distance=40000.0)
+    add_other(conn, 3, "2026-11-25", "walking")
+    after = next(week for week in weeks_of(build(conn)) if week.label == "23–29 Nov")
+    assert (after.distance, after.runs, after.segments, after.link) == (
+        before.distance,
+        before.runs,
+        before.segments,
+        before.link,
+    )
+    assert (before.other, after.other) == ("", "2 other")
+
+
+def test_the_page_draws_the_biggest_circle_first_and_keeps_a_runs_dot_as_it_was(client, conn):
+    add_run(
+        conn, 1, "2026-11-24", distance=8000.0, avg_hr=141, **in_zones(1, 1, 1, 1, 1, **ZONES_A)
+    )
+    add_run(conn, 2, "2026-11-25", distance=8000.0, **in_zones(1, 1, 1, 1, 1, **ZONES_A))
+    add_other(conn, 3, "2026-11-25", "walking", distance=2000.0)
+    add_other(conn, 4, "2026-11-26", "yoga", distance=0.0)
+    table = client.get("/?before=2026-12-01").text.split('<table class="calendar">')[1]
+    cells = re.findall(r'<td class="day[^"]*">(.*?)</td>', table, re.S)
+    drawn = [
+        re.findall(r'<circle class="(dot [a-z0-9-]+)"', cell) for cell in cells if "<svg" in cell
+    ]
+    assert ["dot zone-3"] in drawn  # the lone run's dot is as it always was
+    assert ["dot zone-2", "dot other"] in drawn or ["dot zone-3", "dot other"] in drawn
+    assert ["dot other"] in drawn  # the lone yoga session
+    assert (
+        'class="dot other"' in table
+        and 'class="swatch round other"' in client.get("/?before=2026-12-01").text
+    )
+
+
+def test_the_key_explains_the_grey_circle(client, conn):
+    add_run(conn, 1, "2026-11-24")
+    assert "other activity, inside the run's dot on a run day" in client.get("/").text
+
+
 # ---------------------------------------------------------------- the dashed ring
 
 
