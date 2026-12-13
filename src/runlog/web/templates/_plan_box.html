@@ -3,6 +3,7 @@
    htmx when a link is made or taken away. `plan` is a plan_view.RunPlan (None for nothing).
 
    Nothing is ever linked by itself. The button, or the list under it, is the only way. #}
+{% from "_run_figures.html" import up, more_pace, more_laps with context %}
 <div id="plan-box" class="plan-box" aria-live="polite">
   {% if plan_message %}<p class="status ok" role="status">{{ plan_message }}</p>{% endif %}
   {% if plan_error %}<p class="status error" role="alert">{{ plan_error }}</p>{% endif %}
@@ -55,3 +56,10 @@
     </details>
   {% endif %}
 </div>
+{# Linking a run to a session (or taking the link away) moves its pace and laps up the page (or back
+   into "More about this run"). The page isn't reloaded, so the three boxes come with this answer. #}
+{% if move_pace %}
+  {{ up(pace_up, charts, laps, lap_goals, oob=true) }}
+  {{ more_pace(not pace_up, charts, oob=true) }}
+  {{ more_laps(not pace_up, laps, oob=true) }}
+{% endif %}

@@ -1,0 +1,83 @@
+{# The pictures and tables of a run's page that can sit in one of two places: the pace chart and the
+   laps. A run done against a planned session has them up the page, where pace is what matters; any
+   other run keeps them in "More about this run". Imported "with context": `view` and `request`
+   come from the page.
+
+   Each place is a box with an id, so that making or taking away a link (htmx, in _plan_box.html)
+   can empty one and fill the other without reloading the page. #}
+
+{# One picture, drawn by the server (charts.py). A picture can't read our stylesheet, so there is
+   one for each theme and the browser picks the one that matches. #}
+{% macro picture(chart) %}
+  {% set address = "/activities/" ~ view.id ~ "/charts/" ~ chart.kind %}
+  {# Pointing at the picture names the point under the pointer: chart-hover.js fetches the numbers
+     from data-hover the first time. Without the script the picture is just a picture. #}
+  {# With a chosen theme the picture is that theme's. With none (Auto) the browser picks, from the
+  device's setting. #}
+  {% set chosen = theme_for(request) %}
+  <div class="chart-wrap" data-hover="{{ address }}.json">
+    <picture class="chart">
+      {% if not chosen %}<source media="(prefers-color-scheme: dark)" srcset="{{ address }}.svg?theme=dark">{% endif %}
+      <img src="{{ address }}.svg?theme={{ chosen or 'light' }}" width="{{ chart.width }}" height="{{ chart.height }}" alt="{{ chart.alt }}">
+    </picture>
+  </div>
+  {% if chart.note %}<p class="hint">{{ chart.note }}</p>{% endif %}
+{% endmacro %}
+
+{# The charts that aren't the heart rate chart (that one leads every page): today only pace. #}
+{% macro pace(charts) %}
+  {% for chart in charts if chart.kind != "heart-rate" %}
+    <h2>{{ chart.title }}</h2>
+    {{ picture(chart) }}
+  {% endfor %}
+{% endmacro %}
+
+{# The laps. With goals (a run done against a planned session) there is a column for them: the
+   target of the watch workout's step, or the session's heart rate max, and how the lap came out. #}
+{% macro laps_table(laps, goals) %}
+  {% if laps %}
+    <h2>Laps</h2>
+    <div class="table-wrap">
+      <table class="laps{{ ' with-goals' if goals }}">
+        {# With goals, the pace sits beside the goal, so on a phone (where the table scrolls sideways) the
+           two that matter are the two that show. #}
+        <thead><tr>{% if goals %}<th>Lap</th><th>Goal</th><th>Pace</th><th>Distance</th><th>Time</th>{% else %}<th>Lap</th><th>Distance</th><th>Time</th><th>Pace</th>{% endif %}<th>HR</th><th>Cadence</th><th>Up</th></tr></thead>
+        <tbody>
+          {% for lap in laps %}
+            {% set goal = goals.get(lap.number) if goals else none %}
+            {# A lap that was over its goal is tinted red, one under it blue: see the lap-over and lap-under rules. #}
+            {% set classes = [("partial" if lap.is_partial), ("lap-" ~ goal.side if goal and goal.side)] | select | join(" ") %}
+            <tr{% if classes %} class="{{ classes }}"{% endif %}{% if lap.is_partial %} title="The leftover last lap: shorter than the others"{% endif %}>
+              <td>{{ lap.number }}</td>
+              {% if goals %}
+                <td class="goal">{% if goal %}{{ goal.goal }}{% if goal.verdict %}<span class="goal-result {{ goal.side }}">{{ goal.verdict }}</span>{% endif %}{% if goal.result %}<span class="goal-result">{{ goal.result }}</span>{% endif %}{% else %}–{% endif %}</td>
+                <td>{{ lap.pace }}</td><td>{{ lap.distance }}</td><td>{{ lap.time }}</td>
+              {% else %}
+                <td>{{ lap.distance }}</td><td>{{ lap.time }}</td><td>{{ lap.pace }}</td>
+              {% endif %}
+              <td>{{ lap.avg_hr }}</td><td>{{ lap.cadence }}</td><td>{{ lap.elevation }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if goals %}
+      <p class="hint">Goal is what the lap was meant to be: the target of the watch workout's step it was done against, or the heart rate max your plan sets for the session. The lines under it say how the lap came out. A lap tinted red was harder than its goal (a heart rate over it, or a pace faster than the range) and one tinted blue was easier; a lap on its goal has no tint.</p>
+    {% endif %}
+  {% endif %}
+{% endmacro %}
+
+{# The three boxes. `oob` is for the htmx answer that replaces a box that is already on the page. #}
+{% macro up(show, charts, laps, goals, oob=false) %}
+  <div id="run-up" class="run-up"{% if oob %} hx-swap-oob="true"{% endif %}>
+    {% if show %}{{ pace(charts) }}{{ laps_table(laps, goals) }}{% endif %}
+  </div>
+{% endmacro %}
+
+{% macro more_pace(show, charts, oob=false) %}
+  <div id="run-more-pace"{% if oob %} hx-swap-oob="true"{% endif %}>{% if show %}{{ pace(charts) }}{% endif %}</div>
+{% endmacro %}
+
+{% macro more_laps(show, laps, oob=false) %}
+  <div id="run-more-laps"{% if oob %} hx-swap-oob="true"{% endif %}>{% if show %}{{ laps_table(laps, none) }}{% endif %}</div>
+{% endmacro %}

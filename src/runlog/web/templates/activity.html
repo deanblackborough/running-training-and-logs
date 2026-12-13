@@ -4,23 +4,9 @@
 {% block title %}{{ view.title }} · runlog{% endblock %}
 {% block main_class %} class="narrow entry"{% endblock %}
 
-{# One picture, drawn by the server (charts.py). A picture can't read our stylesheet, so there is
-   one for each theme and the browser picks the one that matches. #}
-{% macro picture(chart) %}
-  {% set address = "/activities/" ~ view.id ~ "/charts/" ~ chart.kind %}
-  {# Pointing at the picture names the point under the pointer: chart-hover.js fetches the numbers
-     from data-hover the first time. Without the script the picture is just a picture. #}
-  {# With a chosen theme the picture is that theme's. With none (Auto) the browser picks, from the
-     device's setting. #}
-  {% set chosen = theme_for(request) %}
-  <div class="chart-wrap" data-hover="{{ address }}.json">
-    <picture class="chart">
-      {% if not chosen %}<source media="(prefers-color-scheme: dark)" srcset="{{ address }}.svg?theme=dark">{% endif %}
-      <img src="{{ address }}.svg?theme={{ chosen or 'light' }}" width="{{ chart.width }}" height="{{ chart.height }}" alt="{{ chart.alt }}">
-    </picture>
-  </div>
-  {% if chart.note %}<p class="hint">{{ chart.note }}</p>{% endif %}
-{% endmacro %}
+{# The pace picture and the laps sit up the page for a run done against a planned session and in
+   "More about this run" for any other: see _run_figures.html. #}
+{% from "_run_figures.html" import picture, up, more_pace, more_laps with context %}
 
 {% block content %}
   {# The entry before, the way back, and the entry after: a daily note is two clicks. #}
@@ -78,6 +64,8 @@
     </section>
   {% endfor %}
 
+  {{ up(pace_up, charts, laps, lap_goals) }}
+
   {% if shoe %}
     <section class="shoe-section" aria-label="Shoe">
       {% include "_shoe_box.html" %}
@@ -91,10 +79,7 @@
   <details class="more">
     <summary>More about this run</summary>
 
-    {% for chart in charts if chart.kind != "heart-rate" %}
-      <h2>{{ chart.title }}</h2>
-      {{ picture(chart) }}
-    {% endfor %}
+    {{ more_pace(not pace_up, charts) }}
 
     {% if zones %}
       <h2>Time in heart rate zones</h2>
@@ -148,22 +133,7 @@
       <p class="hint">{% if workout.linked %}Each lap is shown beside the step it was done against. In range is the share of the lap's time with a heart rate or pace reading that was inside the step's range; the rest is below or above it. Heart rate trails effort, so the first minute of a step often reads below its range.{% if workout.totals %} A step's total adds its laps' time and readings, and its average heart rate counts each lap for the time it lasted.{% endif %}{% else %}This file doesn't say which lap belonged to which step, so only the plan is shown.{% endif %}{% if workout.compliance is not none %} Garmin's compliance score is its own figure: how it is worked out isn't published.{% endif %} A workout that was scheduled but never started can't be seen here.</p>
     {% endif %}
 
-    {% if laps %}
-      <h2>Laps</h2>
-      <div class="table-wrap">
-        <table class="laps">
-          <thead><tr><th>Lap</th><th>Distance</th><th>Time</th><th>Pace</th><th>HR</th><th>Cadence</th><th>Up</th></tr></thead>
-          <tbody>
-            {% for lap in laps %}
-              <tr{% if lap.is_partial %} class="partial" title="The leftover last lap: shorter than the others"{% endif %}>
-                <td>{{ lap.number }}</td><td>{{ lap.distance }}</td><td>{{ lap.time }}</td>
-                <td>{{ lap.pace }}</td><td>{{ lap.avg_hr }}</td><td>{{ lap.cadence }}</td><td>{{ lap.elevation }}</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% endif %}
+    {{ more_laps(not pace_up, laps) }}
 
     {% if view.more %}
       <h2>The other numbers</h2>

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_bar.html" import bar %}
-{% from "_plan.html" import ran, day_label %}
+{% from "_plan.html" import ran, day_label, move_control %}
 {% set nav = "plan" %}
 {% block title %}Plan, {{ week.title }} · runlog{% endblock %}
 {% block content %}
@@ -10,6 +10,7 @@
   </div>
 
   {% if message %}<p class="status ok" role="status">{{ message }}</p>{% endif %}
+  {% if move_error %}<p class="status error" role="alert">{{ move_error }}</p>{% endif %}
 
   <div class="log-grid">
     <div class="log-main">
@@ -40,14 +41,14 @@
                   <div class="session t-rest">
                     <p class="s-head"><span class="type-tag">Rest</span><span class="s-title">{{ session.title }}</span></p>
                     {% if session.notes %}<p class="s-notes">{{ session.notes }}</p>{% endif %}
-                    <p class="s-edit"><a href="{{ session.edit_url }}">Edit<span class="visually-hidden"> {{ session.title }}</span></a></p>
+                    <div class="s-tools"><p class="s-edit"><a href="{{ session.edit_url }}">Edit<span class="visually-hidden"> {{ session.title }}</span></a></p>{{ move_control(session, day) }}</div>
                   </div>
                 {% else %}
                   <div class="session t-{{ session.type }}">
                     <p class="s-head"><span class="type-tag">{{ session.type_label }}</span><span class="s-title">{{ session.title }}</span>{% if session.figures %}<span class="s-figs">{{ session.figures }}</span>{% endif %}</p>
                     {% if session.details %}<p class="s-sub">{{ session.details }}</p>{% endif %}
                     {% if session.notes %}<p class="s-notes">{{ session.notes }}</p>{% endif %}
-                    <p class="s-edit"><a href="{{ session.edit_url }}">Edit<span class="visually-hidden"> {{ session.title }}</span></a></p>
+                    <div class="s-tools"><p class="s-edit"><a href="{{ session.edit_url }}">Edit<span class="visually-hidden"> {{ session.title }}</span></a></p>{{ move_control(session, day) }}</div>
                   </div>
                   {% if session.runs %}
                     {% for line in session.runs %}{{ ran(line) }}{% endfor %}

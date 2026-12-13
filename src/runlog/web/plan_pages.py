@@ -28,6 +28,9 @@ MESSAGES = {
     "label": "Week name saved.",
     "linked": "Run linked.",
     "unlinked": "Run unlinked.",
+    "moved": "Session moved.",
+    "exchanged": "Session moved, and the rest day took the place it left.",
+    "swapped": "The two days are swapped.",
 }
 
 Database = Callable[[], AbstractContextManager[sqlite3.Connection]]
@@ -57,6 +60,7 @@ def register_plan_pages(app: FastAPI, database: Database) -> None:
             # A new session starts on today when the week in view is this one, else on its Monday.
             "add_date": (today if week.is_this_week else week.monday).isoformat(),
             "message": None,
+            "move_error": None,
             **extra,
         }
 
@@ -144,6 +148,26 @@ def register_plan_pages(app: FastAPI, database: Database) -> None:
                 context = session_context(conn, session, error=str(error), typed=form)
                 return TEMPLATES.TemplateResponse(request, "plan_session.html", context)
         return to_week(day, "saved")
+
+    @app.post("/plan/sessions/{session_id}/move", response_class=HTMLResponse)
+    async def move_session(request: Request, session_id: int) -> Response:
+        """Move a session to another day, or swap its day with another. Back to the day it went to.
+
+        The day comes from the week's list, or from the date box when that has something in it
+        (for another week). Nothing is echoed back but a fixed sentence about what was done.
+        """
+        form = await form_of(request)
+        with database() as conn:
+            session = session_or_404(conn, session_id)
+            try:
+                target = plan.clean_date(form.get("other_date", "").strip() or form.get("day", ""))
+                done = plan.move_session(
+                    conn, session_id, target, swap=form.get("action") == "swap"
+                )
+            except plan.PlanError as error:
+                context = week_context(conn, monday_of(session.day), move_error=str(error))
+                return TEMPLATES.TemplateResponse(request, "plan.html", context)
+        return to_week(target, done)
 
     @app.post("/plan/sessions/{session_id}/delete", response_class=HTMLResponse)
     def delete_session(session_id: int) -> Response:

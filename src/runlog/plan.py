@@ -376,6 +376,91 @@ def delete_session(conn: sqlite3.Connection, session_id: int) -> int:
         return delete_session_row(conn, session_id)
 
 
+# ---------------------------------------------------------------- moving
+
+# What `move_session` did, which is also the word the page uses to say so.
+MOVED = "moved"
+EXCHANGED = "exchanged"  # the session moved and a rest day took the place it left
+SWAPPED = "swapped"  # the two days traded everything planned on them
+
+
+def _sessions_on(conn: sqlite3.Connection, day: date) -> list[Session]:
+    return sessions_between(conn, day, day)
+
+
+def _relocate(conn: sqlite3.Connection, session_id: int, day: date, position: int) -> None:
+    conn.execute(
+        "UPDATE plan_sessions SET plan_date = ?, position = ?,"
+        " updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+        (day.isoformat(), position, session_id),
+    )
+
+
+def _send(conn: sqlite3.Connection, sessions: list[Session], day: date) -> None:
+    """Put each session on `day`, in the order given, each in the first free place there."""
+    for session in sessions:
+        _relocate(conn, session.id, day, _free_position(conn, day))
+
+
+def _compact(conn: sqlite3.Connection, day: date) -> None:
+    """Number the day's sessions 1, 2, 3 in their order again, after some have left.
+
+    The pasted table numbers a day's sessions the same way, and a paste is matched to what is
+    saved by the day and that number, so a gap would stop a later paste matching.
+    """
+    for number, session in enumerate(_sessions_on(conn, day), start=1):
+        if session.position != number:  # in order, so a place it takes is never held by another
+            _relocate(conn, session.id, day, number)
+
+
+def _swap_days(conn: sqlite3.Connection, first: date, second: date) -> None:
+    mine, theirs = _sessions_on(conn, first), _sessions_on(conn, second)
+    if len(mine) + len(theirs) > MAX_PER_DAY:
+        raise PlanError(f"Those two days have more than {MAX_PER_DAY} sessions between them.")
+    # Two places can't hold the same day and number, so one day is cleared into the free places of
+    # the other first (they fit: the check above).
+    _send(conn, mine, second)
+    _send(conn, theirs, first)
+    _compact(conn, second)
+    _compact(conn, first)
+
+
+def move_session(
+    conn: sqlite3.Connection, session_id: int, day: date, *, swap: bool = False
+) -> str:
+    """Move a session to another day, or (with `swap`) trade everything on its day and that one.
+
+    A session keeps its id, so the runs linked to it stay linked. A rest day and a session that
+    isn't one don't share a day through a move: whatever the move would have put with a rest day
+    (or a rest day with a session) goes to the day the session left instead. Anything else lands
+    beside what is already planned, in the first free place. All of it happens or none of it does.
+    Returns `MOVED`, `EXCHANGED` or `SWAPPED`.
+    """
+    session = get_session(conn, session_id)
+    if session is None:
+        raise PlanError("That session no longer exists.")
+    if not EARLIEST <= day <= LATEST:
+        raise PlanError(f"The date must be between {EARLIEST.year} and {LATEST.year}.")
+    if day == session.day:
+        raise PlanError("It is already planned for that day.")
+    there = _sessions_on(conn, day)
+    with conn:
+        if swap:
+            if not there:
+                raise PlanError(
+                    "Nothing is planned for that day, so there is nothing to swap with."
+                )
+            _swap_days(conn, session.day, day)
+            return SWAPPED
+        is_rest = session.type == "rest"
+        displaced = [one for one in there if (one.type == "rest") != is_rest]
+        _send(conn, displaced, session.day)
+        _send(conn, [session], day)
+        _compact(conn, session.day)
+        _compact(conn, day)
+        return EXCHANGED if displaced else MOVED
+
+
 def set_week_label_row(conn: sqlite3.Connection, monday: date, label: str | None) -> None:
     """Name a week, or (with None) take its name away, without committing."""
     if label is None:

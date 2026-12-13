@@ -126,3 +126,22 @@ def test_the_stylesheet_asks_for_a_dark_set_only_once():
     assert (
         CSS.count("@media (prefers-color-scheme: dark)") == 1
     )  # one block holds every dark colour
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("tint", ["over-bg", "under-bg"])
+@pytest.mark.parametrize("text", ["text", "muted"])
+def test_text_is_readable_on_the_tint_of_a_lap_over_or_under_its_goal(theme, tint, text):
+    """The laps table tints a row red (over) or blue (under); its words, and the muted line under
+    the goal, are still ordinary text and keep AA on it."""
+    found = tokens(theme)
+    assert contrast(found[text], found[tint]) >= 4.5
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_the_two_tints_differ_from_each_other_and_from_the_page(theme):
+    found = tokens(theme)
+    assert len({found["over-bg"], found["under-bg"], found["bg"], found["surface"]}) == 4
+    # Light enough to sit behind text, and still seen against the page.
+    for tint in ("over-bg", "under-bg"):
+        assert contrast(found[tint], found["bg"]) >= 1.05

@@ -133,7 +133,11 @@ to add your notes.
   long, amber for structured, raspberry for a test or a race), and the dot is how the run went.
   **Nothing is linked for you**: a run's page offers the session planned for that day with a
   *Link it* button, and a list of the sessions within three days to choose another, and *Unlink*
-  takes it off again. A run's page shows the planned session only when one is linked, and nothing
+  takes it off again. A run's page shows the planned session only when one is linked, and a run
+  that is linked has its pace chart and laps up the page, with a goal for each lap (the watch
+  workout's step, or the session's heart rate max). Weeks are flexible: each session has a *Move*
+  control to put it on another day of the week (or another date), or to swap the two days. A rest
+  day trades places with whatever is moved onto it, and a linked run stays linked. Nothing
   about the plan appears on the charts (a structured workout is already in Garmin's data). Types
   are easy, long, structured, test, race, bike and rest; strength is not in the log. The plan is
   yours like the notes and the shoes: a sync never touches it, and it is in the backups.

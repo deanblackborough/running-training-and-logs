@@ -31,6 +31,10 @@
   /* Other activities (a walk, a ride): a grey of their own, not the zone grey, which is too pale
      on the light paper to see (2.3:1). A test holds both themes to at least 3:1 on the page. */
   --other: #6f6452;
+  /* The tint behind a lap that was over its goal (red) or under it (blue). Light, so the text on
+     them stays readable: a test holds both themes to AA for the text and the muted text. */
+  --over-bg: #fadfd8;
+  --under-bg: #d9e7f7;
 }
 
 /* Dark. With no choice made (Auto) it follows the device; a choice of Light or Dark, kept by the
@@ -56,6 +60,8 @@
     --zone-4: #c98500;
     --zone-5: #e0457b;
     --other: #7d7466;
+  --over-bg: #432220;
+  --under-bg: #1f3047;
   }
 }
 
@@ -81,6 +87,8 @@
   --zone-4: #c98500;
   --zone-5: #e0457b;
   --other: #7d7466;
+  --over-bg: #432220;
+  --under-bg: #1f3047;
 }
 
 * { box-sizing: border-box; }
@@ -218,6 +226,11 @@ button.secondary:disabled { opacity: 0.6; cursor: default; }
 .chart { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 0.5rem; }
 .chart img { display: block; width: 100%; height: auto; }
 .effort { margin-top: 2rem; }
+/* A run done against a planned session has its pace and laps up the page, where they are what
+   matters; the headings are the same as they are in "More about this run". */
+.run-up:not(:empty) { margin-top: 2rem; }
+.run-up h2 { margin-top: 1.5rem; }
+.run-up h2:first-child { margin-top: 0; }
 
 .entry-notes { margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
 .entry-notes h2 { margin-top: 0; font-size: 1.6rem; }
@@ -237,6 +250,15 @@ th { font-weight: 600; color: var(--muted); }
 tr.partial td { color: var(--muted); font-style: italic; }
 table.laps tbody tr:nth-child(even) { background: var(--row-alt); }
 table.plan tbody tr:nth-child(even) { background: var(--row-alt); }
+/* The goal of a lap, with how it came out under it. Going over is said in words and in weight, so
+   it doesn't depend on a colour. */
+table.laps td.goal { white-space: normal; min-width: 7.5rem; max-width: 11rem; }
+.goal-result { display: block; font-size: 0.8rem; color: var(--muted); }
+.goal-result.over { color: var(--text); font-weight: 700; }
+/* The row is tinted as well as worded, so the laps that mattered show at a glance. The tint goes on
+   the cells, which sit over the zebra stripe that is on the row. */
+table.laps tbody tr.lap-over td { background: var(--over-bg); }
+table.laps tbody tr.lap-under td { background: var(--under-bg); }
 .plan-title { margin: 0.2rem 0 0.5rem; }
 tr.retired td { color: var(--muted); }
 
@@ -596,6 +618,18 @@ svg.bar.week-bar { max-width: 30rem; }
 .s-sub, .s-notes { margin: 0.15rem 0 0; font-size: 0.875rem; color: var(--muted); }
 .s-edit { margin: 0.2rem 0 0; font-size: 0.8125rem; }
 .s-edit a { color: var(--muted); }
+/* Edit and Move sit on one line; Move opens into its own row under them. */
+.s-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem; margin-top: 0.2rem; }
+.s-tools .s-edit { margin: 0; }
+.s-move { font-size: 0.8125rem; }
+.s-move[open] { flex-basis: 100%; }
+.s-move > summary { cursor: pointer; color: var(--muted); }
+.s-move > summary:hover { color: var(--text); }
+.move-form { display: grid; gap: 0.6rem; margin: 0.4rem 0 0.2rem; max-width: 22rem; }
+.move-form label { display: grid; gap: 0.2rem; font-size: 0.8125rem; color: var(--muted); }
+.move-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.move-actions button.secondary { min-height: 0; padding: 0.35rem 1rem; font-size: 0.8125rem; }
+.move-form .hint { margin: 0; font-size: 0.8125rem; }
 
 /* What happened: the run as the diary draws it, or a plain word when there was none. */
 .did { display: flex; align-items: center; gap: 0.7rem; min-width: 0; padding: 0.5rem 0.8rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; text-decoration: none; }

@@ -57,6 +57,8 @@
   }
 
   function chart(wrap) {
+    if (wrap.dataset.bound) return; // a chart is bound once, however often the page looks for new ones
+    wrap.dataset.bound = "1";
     var data = null;
     var asked = false;
     var line = document.createElement("div");
@@ -136,6 +138,13 @@
     link.addEventListener("blur", hush);
   }
 
-  document.querySelectorAll(".chart-wrap[data-hover]").forEach(chart);
+  function charts() {
+    document.querySelectorAll(".chart-wrap[data-hover]").forEach(chart);
+  }
+
+  charts();
   document.querySelectorAll("table.calendar td.day a[title]").forEach(dayDot);
+  /* Linking a run to a planned session moves its pace chart up the page without a reload (htmx), so
+     a chart can arrive after the page loaded. */
+  document.addEventListener("htmx:afterSettle", charts);
 })();

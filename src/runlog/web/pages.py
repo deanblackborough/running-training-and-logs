@@ -402,6 +402,28 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
 
     # ------------------------------------------------------------ one run
 
+    def pace_and_laps(
+        conn: sqlite3.Connection, activity: sqlite3.Row, run_plan: plan_view.RunPlan | None
+    ) -> dict[str, Any]:
+        """The pace picture and the laps, and where they go: up the page for a run done against a
+        planned session (its pace and laps matter most), in "More about this run" for any other.
+
+        The page and the plan box (which moves them when a link is made or taken away) both ask.
+        """
+        activity_id = activity["garmin_activity_id"]
+        is_run = bool(activity["is_run"])
+        linked = run_plan.linked if run_plan else None
+        return {
+            "laps": runs.get_laps(conn, activity_id) if is_run else [],
+            "charts": charts.charts_for(recording_of(activity_id), is_run=is_run),
+            "pace_up": linked is not None,
+            "lap_goals": (
+                plan_view.lap_goals(conn, activity_id, linked.hr_max)
+                if linked is not None and is_run
+                else {}
+            ),
+        }
+
     def activity_context(
         conn: sqlite3.Connection,
         activity: sqlite3.Row,
@@ -447,16 +469,16 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
             "more": _more(activity, is_run),
         }
         zone_rows = runs.zone_rows(activity) if is_run else []
+        run_plan = plan_view.run_plan(conn, activity)
         return {
             "view": view,
             "back": back or {"url": "/", "label": "Back to the log"},
-            "laps": runs.get_laps(conn, activity_id) if is_run else [],
-            "charts": charts.charts_for(recording_of(activity_id), is_run=is_run),
+            **pace_and_laps(conn, activity, run_plan),
             "workout": workouts.view_of(conn, activity_id),
             "shoe": shoes.run_shoe(conn, activity),
             "shoe_message": shoe_message,
             "shoe_error": shoe_error,
-            "plan": plan_view.run_plan(conn, activity),
+            "plan": run_plan,
             "plan_message": plan_message,
             "plan_error": plan_error,
             "zones": zone_rows,
@@ -669,10 +691,17 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
     def plan_box(
         request: Request, conn: sqlite3.Connection, activity: sqlite3.Row, **extra: str
     ) -> HTMLResponse:
-        """Just the plan box of a run's page, for htmx to put in its place."""
+        """Just the plan box of a run's page, for htmx to put in its place.
+
+        A run done against a session has its pace and laps further up the page, so the box brings
+        them along (out of band) when a link is made or taken away: no reload to see them move.
+        """
+        run_plan = plan_view.run_plan(conn, activity)
         context = {
             "view": {"id": activity["garmin_activity_id"], "is_run": bool(activity["is_run"])},
-            "plan": plan_view.run_plan(conn, activity),
+            "plan": run_plan,
+            "move_pace": True,
+            **pace_and_laps(conn, activity, run_plan),
             **extra,
         }
         return TEMPLATES.TemplateResponse(request, "_plan_box.html", context)

@@ -13,3 +13,26 @@
 {% macro day_label(day) -%}
 <div class="day-label"><b>{{ day.weekday }}</b><span>{{ day.date_text }}</span>{% if day.is_today %}<span class="tag">today</span>{% endif %}</div>
 {%- endmacro %}
+
+{# Moving a session to another day: a list of the week's days (with what is planned on each), a date
+   box for another week, and the two things to do. A plain form, so it works without scripts. #}
+{% macro move_control(session, day) -%}
+<details class="s-move">
+  <summary>Move<span class="visually-hidden"> {{ session.title }}</span></summary>
+  <form class="move-form" method="post" action="/plan/sessions/{{ session.id }}/move">
+    <label>To
+      <select name="day">
+        {% for option in day.moves %}<option value="{{ option.value }}"{% if option.here %} disabled{% endif %}{% if option.selected %} selected{% endif %}>{{ option.text }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>or another date
+      <input type="date" name="other_date">
+    </label>
+    <div class="move-actions">
+      <button type="submit" name="action" value="move" class="secondary">Move here</button>
+      <button type="submit" name="action" value="swap" class="secondary">Swap the two days</button>
+    </div>
+    <p class="hint">Move puts it beside what is planned there, and a rest day trades places with it. Swap trades everything planned on the two days.</p>
+  </form>
+</details>
+{%- endmacro %}

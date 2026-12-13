@@ -12,7 +12,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from runlog import diary, plan
+from runlog import diary, plan, workouts
 from runlog.formatting import (
     format_duration,
     format_pace,
@@ -150,6 +150,16 @@ def _session_view(session: Session, runs: list[ActivityLine], today: date) -> Se
 
 
 @dataclass(frozen=True)
+class MoveOption:
+    """One day a session could be moved to, as a choice in a list."""
+
+    value: str  # "2027-01-08"
+    text: str  # "Fri 8 Jan · Easy run, rest", or "Sun 10 Jan · nothing planned"
+    here: bool  # the day the session is on now: there is no moving it there
+    selected: bool  # the day after, which is where a session most often goes
+
+
+@dataclass(frozen=True)
 class DayView:
     day: date
     weekday: str  # "Tue"
@@ -157,6 +167,30 @@ class DayView:
     is_today: bool
     sessions: list[SessionView]
     others: list[ActivityLine]  # runs of the day that no session of this week has
+    moves: list[MoveOption] = field(default_factory=list)  # the week's days, as seen from this one
+
+
+def _short(title: str, longest: int = 24) -> str:
+    return title if len(title) <= longest else title[: longest - 1].rstrip() + "…"
+
+
+def _move_options(days: list[tuple[date, list[Session]]], here: date) -> list[MoveOption]:
+    """The days of a week as choices for moving a session that is on `here`."""
+    after = here + timedelta(days=1)
+    last = days[-1][0]
+    pick = after if after <= last else here - timedelta(days=1)
+    options = []
+    for day, sessions in days:
+        planned = ", ".join(_short(session.title) for session in sessions) or "nothing planned"
+        options.append(
+            MoveOption(
+                value=day.isoformat(),
+                text=f"{format_short_date(day.isoformat())} · {planned}",
+                here=day == here,
+                selected=day == pick,
+            )
+        )
+    return options
 
 
 @dataclass(frozen=True)
@@ -278,9 +312,15 @@ def week_view(conn: sqlite3.Connection, monday: date, today: date) -> WeekView:
         other_km += km
         others_by_day.setdefault(day, []).append(_line(row, monday, tag))
 
+    week_days = [
+        (
+            monday + timedelta(days=offset),
+            [s for s in sessions if s.day == monday + timedelta(days=offset)],
+        )
+        for offset in range(7)
+    ]
     days = []
-    for offset in range(7):
-        day = monday + timedelta(days=offset)
+    for day, on_day in week_days:
         days.append(
             DayView(
                 day=day,
@@ -288,11 +328,10 @@ def week_view(conn: sqlite3.Connection, monday: date, today: date) -> WeekView:
                 date_text=f"{day.day} {day:%b}",
                 is_today=day == today,
                 sessions=[
-                    _session_view(session, linked.get(session.id, []), today)
-                    for session in sessions
-                    if session.day == day
+                    _session_view(session, linked.get(session.id, []), today) for session in on_day
                 ],
                 others=others_by_day.get(day, []),
+                moves=_move_options(week_days, day) if on_day else [],
             )
         )
 
@@ -466,6 +505,7 @@ class SessionCard:
     facts: list[tuple[str, str]]  # (label, value): Distance, Time, Intensity, Heart rate max, Fuel
     notes: str
     edit_url: str
+    hr_max: int | None = None  # the heart rate max the session sets, for the goal of each lap
 
 
 @dataclass(frozen=True)
@@ -498,6 +538,7 @@ def _card(session: Session) -> SessionCard:
         facts=facts,
         notes=session.notes or "",
         edit_url=f"/plan/sessions/{session.id}",
+        hr_max=session.target_hr_max,
     )
 
 
@@ -552,3 +593,91 @@ def run_plan(conn: sqlite3.Connection, activity: sqlite3.Row) -> RunPlan | None:
         choices=choices,
         selected=selected,
     )
+
+
+# ---------------------------------------------------------------- the goal of each lap
+
+
+OVER, UNDER = "over", "under"
+
+
+@dataclass(frozen=True)
+class LapGoal:
+    """What a lap was meant to be, and how it came out, ready to show beside the lap."""
+
+    goal: str  # '5:00 at 100-110 bpm', or 'up to 137 bpm'
+    verdict: str  # '5 bpm over', '9 bpm under', '10 bpm above the range', or '' when it was on goal
+    result: str  # the rest: '75% · 25% below', 'at the max', or '' when there is nothing to add
+    side: (
+        str  # OVER (harder than the goal), UNDER (easier than it) or '' (on goal, or no way to say)
+    )
+
+
+def _side_of_range(step: workouts.Step, sport: str, done: workouts.Done) -> tuple[str, str]:
+    """The side of the step's range a lap's average fell on, and the words for it.
+
+    Heart rate over the range, or a pace faster than it, is harder than the goal (OVER); the other
+    ways are easier (UNDER). Inside the range, or with no range of its own to compare to (a zone,
+    no readings), it is neither.
+    """
+    if step.target_type == "heart_rate":
+        amount = workouts.hr_vs_range(step, done.avg_hr)
+        harder = amount is not None and amount > 0
+        pace = False
+    else:
+        amount = workouts.pace_vs_range(step, sport, done.distance_m, done.duration_s)
+        harder = amount is not None and amount < 0  # a pace under the range is a faster one
+        pace = True
+    if amount is None or amount == 0:
+        return "", ""
+    return (OVER if harder else UNDER), workouts.vs_range_text(amount, pace=pace)
+
+
+def lap_goals(
+    conn: sqlite3.Connection, activity_id: int, session_hr_max: int | None
+) -> dict[int, LapGoal]:
+    """The goal of each lap of a run that was done against a planned session, by lap number.
+
+    The plan holds a total for a session, not a target for each lap, so a lap's goal comes from the
+    most exact thing there is for it: the target of the watch workout's step it was done against,
+    else the session's heart rate max. A lap with neither has no entry, and a run with no entry at
+    all has no goal column.
+    """
+    goals: dict[int, LapGoal] = {}
+    workout = workouts.get_workout(conn, activity_id)
+    if workout is not None and workout.linked:
+        for done in workout.laps:
+            step = done.step
+            if step is not None and workouts.target_text(step, workout.sport):
+                shares = workouts.range_shares(done)  # None: no readings, so nothing to say
+                side, verdict = _side_of_range(step, workout.sport, done)
+                goals[done.lap_number] = LapGoal(
+                    goal=workouts.plan_text(step, workout.sport),
+                    verdict=verdict,
+                    result="" if shares is None else workouts.shares_text(*shares),
+                    side=side,
+                )
+    if session_hr_max is not None:
+        for row in conn.execute(
+            "SELECT lap_index, avg_hr FROM laps WHERE activity_id = ? ORDER BY lap_index",
+            (activity_id,),
+        ):
+            number = row["lap_index"] + 1
+            if number in goals:
+                continue
+            average = row["avg_hr"]
+            goals[number] = _against_cap(average, session_hr_max)
+    return goals
+
+
+def _against_cap(average: int | None, cap: int) -> LapGoal:
+    """A lap against the session's heart rate max. A cap has no floor, so anything under it is
+    simply easier than the goal: UNDER, with how far."""
+    goal = f"up to {cap} bpm"
+    if average is None:
+        return LapGoal(goal, "", "", "")
+    if average > cap:
+        return LapGoal(goal, f"{average - cap} bpm over", "", OVER)
+    if average < cap:
+        return LapGoal(goal, f"{cap - average} bpm under", "", UNDER)
+    return LapGoal(goal, "", "at the max", "")
