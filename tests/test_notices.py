@@ -533,7 +533,7 @@ def test_settings_says_when_there_has_been_no_backup_and_that_there_is_no_second
         "No backup has been made yet. The app makes the first one shortly after it starts." in text
     )
     assert "No second folder is set, so your backups only exist on this computer" in text
-    assert "see the README, under Backups" in text
+    assert "see docs/backups.md" in text
 
 
 def test_settings_says_when_the_newest_backup_was_made_and_how_many_there_are(conn, settings):

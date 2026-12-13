@@ -4,7 +4,7 @@
 #   scripts/deploy-nas.sh                check, test, send the latest commit, rebuild, restart
 #   scripts/deploy-nas.sh --skip-tests   the same, without the ruff and pytest run
 #
-# It assumes you build the image on the NAS (see "Putting it on a Synology NAS" in the README).
+# It assumes you build the image on the NAS (see docs/synology-nas.md).
 # Tell it where the NAS is in a file called .env.nas in the project folder (git ignores every
 # .env.* file), or in your shell:
 #

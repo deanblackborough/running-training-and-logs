@@ -21,7 +21,7 @@ data/
 *.zip
 !tests/fixtures/**/*.fit
 
-# Image files made for the NAS (see "Putting it on a Synology NAS" in the README)
+# Image files made for the NAS (see docs/synology-nas.md)
 *.tar
 
 # Python

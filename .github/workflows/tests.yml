@@ -1,6 +1,6 @@
 # Lint and test on every push to main and on every pull request.
 #
-# It does what the README's Development section does, from a clean checkout: install exactly what
+# It does what docs/development.md says to do, from a clean checkout: install exactly what
 # uv.lock says, then ruff and pytest. Nothing here needs a secret. The tests use made-up data in a
 # temporary folder and never talk to Garmin, so no .env, API key or database is involved.
 name: Tests

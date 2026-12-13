@@ -5,15 +5,16 @@
 #   docker compose up -d                              serve the app at http://127.0.0.1:8000
 #   docker compose down                               stop it
 #
-# The README has the whole setup, the backups and what to do when the Garmin key runs out. For an
-# x86-64 NAS built from an Apple silicon Mac, see "Putting it on a Synology NAS" there.
+# docs/getting-started.md has the whole setup, docs/backups.md the backups and docs/garmin-key.md
+# what to do when the Garmin key runs out. For an x86-64 NAS built from an Apple silicon Mac, see
+# docs/synology-nas.md.
 services:
   app:
     build: .
     image: runlog
     # The plain form on purpose. The `path:` and `required: false` form needs Compose 2.24, and
     # Synology's Container Manager (DSM 7.2) ships 2.20. The cost: .env must exist before any
-    # `docker compose` command, which step 1 of the README creates (`cp .env.example .env`).
+    # `docker compose` command, which step 1 of docs/getting-started.md creates (`cp .env.example .env`).
     env_file:
       - .env
     # Who the app runs as. It must own ./data (and the second backup folder, if you set one). On

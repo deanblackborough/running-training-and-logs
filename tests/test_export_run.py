@@ -231,7 +231,7 @@ def test_every_part_a_pack_can_have_is_explained(log):
 
 
 def test_the_guide_is_the_biggest_part_of_a_short_pack(log):
-    """Why the single run exists: the page and README say so, so check that it is true."""
+    """Why the single run exists: the page and the docs say so, so check that it is true."""
     text = render_markdown(build_pack(log, today=TODAY, last=1))
     sizes = {part.title: part.characters for part in describe_sections(text)}
     assert sizes["How to read this pack"] == max(sizes.values())
