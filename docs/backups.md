@@ -142,3 +142,6 @@ other folders, other settings.
 
 To use only the service, set `RUNLOG_BACKUP_TIME=off` in `.env`, then `docker compose up -d`.
 Settings and the warning follow the service, so they stay right.
+
+On a NAS the two run side by side for a week before the app's goes: how to set the backup folder up
+and compare them is in [Backups on a NAS](synology-nas.md#backups-on-a-nas).

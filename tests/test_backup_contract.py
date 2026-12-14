@@ -279,3 +279,44 @@ def test_a_new_install_reading_an_empty_service_folder_shows_nothing_and_says_so
 ):
     reading = dataclasses.replace(populated, backups_dir=tmp_path / "backups")
     assert notices.backup_notices(reading, datetime.now(UTC)) == []
+
+
+# ---------------------------------------------------------------- the week both run (step 5)
+
+
+def test_the_compare_helper_finds_the_apps_backup_and_the_programs_the_same(
+    populated, tmp_path, capsys
+):
+    """scripts/compare-backups.py is what is run each day of the week both make backups, so it is
+    checked against what each really writes, not against files made for the test."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "compare_backups", Path(__file__).resolve().parents[1] / "scripts" / "compare-backups.py"
+    )
+    compare = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(compare)
+
+    app_folder, service_folder = tmp_path / "data" / "backups", tmp_path / "backups"
+    backup.backup_database(populated.db_path, app_folder)
+    assert (
+        program("run", "--data", str(populated.data_dir), "--to", str(service_folder)).returncode
+        == 0
+    )
+
+    code = compare.main(
+        [
+            "--live",
+            str(populated.db_path),
+            "--app-backups",
+            str(app_folder),
+            "--service-backups",
+            str(service_folder),
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert code == 0, out
+    assert "The app's backup and the service's hold the same number of rows in every table." in out
+    assert out.count("integrity: ok") == 3
+    assert "activities" in out and "enrichments" in out

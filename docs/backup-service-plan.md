@@ -4,8 +4,9 @@
 
 **Status: written 2026-12-14. Steps 1 to 4 are done: the spike, the program, the container and the
 app reading what the service says (the spike's findings are [below](#what-the-spike-found), and what
-steps 2 to 4 changed from this plan is [below that](#what-step-2-changed)); steps 5 to 7 are not
-started.** It moves the backup and restore out
+steps 2 to 5 changed from this plan is [below that](#what-step-2-changed)). Step 5 is prepared (the
+scripts and the NAS instructions are written and tested) but not finished: the week on the NAS is
+yours to run. Steps 6 and 7 are not started.** It moves the backup and restore out
 of the web app into a small Go program that runs in its own container, so that nothing the app does
 can stop a backup, damage one, or be needed to get one back.
 
@@ -305,21 +306,23 @@ always a way back.
 1. **Spike. Done 2026-12-14**, results below. It made verified copies of the real dev database from
    a read-only mount while another container wrote to it, settled the driver's backup API against
    `VACUUM INTO`, and recorded the sizes and that the cross-build works.
-2. **The program. Done 2026-12-14** (uncommitted): `run`, `restore`, `verify`, `status`, retention,
+2. **The program. Done 2026-12-14**: `run`, `restore`, `verify`, `status`, retention,
    the shrink alert, raw copy, permissions, `status.json` and the Go tests. The contract test passes
    both ways. [What it changed](#what-step-2-changed) is below.
-3. **The container. Done 2026-12-14** (uncommitted): `schedule`, the Dockerfile, the compose
+3. **The container. Done 2026-12-14**: `schedule`, the Dockerfile, the compose
    services, the health check, the Go job in CI, and `docs/backups.md` and the settings rewritten. It
    ran on the Mac in Docker against the dev data. What it changed is [below](#what-step-3-changed).
-4. **The app reads. Done 2026-12-15** (uncommitted): `read_status()`, the notices and the Settings
+4. **The app reads. Done 2026-12-15**: `read_status()`, the notices and the Settings
    page, with the old behaviour still there when `RUNLOG_BACKUPS_DIR` is not set. What it changed is
    [below](#what-step-4-changed).
-5. **Run both on the NAS for a week.** Python keeps writing to `data/backups/`; the service writes to
-   a new DSM shared folder, seeded by copying the existing backups into it so the history carries
-   over. Point Hyper Backup at that folder. Compare the two each day. Done when `verify` has passed
-   twice, a restore into a throwaway folder from the **shared folder** has been compared by hand
-   with what the app shows, and `scripts/nas-update.sh` takes its pre-update backup with
-   `docker compose run --rm backup run`.
+5. **Run both on the NAS for a week. Prepared 2026-12-15, the week not yet run** (uncommitted).
+   Python keeps writing to `data/backups/`; the service writes to a new DSM shared folder, seeded by
+   copying the existing backups into it so the history carries over. Point Hyper Backup at that
+   folder. Compare the two each day. Done when `verify` has passed twice, a restore into a throwaway
+   folder from the **shared folder** has been compared by hand with what the app shows, and
+   `scripts/nas-update.sh` takes its pre-update backup with `docker compose run --rm backup run`.
+   What was written is [below](#what-step-5-changed); the steps for the NAS are in
+   [Backups on a NAS](synology-nas.md#backups-on-a-nas).
 6. **Cut over.** Set `RUNLOG_BACKUP_TIME=off` for the app, then in a separate change delete the Python
    `run_backup`, `restore_database`, the two commands, the scheduler's backup half and the three
    settings, and their tests. The old `data/backups/` stays on disk until you delete it.
@@ -439,11 +442,57 @@ The Python backup, its scheduler and its commands are untouched: they go in step
   and reads its `status.json`, its failed run (no database) and its shrink alert (30 runs, 25
   deleted) through the app's notices and the Settings page.
 
+## What step 5 changed
+
+Written 2026-12-15 without touching the NAS: `scripts/nas-update.sh`, `scripts/deploy-nas.sh`, a new
+`scripts/compare-backups.py`, `docs/synology-nas.md`, `docs/updating.md` and `docs/backups.md`, with 22
+new tests in `tests/test_nas_scripts.py` and one more in the contract test. What is left is the part
+only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
+
+* **`nas-update.sh` backs up with `docker compose run --rm backup run`**, still before it builds or
+  migrates anything, and stops there if it fails. The old line was the app's `runlog backup`. It uses
+  the service's image as it is, not a rebuilt one, for the reason the old line used the app as it was:
+  the safety step shouldn't depend on the code being deployed. On the first deploy there is no image,
+  and compose builds one (checked with the real `compose.yaml`).
+* **Exit 3 (made, with a warning) does not stop the update.** My choice, not the plan's. The backup is
+  whole and has passed its checks, and what it warns of (the data shrank, a raw file did not copy)
+  isn't made worse by an update. Stopping would also lose the warning: a second `run` compares with
+  the backup the first made, finds nothing shrunk, and writes a clean `status.json`. So the script
+  carries on, and the warning is printed where the backup runs and again at the end. Exit 1, 2 or
+  anything else stops it, before anything has changed, with a message that names the usual cause (the
+  backup folder isn't writable by `RUNLOG_UID`).
+* **`deploy-nas.sh` now replaces `backup/` as well** as `src tests scripts`, so a Go file deleted in
+  git is deleted on the NAS, where it would otherwise still be built. One test pins the exact list
+  and checks that `backups` (with an s, which is where the backups can be) and `data` are never in it.
+  Another checks that every folder in git is either in the list or named as left alone on purpose, so
+  a new top-level folder can't be forgotten.
+* **`compare-backups.py` is for the week and is deleted at step 6.** The NAS has no `sqlite3`, and
+  comparing three databases by hand each day is what would make the week not happen. It runs inside
+  the app container (`docker compose exec -T app python - < scripts/compare-backups.py`, because the
+  image holds no `scripts/`), only reads, and prints every table's rows for the live database, the
+  app's newest backup and the service's newest, plus the restored copy when given one. It was
+  checked in the real app image against the dev data and a real service backup, and a test runs it
+  against a backup made by each real program. A table that differs is marked `*` but is not a
+  failure: the two were made at different times. It exits 1 for a missing backup or one that fails
+  the integrity check.
+* **The overlap week sets the service's time apart from the app's** (`RUNLOG_BACKUP_SERVICE_TIME=07:00`
+  in the NAS's `.env`), which the temporary variable from step 3 exists for.
+* **During the week Settings and the warning follow the service only**, as step 4 decided. The app's
+  own backups are not shown, so the daily comparison is how you see both.
+
+**Not done, and why:** the NAS steps, because they need your DSM and your password; Hyper Backup,
+which can't be tried from here; and anything about how long the first service run takes on the NAS
+(3,051 raw files took seconds on the Mac, and a NAS disk is slower). The DSM wording in the docs was
+written from memory of DSM and says so.
+
 **Before a deploy to the NAS:** `scripts/nas-update.sh` runs `docker compose build` and `docker
-compose up -d`, so deploying this starts the backup service there, backing up to `/volume1/runlog/backups` on
-the same disk. Step 5's preparation (a DSM shared folder, `RUNLOG_BACKUP_HOST_DIR` in the NAS's `.env`, the folder
-made and owned by `RUNLOG_UID`) comes first. Also, `scripts/deploy-nas.sh` replaces `src`, `tests` and
-`scripts` on the NAS but not `backup`, so a Go file deleted later would stay there.
+compose up -d`, so deploying this starts the backup service there, and the app now mounts the same
+folder read-only. Without `RUNLOG_BACKUP_HOST_DIR` that is `/volume1/runlog/backups` on the same disk,
+made by Docker as root, which the service can't write to: the update then stops at its backup step,
+having changed nothing. Step 5's preparation (a DSM shared folder, `RUNLOG_BACKUP_HOST_DIR` in the
+NAS's `.env`, the folder made, owned by `RUNLOG_UID` and seeded) comes first:
+[Backups on a NAS](synology-nas.md#backups-on-a-nas). (`deploy-nas.sh` used to leave `backup/` alone
+on the NAS, so a Go file deleted later would have stayed there. Step 5 fixed that.)
 
 ## Risks
 

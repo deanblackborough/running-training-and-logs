@@ -14,10 +14,10 @@
 # What it does, in order. It stops at the first thing that goes wrong.
 #   1. Refuses to go on if tracked files have uncommitted changes: only what is committed is sent.
 #   2. Runs ruff and the tests.
-#   3. Sends the committed files to the NAS (git archive over ssh). The NAS's .env and data/ are
-#      never touched.
-#   4. Runs scripts/nas-update.sh on the NAS, which backs up, builds, migrates, restarts and waits
-#      for the app to say it is healthy.
+#   3. Sends the committed files to the NAS (git archive over ssh). The NAS's .env, data/ and
+#      backup folder are never touched.
+#   4. Runs scripts/nas-update.sh on the NAS, which backs up (with the backup service), builds,
+#      migrates, restarts and waits for the app to say it is healthy.
 # It asks for the NAS password twice: once to log in and once for sudo.
 
 set -euo pipefail
@@ -86,9 +86,11 @@ step "Packing commit $COMMIT"
 git archive --format=tar -o "$WORK/source.tar" HEAD
 
 step "Sending it to $HOST:$DIR (the NAS asks for your password)"
-# src, tests and scripts are replaced whole, so a file deleted in git is deleted on the NAS too.
-# The cd comes first, so nothing is removed unless the folder exists.
-"${SSH[@]}" "$HOST" "cd '$DIR' && rm -rf src tests scripts && tar -xf - -C '$DIR'" < "$WORK/source.tar" \
+# src, tests, scripts and backup (the backup program's source) are replaced whole, so a file deleted
+# in git is deleted on the NAS too. The cd comes first, so nothing is removed unless the folder
+# exists. Mind the name: `backup` is source code; `backups` (with an s) can be where the backups are,
+# and must never be in this list. tests/test_nas_scripts.py checks that.
+"${SSH[@]}" "$HOST" "cd '$DIR' && rm -rf src tests scripts backup && tar -xf - -C '$DIR'" < "$WORK/source.tar" \
     || die "could not send the files. Nothing has been rebuilt: the app on the NAS is as it was."
 
 step "Updating on the NAS (the NAS asks for your password again, for sudo)"

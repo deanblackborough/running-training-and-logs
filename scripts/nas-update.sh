@@ -7,7 +7,9 @@
 #
 # In order. It stops at the first thing that goes wrong (set -e), and says where:
 #   1. Waits (up to 2 minutes) for a running sync or backfill to finish, so it is not cut off.
-#   2. Backs up the database, using the app as it is now.
+#   2. Backs up the database with the backup service (`backup run`: the same program, checks and
+#      folder as the daily backup, and it makes the new status.json the app shows). If that fails,
+#      it stops here and nothing has changed.
 #   3. Builds the new image.
 #   4. Brings the database up to date (init-db, which does nothing if it already is).
 #   5. Restarts the app on the new image.
@@ -76,9 +78,24 @@ while :; do
     waited=$((waited + 5))
 done
 
-say "Backing up the database (with the app as it is now)"
+# The backup service's own image is used as it is now (made first if there is none), for the same
+# reason the app used to be: the safety step should not depend on the code about to be deployed. It
+# backs up whatever tables the database has, so it does not matter that the app is about to change.
+# Its exit code says how it went: 0 made, 3 made but it has something to say (the data shrank, a raw
+# file could not be copied: it has already printed what), anything else nothing was made.
+say "Backing up the database (the backup service, the same as the daily backup)"
+backup_note=
 if [ -f data/runlog.db ]; then
-    docker compose run --rm app runlog backup
+    if docker compose run --rm backup run; then
+        :
+    else
+        code=$?
+        if [ "$code" = 3 ]; then
+            backup_note="The backup was made, but the backup service had something to say about it (above, and in Settings). Read it: the update went ahead."
+        else
+            fail "the backup failed (exit $code), so nothing was changed. The reason is above. If it says permission denied, the backup folder (RUNLOG_BACKUP_HOST_DIR in .env, or backups/ if that is not set) must exist and belong to RUNLOG_UID: see docs/synology-nas.md. Fix it and run this again."
+        fi
+    fi
 else
     echo "There is no database yet, so there is nothing to back up."
 fi
@@ -103,7 +120,7 @@ while :; do
     tries=$((tries + 1))
     if [ "$tries" -ge 45 ]; then
         docker compose logs --tail 30 app || true
-        fail "the app is '$state' after 90 seconds. Its last log lines are above. The new version is running; the backup from step 2 is in data/backups/."
+        fail "the app is '$state' after 90 seconds. Its last log lines are above. The new version is running; the backup made before the update is the newest one in the backups folder."
     fi
     sleep 2
 done
@@ -112,4 +129,7 @@ printf '%s\n' "$COMMIT" > .deployed-commit
 say "The app is healthy"
 docker compose ps
 echo "The NAS is running commit $COMMIT."
+if [ -n "$backup_note" ]; then
+    printf '\nNote: %s\n' "$backup_note"
+fi
 echo "A restart syncs once by itself if the last sync was over half an hour ago."
