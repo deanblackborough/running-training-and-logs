@@ -1,0 +1,390 @@
+# A separate backup service (plan)
+
+[← runlog](../README.md)
+
+**Status: proposed, written 2026-12-14. Step 1, the spike, is done (its findings are
+[below](#what-the-spike-found)); nothing else is built.** It moves the backup and restore out
+of the web app into a small Go program that runs in its own container, so that nothing the app does
+can stop a backup, damage one, or be needed to get one back.
+
+## Why
+
+The backup works and is well tested, but it lives inside the thing it protects:
+
+* **The warning that backups stopped is in the app.** The banner (`notices.py`) only shows if the
+  app is up. If it is crash-looping, the one day you need the warning is the day you can't see it.
+* **The app can change its own backups.** The container has the backup folder mounted read-write,
+  and the pruning runs in the app's process.
+* **Same code, same config, same image.** The daily backup is a thread in the app's scheduler
+  (`sync/schedule.py`). A bad value in `.env` that stops `Settings` loading, or a bad build, takes
+  the app and its backups down together.
+* **"Verified" means "matches the database it was copied from".** A bug that deletes rows produces a
+  backup that passes every check, and with only the newest 14 kept, the last good one is gone two
+  weeks later.
+* **Getting a backup back needs the Python image to build.** A backup is a plain SQLite file, so
+  restoring should need nothing but a program that copies it carefully. After a disk failure you
+  want the fewest moving parts.
+* **Where the copy goes is a separate decision.** On the NAS, `/volume1/runlog` is not a DSM shared
+  folder, so Hyper Backup can't see the backups in it. A service with its own destination folder is
+  the natural place to fix that: make the destination a shared folder.
+
+## What it is, and is not
+
+It is:
+
+* One static Go program, `runlog-backup`, in its own container, with its own small codebase and no
+  code shared with the app.
+* The only thing that writes backups. The app reads them, read-only, to show their state.
+* A better backup: several generations kept, an alert when the data suddenly shrinks, and a restore
+  you can try by itself.
+
+It is not:
+
+* A web page, an HTTP API, or anything the app calls. The two meet only in files.
+* A cloud uploader. Hyper Backup, Backblaze and friends already copy a folder. Point them at the
+  destination.
+* Encryption. The destination is yours to protect (see [security](security.md)).
+* A change to the database schema, or anything that has to be updated when a migration is added.
+
+## The two sides meet in files
+
+```
+data/runlog.db          the live database (default journal mode, never WAL: see connection.py)
+data/raw/               what Garmin sent
+        │  read-only
+        ▼
+   runlog-backup  ──writes──►  <destination>/runlog-YYYYMMDD-HHMMSS.db   (UTC, as today)
+                               <destination>/raw/...
+                               <destination>/status.json
+                                      │  read-only
+                                      ▼
+                                   the app: Settings and the notices
+```
+
+* **File names stay as they are.** `runlog-YYYYMMDD-HHMMSS.db` in UTC. Old backups keep working, the
+  app's `latest_backup_time` still works, and while both implementations exist each can restore the
+  other's backups.
+* **A destination is self-contained**: the databases and a `raw/` folder, which is what the second
+  folder is today. `restore --from <destination>` needs nothing else.
+* **`status.json`** is written last, by rename, after every run (and every verify):
+
+```json
+{
+  "schema": 1,
+  "finished": "2026-12-15T06:30:07Z",
+  "ok": true,
+  "backup": "runlog-20261215-063000.db",
+  "rows": {"activities": 879, "laps": 11204, "enrichments": 41},
+  "raw": {"copied": 3, "unchanged": 3012, "failed": 0},
+  "warnings": [],
+  "problems": [],
+  "last_verified": "2026-12-13T06:35:00Z"
+}
+```
+
+The app reads only this and the file names. If a field is missing it says so and carries on.
+
+## The program
+
+A Go module in `backup/`, with the pure-Go SQLite driver `modernc.org/sqlite` (no cgo, so it
+cross-compiles from the Mac to the NAS's x86-64 with `GOOS` and `GOARCH`, and no emulated image
+build). It will be roughly this:
+
+```
+backup/
+  go.mod  go.sum  Dockerfile
+  cmd/runlog-backup/      main.go: flags, environment, subcommands, exit codes
+  internal/snapshot/      the verified copy of the database
+  internal/retention/     which backups to keep
+  internal/rawcopy/       the incremental copy of raw/
+  internal/restore/       restore and verify
+  internal/status/        status.json
+```
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `run` | One backup into every destination, then prune. Exits when done. |
+| `schedule` | Sleeps until `--at` (default 06:30, local time), runs `run`, repeats. Catches up after downtime. |
+| `restore --from PLACE --to DIR` | Fills an empty data folder from a destination or a single file. |
+| `verify --from PLACE` | Restores the newest backup into a temporary folder and checks it. |
+| `status` | Prints `status.json`. Exits 1 if the last run failed or the newest backup is older than `--max-age` (default 36 h). Used as the container's health check. |
+
+Exit codes: 0 fine, 1 failed, 2 wrong arguments or settings, 3 a backup was made but something needs
+a look (the data shrank, or some raw files could not be copied).
+
+### What `run` does, in order
+
+1. Opens the database read-only, with a busy timeout, and counts the rows of **every table in
+   `sqlite_master`**. There is no list of tables to keep up to date, so `COUNTED_TABLES` and
+   `ADDED_LATER` disappear and a migration can never break the backup.
+2. Copies it with `VACUUM INTO` on that read-only connection (one SQL statement, one consistent
+   snapshot, no driver-specific calls: the spike chose it) into `.runlog-….db.part` in the
+   destination folder. If SQLite refuses with error 776, because a crash left an unfinished write (a
+   hot journal) that a read-only reader can't repair, it copies `runlog.db` and its `-journal` to a
+   temporary folder and takes the copy from there, opening that copy read-write, which repairs the
+   copy and leaves the original exactly as it was. That is the case a crash-looping app produces, so
+   it is the one backups must survive. Such a backup has no source counts to compare with, so it is
+   checked by integrity and the shrink alert only, and it is reported in `warnings` (exit 3).
+3. Counts the source again. If it changed while copying, tries again, up to three times.
+4. Checks the copy: `PRAGMA integrity_check` is `ok` and every table has exactly the counted rows.
+   A copy that fails is deleted, not kept.
+5. Flushes it to disk and renames it to `runlog-YYYYMMDD-HHMMSS.db`. Never overwrites a name that
+   exists. A half-written backup can never have a real name.
+6. **Compares it with the previous backup** (the shrink alert, below).
+7. Prunes by the retention rule. Only files named like our backups are ever touched.
+8. Copies `raw/` across: only what is new or changed (same size, time within 2 s), each file written
+   under a temporary name and renamed, nothing ever deleted from the copy, links not followed, and
+   it stops after 20 failures. All as today.
+9. Writes `status.json` and exits.
+
+With several destinations (`--to` more than once, for use without Docker) each is independent: one
+that is not connected is reported and does not stop the others.
+
+A folder it has to make is `0700`, and one that already exists is left as it is, as now. Files it
+writes are `0600`, which the Python version leaves to the umask and the private folder. `VACUUM INTO`
+creates its file itself (the spike saw `0644`), so the program sets its umask to `077` as it starts.
+
+### Retention
+
+The newest **14 daily**, plus the newest backup of each of the last **8 ISO weeks**, plus the newest
+of each of the last **12 months**. At most 34 files, about 35 MB at today's database size. A fault
+noticed after a month still has a backup from before it. These are settings (below).
+
+### The shrink alert
+
+After step 4 the new backup is compared with the previous one. If any table lost more than 20% of its
+rows and at least 5 rows, the backup is **still made**, but nothing is pruned that run, `status.json`
+lists the tables in `warnings`, and the exit code is 3 (so a scheduled job that emails on failure
+will email). The next day's backup compares against the shrunken one and prunes normally, which is
+fine: the 14 dailies and the weekly and monthly generations still hold the days before.
+
+It will sometimes cry wolf: pasting a plan over a week replaces its sessions. That is the right
+direction to be wrong in, and the thresholds are constants to tune.
+
+### Restore
+
+As strict as today: it only fills a data folder with no `runlog.db`, checks the backup before
+writing anything and the result after, leaves no half database behind, restores `raw/` with it, and
+says what it counted. It needs the program and the files, not the app or Python. So after a disk
+failure on a bare machine:
+
+```bash
+./runlog-backup restore --from /path/to/backups --to ./data
+```
+
+### Verify
+
+The line in [backups](backups.md) says a backup you have never restored is a hope. `verify` does it
+for you: restore the newest backup into a temporary folder, run the checks, compare the counts with
+`status.json`, delete the folder. `schedule` runs it weekly and records `last_verified`.
+
+## Running it
+
+A second service in `compose.yaml`, built from `backup/Dockerfile` (a Go build stage, then an image
+with nothing in it but the binary and the time zone data compiled in, so `TZ` works):
+
+```yaml
+  backup:
+    build: ./backup
+    image: runlog-backup
+    command: ["schedule"]
+    user: "${RUNLOG_UID:-1000}:${RUNLOG_GID:-1000}"
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none            # it needs no network, and a leak has nowhere to go
+    init: true
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./data:/data:ro           # it can never change the database
+      - ${RUNLOG_BACKUP_HOST_DIR:-./backups}:/backups
+
+  restore:                        # one-off: docker compose run --rm restore --from /backups --to /data
+    profiles: ["tools"]
+    build: ./backup
+    image: runlog-backup
+    user: "${RUNLOG_UID:-1000}:${RUNLOG_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    network_mode: none
+    volumes:
+      - ./data:/data              # the only place the data folder is writable
+      - ${RUNLOG_BACKUP_HOST_DIR:-./backups}:/backups:ro
+```
+
+And in the `app` service the backup folder becomes `${RUNLOG_BACKUP_HOST_DIR:-./backups}:/backups:ro`,
+so the app can read the backups and no longer change them.
+
+Notes on the read-only mount of `data/`: the database uses the default rollback journal (WAL
+misbehaves on bind mounts), so a second process can read it. The one catch is a journal left behind by a crash, which a
+read-only reader can't roll back: the service then recovers a temporary copy instead (step 2 of
+`run`). The temporary folder must hold the database, so its `tmpfs` has to be at least that big: 64 MB
+is plenty today, and a run that runs out of room fails (exit 1) and says so. The data folder must be
+on a local disk; the destination may be a share.
+
+### Settings
+
+| Now | After |
+| --- | --- |
+| `RUNLOG_BACKUP_TIME` | Same name and meaning, now read by the service. `off` means it never backs up by itself; `docker compose run --rm backup run` still does. |
+| `RUNLOG_BACKUP_KEEP` | Same name; now means the number of **daily** backups kept (14). |
+| not there | `RUNLOG_BACKUP_KEEP_WEEKLY` (8) and `RUNLOG_BACKUP_KEEP_MONTHLY` (12). |
+| `RUNLOG_BACKUP_COPY_HOST_DIR` | Replaced by `RUNLOG_BACKUP_HOST_DIR` (default `./backups`). One folder, which is also what the app reads. |
+| `RUNLOG_BACKUP_COPY_DIR` | Gone. The app gets `RUNLOG_BACKUPS_DIR=/backups` to read from; unset means no backup notices, as for a backup-less install today. |
+
+The service has its own tiny settings reader. It does not share `config.py`, so a bad app setting
+can't stop it, and a bad backup setting is reported by the service (exit 2) and does not stop the app.
+
+## What changes in the app
+
+* `backup.py` shrinks to reading: `BACKUP_PATTERN`, `list_backups`, `backup_moment`,
+  `latest_backup_time`, and a `read_status()` for `status.json`. About 60 lines instead of 390.
+* `sync/schedule.py` loses `backup_tick`, `backup_due` and the backup half of the loop. The
+  scheduler starts only when there is a sync to schedule.
+* `notices.py`: the stale check stays (newest file older than 48 h), and now also shows the
+  service's own words when `status.json` says it failed or warned, e.g. "the data shrank:
+  `activities` 879 → 12". It stays silent when `RUNLOG_BACKUPS_DIR` is unset.
+* The Settings page says "made by the backup service", shows the last verify, and no longer says
+  "the app backs up by itself".
+* `cli.py` loses `backup` and `restore`, and `config.py` loses the three backup settings, in the last
+  step only (see below).
+
+## Tests
+
+* **Go unit tests**, porting what `tests/test_backup.py` (896 lines) proves, by behaviour:
+  a bad copy is deleted not kept; a database that changes mid-copy is caught; a name is never
+  overwritten; other files in the folder are never touched; keep-at-least-one; a missing database is
+  reported; the raw copy is incremental, tolerates a 2 s time difference, never deletes, leaves no
+  half files, skips links, and gives up after 20 failures; one destination failing doesn't stop the
+  other; restore only fills an empty folder, refuses a file that isn't a database or fails its
+  integrity check, and leaves nothing behind when it fails; a folder it makes is `0700` and an
+  existing one is never changed (`tests/test_private_folders.py`), and the files it writes are `0600`.
+* **New in Go**: a table the tool has never heard of is counted and restored (the replacement for the
+  `ADDED_LATER` cases); a database with a hot journal (a writer killed mid-transaction) is backed up
+  from a temporary copy and the original and its journal are left byte for byte as they were; a
+  backup made while another process writes is never torn; retention picks the right dailies, weeks and months; the shrink alert fires
+  on a wiped table and not on a small change; the `schedule` catch-up rule.
+* **A contract test in pytest**, run in CI against the built binary (`RUNLOG_BACKUP_BIN`, skipped
+  when unset): make a database with `runlog init-db`, back it up with the binary, restore with the
+  binary, then open it with the app's `connect`, run `init-db` over it and compare the rows; and read
+  a `status.json` the binary wrote through the app's `read_status()` and the notices. During the
+  overlap, the same with Python's restore on Go's backup and Go's restore on Python's.
+* **CI**: a second job in `.github/workflows/tests.yml` (actions pinned to a commit, as now) runs
+  `go vet`, `go test`, `govulncheck` and the build, and the pytest job waits for it. Dependabot
+  gets a `gomod` entry.
+
+## Moving over
+
+Each step leaves the app working, and the Python backup stays in place until the last one, so there is
+always a way back.
+
+1. **Spike. Done 2026-12-14**, results below. It made verified copies of the real dev database from
+   a read-only mount while another container wrote to it, settled the driver's backup API against
+   `VACUUM INTO`, and recorded the sizes and that the cross-build works.
+2. **The program.** `run`, `restore`, `verify`, `status`, retention, the shrink alert, raw copy,
+   permissions, `status.json` and the Go tests. Done when the contract test passes both ways.
+3. **The container.** `schedule`, the Dockerfile, the compose services, the health check, `go` in
+   CI, and `docs/backups.md` and the settings rewritten. Run on the Mac, with the Python backup off
+   there.
+4. **The app reads.** `read_status()`, the notices and the Settings page, with the old behaviour
+   still available when `RUNLOG_BACKUPS_DIR` is not set.
+5. **Run both on the NAS for a week.** Python keeps writing to `data/backups/`; the service writes to
+   a new DSM shared folder, seeded by copying the existing backups into it so the history carries
+   over. Point Hyper Backup at that folder. Compare the two each day. Done when `verify` has passed
+   twice, a restore into a throwaway folder from the **shared folder** has been compared by hand
+   with what the app shows, and `scripts/nas-update.sh` takes its pre-update backup with
+   `docker compose run --rm backup run`.
+6. **Cut over.** Set `RUNLOG_BACKUP_TIME=off` for the app, then in a separate change delete the Python
+   `run_backup`, `restore_database`, the two commands, the scheduler's backup half and the three
+   settings, and their tests. The old `data/backups/` stays on disk until you delete it.
+7. **Later, only if wanted.** A ping URL (`RUNLOG_BACKUP_PING_URL`, off by default and the only reason
+   the container would need a network) that is called after every success, to a service such as
+   healthchecks.io, so that a NAS that is off or a service that has stopped is noticed by something
+   outside it. DSM Task Scheduler running the same binary directly on the host, which also takes
+   Container Manager out of the failure path and gets DSM's failure emails. Released binaries.
+
+## What the spike found
+
+Run 2026-12-14 with a throwaway program (about 330 lines, not kept in the repo: it grew past the
+planned 50 once it had a writer and a crash test), `modernc.org/sqlite` v1.64.0 (SQLite 3.54.1) and
+Go 1.27.5. It ran in a `scratch` image as uid 1000 with a read-only root, `--network none`, no
+capabilities, `no-new-privileges` and the data folder mounted `:ro`, which is how the compose service
+above is set up. The data was the Mac's dev copy: 16 tables, 8,543 rows, 1.0 MB. Nothing was written
+to it.
+
+| Question | Result |
+| --- | --- |
+| Backup API or `VACUUM INTO`? | Both made verified copies: `integrity_check` ok, identical rows in every table, `user_version` kept. The API took 6 to 7 ms and gave a page-identical file (1,028,096 bytes); `VACUUM INTO` took 11 to 13 ms and gave a compact one (978,944 bytes). **`VACUUM INTO` is chosen**: a single SQL statement, no cast to a driver-specific interface, and a compact copy. |
+| Does a read-only mount work? | Yes, with the read-only root, no network and no capabilities. `VACUUM INTO` even worked with no `/tmp` at all at this size; the compose service keeps its `tmpfs` anyway, for a bigger database and for the crash case below. |
+| Copying while another process writes | A second container with the folder read-write made 5,038 transactions in 40 s, each adding a row to two tables. The backup container copied 56 times with the API and 55 with `VACUUM INTO`, every copy verified, **none torn** (the two tables always matched), none failed. No commit of the writer failed; the slowest took 36 ms (6 ms with no backup running). |
+| A writer killed mid-transaction | SIGKILL left a hot journal. A plain read-only copy then fails with `attempt to write a readonly database (776)`, even just to read. **The fallback works**: database and journal copied to a temporary folder, recovered there, `integrity_check` ok, the same 8,543 committed rows, the killed transaction's rows absent, and the original and its journal untouched. Once the app side opened the database read-write the journal was gone and an ordinary read-only backup worked again. |
+| Cross-build | `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build` on this arm64 Mac takes seconds, with no emulation and no Docker. Static binaries of 6.8 MB (arm64) and 6.9 MB (amd64); a `scratch` image is about 3 MB to pull. The amd64 build ran here under emulation and made an identical copy. |
+| Time zones | With `import _ "time/tzdata"`, `TZ=Europe/London` gives BST in July and GMT in December inside an image with nothing else in it. |
+| Does the app accept what Go wrote? | Python's `sqlite3` (3.51.0 on the Mac) and the app image's (3.46.1) both read the copies: integrity ok, the same rows, `schema_migrations` intact, file format bytes unchanged. `runlog init-db` said "already up to date" on both. |
+
+What it changed in this plan: `VACUUM INTO` as the copy; the hot-journal fallback (it replaces "that
+run fails until the app opens the database again"); the `077` umask, because the copies came out
+`0644`; and the note on the size of the `tmpfs`.
+
+What it did not cover:
+
+* **The NAS itself.** It ran in Docker Desktop's Linux VM on a named volume. DSM and its Btrfs
+  volume are untested until step 5. Two containers sharing a host folder through a Mac's file
+  sharing wasn't tried either (the NAS doesn't use that); the read-only host mount was tried with a
+  single reader.
+* **A big database.** 1 MB copies in milliseconds. `VACUUM INTO` may want temporary space on a large
+  one, and a long copy holds back the app's commits for as long as it takes.
+* **Everything after the copy**: the before and after row counts, the raw copy, retention,
+  `status.json` and the schedule. Those are step 2.
+
+## Risks
+
+* **A second language.** The surface is small and the contract is a folder of files, but it is a
+  second toolchain (Go isn't installed on this Mac yet), a second CI job and a second place for
+  Dependabot. Mitigated by keeping the program to the list above.
+* **A port can lose a check.** The test list above is the mitigation, and step 5 runs both side by
+  side before anything is deleted.
+* **Counts and integrity are not the same as correct.** Both implementations check only that the
+  file is a sound SQLite database with the rows it came from. The shrink alert and the weekly
+  generations are what protect against the app writing bad data.
+* **A shared SQLite file between containers** is fine on one host with the default journal (the same
+  kernel, no WAL), and not on a network filesystem. The data folder stays local.
+* **A long backup stalls writers.** The rollback journal lets a reader block a commit. At 1 MB that is
+  milliseconds; the same is true of the Python backup today. Revisit if the database grows a hundred
+  times.
+* **The backup no longer waits for a sync.** The Python version skips its turn while a sync runs. The
+  new one doesn't look at `sync_runs` (that would couple it to the schema) and takes a consistent
+  snapshot even mid-sync. The slot is half an hour after the sync, so it is rare, and a snapshot
+  during a sync is only missing the rest of that sync, which tomorrow's has.
+* **Host loss.** One more container on the same NAS doesn't protect against the NAS. That is the
+  destination's job: a shared folder that Hyper Backup copies off the machine.
+
+## Decisions, with the defaults I would take
+
+1. **Same repository**, in `backup/`, rather than a second repo: one clone, one `compose.yaml`, and
+   the contract test can run in the same CI.
+2. **A compose service with `schedule`** is the way it runs for everyone. DSM Task Scheduler on the
+   host is the optional extra for the NAS (step 7).
+3. **One destination setting** replaces `data/backups/` and the second folder. The default,
+   `./backups` beside `data/`, is on the same disk, as today; the docs say to point it elsewhere.
+4. **Retention 14 daily, 8 weekly, 12 monthly.**
+5. **The shrink alert warns and holds the pruning**, and does not refuse the backup: 20% and 5 rows.
+6. **No ping URL, no network, no encryption** in the first version.
+7. **The Python code goes only after a clean week of both running**, as its own change.
+8. **`modernc.org/sqlite`** (v1.64.0 in the spike, which bundles SQLite 3.54.1) and the Go that is
+   installed (1.27.5). The spike confirmed both.
+
+## Docs and files this touches
+
+`docs/backups.md` (rewritten: the service, the destination, restore without the app, verify),
+`docs/reference.md` (settings and commands), `docs/updating.md` and `docs/synology-nas.md` (the
+pre-update backup command, the shared folder, Hyper Backup), `docs/security.md` and
+`docs/troubleshooting.md` (the "second folder" wording and its owner), `docs/getting-started.md` (the
+`mkdir data/backup-copy` line), `docs/development.md` (Go tests, the CI job), `README.md` (the
+Backups bullet), `.env.example`, `compose.yaml`, `scripts/nas-update.sh`, `.dockerignore` and
+`.gitignore` (built binaries), and `.github/workflows/tests.yml`.
