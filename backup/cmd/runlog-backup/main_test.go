@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/deanblackborough/running-training-and-logs/backup/internal/status"
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/store"
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/testutil"
 )
@@ -101,6 +103,15 @@ func TestSettingsComeFromTheEnvironmentAndOptionsOverrideThem(t *testing.T) {
 	if len(mustList(t, fromFlag)) != 1 || len(mustList(t, fromEnv)) != 1 {
 		t.Fatal("an option did not replace the environment's destination")
 	}
+}
+
+func mustStatus(t *testing.T, dir string) status.Status {
+	t.Helper()
+	st, err := status.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
 }
 
 func mustList(t *testing.T, dir string) []store.Backup {
@@ -403,5 +414,203 @@ func TestStatusFailsAfterAFailedRunAndAFailedVerifyButNotAfterAWarning(t *testin
 	r = do(t, nil, clock.Add(27*time.Hour), "status", "--to", dest2)
 	if r.code != 1 || !strings.Contains(r.out, "last verify:") || !strings.Contains(r.out, "FAILED") {
 		t.Fatalf("after a failed verify: %+v", r)
+	}
+}
+
+// ---------------------------------------------------------------- schedule
+
+// ticking is a clock that moves when the program sleeps, and that stops the program when its
+// stop function says so, so days of schedule take milliseconds.
+type ticking struct {
+	now    time.Time
+	start  time.Time
+	stop   func(k *ticking) bool
+	cancel context.CancelFunc
+	sleeps int
+	t      *testing.T
+}
+
+func (k *ticking) sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	k.sleeps++
+	k.now = k.now.Add(d)
+	if k.now.Sub(k.start) > 90*24*time.Hour {
+		k.t.Fatal("still going after 90 simulated days: what the test waits for never happened")
+	}
+	if k.stop(k) {
+		k.cancel()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func doSchedule(t *testing.T, env map[string]string, start time.Time, stop func(k *ticking) bool, args ...string) (result, *ticking) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	k := &ticking{now: start, start: start, stop: stop, cancel: cancel, t: t}
+	var out, errOut bytes.Buffer
+	a := &app{
+		stdout: &out, stderr: &errOut,
+		getenv: func(name string) string { return env[name] },
+		now:    func() time.Time { return k.now },
+		ctx:    ctx, sleep: k.sleep,
+	}
+	code := a.run(append([]string{"schedule"}, args...))
+	return result{code, out.String(), errOut.String()}, k
+}
+
+func backupNames(t *testing.T, dest string) []string {
+	t.Helper()
+	var names []string
+	for _, b := range mustList(t, dest) {
+		names = append(names, b.Name)
+	}
+	return names
+}
+
+func TestScheduleBacksUpAtOnceChecksItAndThenBacksUpAgainTheNextMorning(t *testing.T) {
+	data := aDataFolder(t)
+	dest := filepath.Join(t.TempDir(), "backups")
+	env := map[string]string{"RUNLOG_DATA_DIR": data, "RUNLOG_BACKUPS_DIR": dest}
+	start := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+
+	r, _ := doSchedule(t, env, start, func(*ticking) bool { return len(mustList(t, dest)) >= 2 })
+
+	if r.code != 0 || r.errOut != "" {
+		t.Fatalf("%+v", r)
+	}
+	want := []string{"runlog-20261216-063000.db", "runlog-20261215-140000.db"}
+	if got := backupNames(t, dest); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("backups = %v, want %v", got, want)
+	}
+	for _, line := range []string{
+		"every day at 06:30 (UTC)",
+		"Backed up the database to " + dest + "/runlog-20261215-140000.db",
+		"Verified runlog-20261215-140000.db: restored into a temporary folder, and it passed.",
+		"Next backup: Wed 2026-12-16 06:30 UTC.",
+		"Backed up the database to " + dest + "/runlog-20261216-063000.db",
+	} {
+		if !strings.Contains(r.out, line) {
+			t.Errorf("output lacks %q:\n%s", line, r.out)
+		}
+	}
+	if strings.Count(r.out, "Verified") != 1 {
+		t.Errorf("it should verify once, then wait a week:\n%s", r.out)
+	}
+	st := mustStatus(t, dest)
+	if !st.OK || st.Verify == nil || !st.Verify.OK {
+		t.Fatalf("status.json = %+v", st)
+	}
+}
+
+func TestAScheduleStartedAgainTheSameDayDoesNotBackUpAgain(t *testing.T) {
+	data := aDataFolder(t)
+	dest := filepath.Join(t.TempDir(), "backups")
+	env := map[string]string{"RUNLOG_DATA_DIR": data, "RUNLOG_BACKUPS_DIR": dest}
+	start := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	doSchedule(t, env, start, func(k *ticking) bool { return len(mustList(t, dest)) >= 1 })
+
+	r, k := doSchedule(t, env, start.Add(2*time.Hour), func(k *ticking) bool { return k.sleeps >= 5 })
+
+	if r.code != 0 || len(mustList(t, dest)) != 1 {
+		t.Fatalf("%+v, backups %v", r, backupNames(t, dest))
+	}
+	if !strings.Contains(r.out, "Next backup: Wed 2026-12-16 06:30 UTC.") || k.sleeps != 5 {
+		t.Fatalf("sleeps %d:\n%s", k.sleeps, r.out)
+	}
+}
+
+func TestTheTimeComesFromTheEnvironmentAndAnOptionOverridesIt(t *testing.T) {
+	data := aDataFolder(t)
+	dest := filepath.Join(t.TempDir(), "backups")
+	env := map[string]string{"RUNLOG_DATA_DIR": data, "RUNLOG_BACKUPS_DIR": dest, "RUNLOG_BACKUP_TIME": "07:15"}
+	start := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	stopOnce := func(k *ticking) bool { return true }
+
+	r, _ := doSchedule(t, env, start, stopOnce)
+	if !strings.Contains(r.out, "every day at 07:15") || !strings.Contains(r.out, "Next backup: Wed 2026-12-16 07:15 UTC.") {
+		t.Fatalf("from the environment:\n%s", r.out)
+	}
+	r, _ = doSchedule(t, env, start, stopOnce, "--at", "08:45")
+	if !strings.Contains(r.out, "every day at 08:45") {
+		t.Fatalf("from the option:\n%s", r.out)
+	}
+}
+
+func TestABadTimeNamesWhereItCameFromAndExitsTwoBeforeDoingAnything(t *testing.T) {
+	data := aDataFolder(t)
+	dest := filepath.Join(t.TempDir(), "backups")
+	env := map[string]string{"RUNLOG_DATA_DIR": data, "RUNLOG_BACKUPS_DIR": dest}
+	never := func(*ticking) bool { t.Fatal("it should not have started"); return false }
+
+	env["RUNLOG_BACKUP_TIME"] = "25:00"
+	r, _ := doSchedule(t, env, clock, never)
+	if r.code != 2 || !strings.Contains(r.errOut, `RUNLOG_BACKUP_TIME must look like 06:30, or be 'off', not "25:00"`) {
+		t.Fatalf("environment: %+v", r)
+	}
+	delete(env, "RUNLOG_BACKUP_TIME")
+	r, _ = doSchedule(t, env, clock, never, "--at", "noon")
+	if r.code != 2 || !strings.Contains(r.errOut, `--at must look like 06:30`) {
+		t.Fatalf("option: %+v", r)
+	}
+	r, _ = doSchedule(t, map[string]string{"RUNLOG_DATA_DIR": data}, clock, never)
+	if r.code != 2 || !strings.Contains(r.errOut, "no destination") {
+		t.Fatalf("no destination: %+v", r)
+	}
+	env["RUNLOG_BACKUP_KEEP"] = "0"
+	r, _ = doSchedule(t, env, clock, never)
+	if r.code != 2 || !strings.Contains(r.errOut, "RUNLOG_BACKUP_KEEP must be a whole number") {
+		t.Fatalf("keep: %+v", r)
+	}
+	if _, err := os.Stat(dest); err == nil {
+		t.Fatal("a refused schedule still made a backup")
+	}
+}
+
+func TestScheduleOffWaitsAndBacksUpNothingUntilItIsStopped(t *testing.T) {
+	data := aDataFolder(t)
+	dest := filepath.Join(t.TempDir(), "backups")
+	var out, errOut bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	a := &app{
+		stdout: &out, stderr: &errOut, ctx: ctx,
+		getenv: func(name string) string {
+			return map[string]string{"RUNLOG_DATA_DIR": data, "RUNLOG_BACKUPS_DIR": dest, "RUNLOG_BACKUP_TIME": "off"}[name]
+		},
+		now: func() time.Time { return clock },
+	}
+	if code := a.run([]string{"schedule"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "is off") || len(mustList(t, dest)) != 0 {
+		t.Fatalf("output %q, backups %v", out.String(), backupNames(t, dest))
+	}
+}
+
+func TestStatusDoesNotCheckTheAgeWhenBackingUpByItselfIsOff(t *testing.T) {
+	data := aDataFolder(t)
+	dest := filepath.Join(t.TempDir(), "backups")
+	do(t, nil, clock, "run", "--data", data, "--to", dest)
+	later := clock.Add(100 * time.Hour)
+
+	if r := do(t, nil, later, "status", "--to", dest); r.code != 1 {
+		t.Fatalf("by default an old backup fails: %+v", r)
+	}
+	off := map[string]string{"RUNLOG_BACKUP_TIME": "off"}
+	if r := do(t, off, later, "status", "--to", dest); r.code != 0 {
+		t.Fatalf("with scheduling off an old backup is what was asked for: %+v", r)
+	}
+	if r := do(t, off, later, "status", "--to", dest, "--max-age", "36h"); r.code != 1 {
+		t.Fatalf("an explicit --max-age still applies: %+v", r)
+	}
+}
+
+func TestHelpListsSchedule(t *testing.T) {
+	if r := do(t, nil, clock, "help"); !strings.Contains(r.out, "schedule") || !strings.Contains(r.out, "--at HH:MM") {
+		t.Fatalf("%+v", r)
 	}
 }

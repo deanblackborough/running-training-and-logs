@@ -4,28 +4,38 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	_ "time/tzdata" // so TZ=Europe/London works in an image that has no zone files
 
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/restore"
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/retention"
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/runner"
+	"github.com/deanblackborough/running-training-and-logs/backup/internal/schedule"
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/status"
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/store"
 )
 
 func main() {
 	setUmask()
-	a := &app{stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, now: time.Now}
-	os.Exit(a.run(os.Args[1:]))
+	// A stop from Docker (SIGTERM) or the keyboard ends `schedule` between runs, not in the middle
+	// of one: a backup in progress finishes first.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	a := &app{stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, now: time.Now, ctx: ctx, sleep: schedule.Sleep}
+	code := a.run(os.Args[1:])
+	stop()
+	os.Exit(code)
 }
 
 // app is the command line, with everything it touches passed in so the tests can run it.
@@ -33,12 +43,19 @@ type app struct {
 	stdout, stderr io.Writer
 	getenv         func(string) string
 	now            func() time.Time
+
+	// Only `schedule` uses these: when to stop, and how to wait. The tests give it a clock that
+	// moves when it sleeps. When they are not set, it runs until it is stopped.
+	ctx   context.Context
+	sleep func(context.Context, time.Duration) error
 }
 
 const usage = `Usage: runlog-backup COMMAND [OPTIONS]
 
 Commands:
   run       Back up the database (and a copy of raw/) into each destination, then prune.
+  schedule  Back up every day at a set time, until stopped. Catches up after downtime, tries
+            again an hour after a failure, and restores the newest backup once a week to check it.
   restore   Fill an empty data folder from a backup.
   verify    Restore the newest backup into a temporary folder and check it.
   status    Say whether backups are happening. Exits 1 if they are not.
@@ -49,6 +66,7 @@ Settings come from options, or from the environment when an option is not given:
   --keep-daily N       RUNLOG_BACKUP_KEEP       daily backups to keep, 1 to 365 (default 14)
   --keep-weekly N      RUNLOG_BACKUP_KEEP_WEEKLY   weekly backups to keep, 0 to 520 (default 8)
   --keep-monthly N     RUNLOG_BACKUP_KEEP_MONTHLY  monthly backups to keep, 0 to 240 (default 12)
+  --at HH:MM           RUNLOG_BACKUP_TIME       schedule only: the time of day, or 'off' (default 06:30)
 
 Exit codes: 0 fine, 1 failed, 2 wrong options or settings, 3 a backup was made but needs a look.
 `
@@ -61,6 +79,8 @@ func (a *app) run(args []string) int {
 	switch args[0] {
 	case "run":
 		return a.cmdRun(args[1:])
+	case "schedule":
+		return a.cmdSchedule(args[1:])
 	case "restore":
 		return a.cmdRestore(args[1:])
 	case "verify":
@@ -136,47 +156,82 @@ func parse(flags *flag.FlagSet, args []string) (int, bool) {
 	return 0, false
 }
 
-// ---------------------------------------------------------------- run
+// ---------------------------------------------------------------- run and schedule
 
-func (a *app) cmdRun(args []string) int {
-	flags := a.flagSet("run")
-	data := flags.String("data", a.dataDefault(), "the data folder")
-	var dests multiFlag
-	flags.Var(&dests, "to", "a destination folder (repeat for several)")
+// runSettings are the options `run` and `schedule` share.
+type runSettings struct {
+	data                   *string
+	dests                  multiFlag
+	daily, weekly, monthly *int
+}
 
+// addRunSettings adds them to flags. A bad environment variable is an error here, before any
+// option is read, and names the variable.
+func (a *app) addRunSettings(flags *flag.FlagSet) (*runSettings, error) {
 	daily, err := a.envInt("RUNLOG_BACKUP_KEEP", retention.Default.Daily, 1, 365)
 	if err != nil {
-		return a.usageError(err)
+		return nil, err
 	}
 	weekly, err := a.envInt("RUNLOG_BACKUP_KEEP_WEEKLY", retention.Default.Weekly, 0, 520)
 	if err != nil {
-		return a.usageError(err)
+		return nil, err
 	}
 	monthly, err := a.envInt("RUNLOG_BACKUP_KEEP_MONTHLY", retention.Default.Monthly, 0, 240)
 	if err != nil {
-		return a.usageError(err)
+		return nil, err
 	}
-	keepDaily := flags.Int("keep-daily", daily, "daily backups to keep")
-	keepWeekly := flags.Int("keep-weekly", weekly, "weekly backups to keep")
-	keepMonthly := flags.Int("keep-monthly", monthly, "monthly backups to keep")
-	if code, stop := parse(flags, args); stop {
-		return code
-	}
+	s := &runSettings{}
+	s.data = flags.String("data", a.dataDefault(), "the data folder")
+	flags.Var(&s.dests, "to", "a destination folder (repeat for several)")
+	s.daily = flags.Int("keep-daily", daily, "daily backups to keep")
+	s.weekly = flags.Int("keep-weekly", weekly, "weekly backups to keep")
+	s.monthly = flags.Int("keep-monthly", monthly, "monthly backups to keep")
+	return s, nil
+}
+
+// config checks the settings once the flags are parsed, and makes what the runner needs.
+func (s *runSettings) config(a *app) (runner.Config, error) {
+	dests := []string(s.dests)
 	if len(dests) == 0 {
 		dests = a.destsDefault()
 	}
 	if len(dests) == 0 {
-		return a.usageError(errors.New("there is no destination: give --to, or set RUNLOG_BACKUPS_DIR"))
+		return runner.Config{}, errors.New("there is no destination: give --to, or set RUNLOG_BACKUPS_DIR")
 	}
-	policy := retention.Policy{Daily: *keepDaily, Weekly: *keepWeekly, Monthly: *keepMonthly}
-	if *keepDaily < 1 || *keepDaily > 365 {
-		return a.usageError(errors.New("--keep-daily must be a whole number from 1 to 365"))
+	if *s.daily < 1 || *s.daily > 365 {
+		return runner.Config{}, errors.New("--keep-daily must be a whole number from 1 to 365")
 	}
-	if *keepWeekly < 0 || *keepWeekly > 520 || *keepMonthly < 0 || *keepMonthly > 240 {
-		return a.usageError(errors.New("--keep-weekly must be from 0 to 520 and --keep-monthly from 0 to 240"))
+	if *s.weekly < 0 || *s.weekly > 520 || *s.monthly < 0 || *s.monthly > 240 {
+		return runner.Config{}, errors.New("--keep-weekly must be from 0 to 520 and --keep-monthly from 0 to 240")
 	}
+	return runner.Config{
+		DataDir: *s.data,
+		Dests:   dests,
+		Policy:  retention.Policy{Daily: *s.daily, Weekly: *s.weekly, Monthly: *s.monthly},
+		Now:     a.now,
+	}, nil
+}
 
-	reports := runner.Run(runner.Config{DataDir: *data, Dests: dests, Policy: policy, Now: a.now})
+func (a *app) cmdRun(args []string) int {
+	flags := a.flagSet("run")
+	settings, err := a.addRunSettings(flags)
+	if err != nil {
+		return a.usageError(err)
+	}
+	if code, stop := parse(flags, args); stop {
+		return code
+	}
+	cfg, err := settings.config(a)
+	if err != nil {
+		return a.usageError(err)
+	}
+	reports := runner.Run(cfg)
+	a.printReports(reports)
+	return runner.WorstExit(reports)
+}
+
+// printReports says what a run did: what went well on stdout, what needs a look on stderr.
+func (a *app) printReports(reports []runner.Report) {
 	for _, r := range reports {
 		st := r.Status
 		if st.Backup != "" {
@@ -192,7 +247,60 @@ func (a *app) cmdRun(args []string) int {
 			fmt.Fprintf(a.stderr, "Backup failed: %s\n", p)
 		}
 	}
-	return runner.WorstExit(reports)
+}
+
+// cmdSchedule backs up every day until it is stopped. It exits 0 when stopped, and 2 straight
+// away if a setting is wrong, so a typo in .env shows up in the container's log and not as a
+// backup that quietly never happens.
+func (a *app) cmdSchedule(args []string) int {
+	flags := a.flagSet("schedule")
+	settings, err := a.addRunSettings(flags)
+	if err != nil {
+		return a.usageError(err)
+	}
+	atText := flags.String("at", a.getenv("RUNLOG_BACKUP_TIME"), "the time of day to back up, like 06:30, or 'off'")
+	if code, stop := parse(flags, args); stop {
+		return code
+	}
+	cfg, err := settings.config(a)
+	if err != nil {
+		return a.usageError(err)
+	}
+	at, on, err := schedule.Parse(*atText, schedule.Default)
+	if err != nil {
+		name := "RUNLOG_BACKUP_TIME"
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "at" {
+				name = "--at"
+			}
+		})
+		return a.usageError(fmt.Errorf("%s %v", name, err))
+	}
+
+	ctx, sleep := a.ctx, a.sleep
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if sleep == nil {
+		sleep = schedule.Sleep
+	}
+	logf := func(format string, args ...any) { fmt.Fprintf(a.stdout, format+"\n", args...) }
+	if on {
+		logf("Backing up %s to %s every day at %s (%s).", cfg.DataDir, strings.Join(cfg.Dests, ", "), at, a.now().Format("MST"))
+	}
+	schedule.Loop(ctx, schedule.Config{
+		At: at, On: on, Dests: cfg.Dests, Now: a.now, Sleep: sleep, Logf: logf,
+		Run: func() { a.printReports(runner.Run(cfg)) },
+		Verify: func(dest string) {
+			outcome, err := restore.Verify(dest, a.now().UTC())
+			if err != nil {
+				fmt.Fprintf(a.stderr, "Verify failed: %s\n", capital(err))
+				return
+			}
+			logf("Verified %s: restored into a temporary folder, and it passed.", outcome.Backup)
+		},
+	})
+	return runner.ExitOK
 }
 
 // ---------------------------------------------------------------- restore
@@ -279,7 +387,13 @@ func (a *app) cmdStatus(args []string) int {
 	flags := a.flagSet("status")
 	var dests multiFlag
 	flags.Var(&dests, "to", "a destination folder (repeat for several)")
-	maxAge := flags.Duration("max-age", 36*time.Hour, "the oldest the newest backup may be")
+	// With RUNLOG_BACKUP_TIME=off nothing backs up by itself, so a backup that is getting old is
+	// what was asked for, and the age is not checked (unless --max-age says otherwise).
+	defaultAge := 36 * time.Hour
+	if _, on, err := schedule.Parse(a.getenv("RUNLOG_BACKUP_TIME"), schedule.Default); err == nil && !on {
+		defaultAge = 0
+	}
+	maxAge := flags.Duration("max-age", defaultAge, "the oldest the newest backup may be (0 means do not check)")
 	if code, stop := parse(flags, args); stop {
 		return code
 	}
@@ -330,7 +444,7 @@ func (a *app) cmdStatus(args []string) int {
 		default:
 			age := a.now().Sub(newest.Time)
 			fmt.Fprintf(a.stdout, "  newest backup: %s (%s ago)\n", newest.Name, ago(age))
-			if age > *maxAge {
+			if *maxAge > 0 && age > *maxAge {
 				fmt.Fprintf(a.stdout, "  that is older than %s\n", *maxAge)
 				failed = true
 			}

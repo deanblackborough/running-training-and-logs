@@ -1,6 +1,7 @@
 # Keep secrets and personal data out of the image (the build context is sent to Docker)
 .env*
 data/
+backups/
 *.db
 *.db-journal
 *.sqlite3

@@ -9,6 +9,7 @@
 
 # Personal data: database, raw Garmin files, spike output, backups
 data/
+/backups/
 *.db
 *.db-journal
 *.sqlite3

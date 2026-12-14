@@ -2,9 +2,9 @@
 
 [← runlog](../README.md)
 
-**Status: written 2026-12-14. Step 1, the spike, and step 2, the program, are done and uncommitted
-(the spike's findings are [below](#what-the-spike-found), and what step 2 changed from this plan is
-[below that](#what-step-2-changed)); steps 3 to 7 are not started.** It moves the backup and restore out
+**Status: written 2026-12-14. Steps 1 to 3 are done: the spike, the program and the container (the
+spike's findings are [below](#what-the-spike-found), and what steps 2 and 3 changed from this plan is
+[below that](#what-step-2-changed)); steps 4 to 7 are not started.** It moves the backup and restore out
 of the web app into a small Go program that runs in its own container, so that nothing the app does
 can stop a backup, damage one, or be needed to get one back.
 
@@ -307,9 +307,9 @@ always a way back.
 2. **The program. Done 2026-12-14** (uncommitted): `run`, `restore`, `verify`, `status`, retention,
    the shrink alert, raw copy, permissions, `status.json` and the Go tests. The contract test passes
    both ways. [What it changed](#what-step-2-changed) is below.
-3. **The container.** `schedule`, the Dockerfile, the compose services, the health check, `go` in
-   CI, and `docs/backups.md` and the settings rewritten. Run on the Mac, with the Python backup off
-   there.
+3. **The container. Done 2026-12-14** (uncommitted): `schedule`, the Dockerfile, the compose
+   services, the health check, the Go job in CI, and `docs/backups.md` and the settings rewritten. It
+   ran on the Mac in Docker against the dev data. What it changed is [below](#what-step-3-changed).
 4. **The app reads.** `read_status()`, the notices and the Settings page, with the old behaviour
    still available when `RUNLOG_BACKUPS_DIR` is not set.
 5. **Run both on the NAS for a week.** Python keeps writing to `data/backups/`; the service writes to
@@ -362,8 +362,7 @@ What it did not cover:
 
 ## What step 2 changed
 
-Built 2026-12-14 in `backup/`: about 1,440 lines of program and 2,400 of tests (131 Go test cases
-counting subtests, run three times shuffled, and the snapshot and runner packages under the race
+Built 2026-12-14 in `backup/`: about 1,440 lines of program and 2,400 of tests (131 Go test cases at that point, counting subtests, run three times shuffled, and the snapshot and runner packages under the race
 detector), and `tests/test_backup_contract.py` (8 tests,
 skipped without `RUNLOG_BACKUP_BIN`). The program knows nothing about runlog's tables. Where it
 differs from the plan as first written, all of which is now in the sections above:
@@ -384,6 +383,36 @@ passed, and `data/runlog.db` was byte for byte unchanged. The snapshot tests wer
 deliberately broken code (a copy check that accepts anything, no `chmod`, the read-only error not
 recognised), and each broke the tests that should catch it. The other packages were not mutation
 checked.
+
+## What step 3 changed
+
+Built 2026-12-14: `internal/schedule` (about 145 lines of code, 19 test cases on a fake clock, and 7 more in the command's tests), the `schedule`
+command, `backup/Dockerfile`, the `backup` and `restore` services in `compose.yaml`, the Go job in
+`.github/workflows/tests.yml`, and the docs. It ran in Docker on the Mac with the real dev data
+mounted read-only and the backups in a scratch folder (torn down afterwards): the first backup and
+restore check passed in seconds, the container went `healthy`, a manual `run` worked beside the
+running service, `restore` refused to touch the real database and restored correctly into an empty
+folder, `docker compose stop` took under a second with exit code 0 (so SIGTERM is handled), and an
+`--platform linux/amd64` image built in 9 s without emulation. `govulncheck` v1.11.0 found nothing.
+
+| Plan said | Now |
+| --- | --- |
+| `RUNLOG_BACKUP_TIME` is read by the service, with the same name and meaning | While the app still has its own backup the two cannot share it: turning the app's off (as step 3 wants on the Mac) would turn the service off. The compose file maps `RUNLOG_BACKUP_SERVICE_TIME` to the service's `RUNLOG_BACKUP_TIME`. **When the app's backup is removed (step 6) the compose line goes back to `RUNLOG_BACKUP_TIME`.** `RUNLOG_BACKUP_KEEP` is shared: it means "daily backups" to the service and "backups in each folder" to the app, and the default is the same. |
+| The app's backup folder becomes `:ro` in step 3 | Left alone until step 4, when the app learns to read `status.json`. Step 3 changes nothing about how the app behaves. |
+| The health check is `status`, with a long interval | Every minute, and unhealthy after two failed checks in a row (`retries=2`). Docker's first check comes one interval after the start, so a long interval left a new install `starting` for that long. |
+| (not said) | **A run that fails is tried again an hour later** (never later than the next slot), a run with only warnings is not, and a destination that cannot record a run is not retried more than once an hour. |
+| (not said) | The loop wakes every minute and looks at the clock, so a Mac that slept or a corrected clock costs a minute and not a day. It decides from each destination's `status.json`, so a restart, or a `run` by hand, is seen the same way as a scheduled one. |
+| `off` makes `schedule` stop | It waits and does nothing, because `restart: unless-stopped` would otherwise restart it in a loop. `status` does not check the age of the newest backup then (`--max-age 0` is the same), but still fails on a failed run or restore check. |
+| `verify` weekly | On the first run, then weekly, and a failed one at every run until it passes. |
+| The image has a `tmpfs` for `/tmp` | The image also needs a real `/tmp` with mode `1777`: Docker gives a tmpfs the permissions of the folder it covers, and a `0755` one made the weekly restore check fail with "permission denied" for anyone but root. The first container run found this. |
+| Dependabot gets a `gomod` entry | **Not done.** There is no `.github/dependabot.yml` in the repo, so there is nothing to add an entry to. The Go and `govulncheck` versions are pinned instead, and CI fails on a known vulnerability. |
+| Go version in CI | `actions/setup-go` reads `backup/go.mod`, so CI and the Dockerfile (`golang:1.27.5-alpine`) cannot drift apart. |
+
+**Before a deploy to the NAS:** `scripts/nas-update.sh` runs `docker compose build` and `docker
+compose up -d`, so deploying this starts the backup service there, backing up to `/volume1/runlog/backups` on
+the same disk. Step 5's preparation (a DSM shared folder, `RUNLOG_BACKUP_HOST_DIR` in the NAS's `.env`, the folder
+made and owned by `RUNLOG_UID`) comes first. Also, `scripts/deploy-nas.sh` replaces `src`, `tests` and
+`scripts` on the NAS but not `backup`, so a Go file deleted later would stay there.
 
 ## Risks
 

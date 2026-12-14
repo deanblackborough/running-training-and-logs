@@ -23,6 +23,7 @@ RUNLOG_BACKUP_BIN=backup/dist/runlog-backup uv run pytest tests/test_backup_cont
 
 ```bash
 dist/runlog-backup run --data ../data --to /somewhere/backups     # back up (settings can come from RUNLOG_* variables)
+dist/runlog-backup schedule --data ../data --to /somewhere/backups   # back up every day at 06:30 until stopped
 dist/runlog-backup status --to /somewhere/backups                 # are backups happening? exit 1 if not
 dist/runlog-backup verify --from /somewhere/backups               # restore the newest into a temporary folder and check it
 dist/runlog-backup restore --from /somewhere/backups --to ./data  # fill an empty data folder
@@ -31,7 +32,25 @@ dist/runlog-backup help
 
 Exit codes: 0 fine, 1 failed, 2 wrong options or settings, 3 a backup was made but needs a look.
 
-The code is in `internal/`: `snapshot` (the verified copy, and the crash case), `retention`,
+## The container
+
+`Dockerfile` builds the program into an image with nothing else in it (about 11 MB), and
+`compose.yaml` runs it as the `backup` service, with the data folder read-only and no network. From
+the project folder:
+
+```bash
+docker compose up -d backup          # builds it, and backs up straight away
+docker compose logs backup
+docker build --platform linux/amd64 backup    # an x86-64 image from an Apple silicon Mac: the Go
+                                              # compile is native, so no emulation and about 10 s
+```
+
+The image's health check is `runlog-backup status`. `schedule` stops cleanly on SIGTERM (it finishes
+a backup that is in progress first), and a bad setting makes it exit 2 at once with a message that
+names the setting. [docs/backups.md](../docs/backups.md) is the user's side of all this.
+
+The code is in `internal/`: `schedule` (when a backup is due, and the loop that waits for it, on a
+clock the tests control), `snapshot` (the verified copy, and the crash case), `retention`,
 `shrink` (the alert), `rawcopy`, `restore` (and verify), `runner` (one run), `status`, `store` (what
 a backup folder looks like), `sqldb` (the only code that talks to SQLite), `fsx` and `testutil`.
 Nothing in it knows runlog's tables, so a migration in the app never needs a change here.

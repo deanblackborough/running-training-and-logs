@@ -1,0 +1,4 @@
+# What the image build does not need to be sent.
+dist/
+*_test.go
+README.md
