@@ -18,6 +18,7 @@ container is made again: `docker compose up -d`.
 | `RUNLOG_BACKUP_KEEP` | The service: daily backups to keep, 1 to 365. The app's own backup keeps this many in each folder | `14` |
 | `RUNLOG_BACKUP_KEEP_WEEKLY` | The service: weekly backups to keep, 0 to 520 | `8` |
 | `RUNLOG_BACKUP_KEEP_MONTHLY` | The service: monthly backups to keep, 0 to 240 | `12` |
+| `RUNLOG_BACKUPS_DIR` | Without Docker: the folder the backup service writes to, so the app can show its backups and warn when they stop. Docker sets it for you, read-only | none |
 | `RUNLOG_BACKUP_TIME` | The app's own backup (going away): when it backs up each day. `off` for never | `06:30` |
 | `RUNLOG_BACKUP_COPY_HOST_DIR` | The app's own backup: Docker, the second backup folder | none |
 | `RUNLOG_BACKUP_COPY_DIR` | The app's own backup: without Docker, the same, as a path on this machine | none |

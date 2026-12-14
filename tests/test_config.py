@@ -198,3 +198,17 @@ def test_trusted_origins_are_tidied_and_their_host_names_are_allowed_too():
 def test_a_trusted_origin_that_could_widen_the_setting_is_an_error(bad):
     with pytest.raises(SettingsError, match="RUNLOG_TRUSTED_ORIGINS"):
         load_settings({"RUNLOG_TRUSTED_ORIGINS": bad})
+
+
+# ---------------------------------------------------------------- the backup service's folder
+
+
+def test_the_backup_services_folder_is_off_unless_it_is_set():
+    assert load_settings({}).backups_dir is None
+    assert load_settings({"RUNLOG_BACKUPS_DIR": ""}).backups_dir is None
+    assert load_settings({"RUNLOG_BACKUPS_DIR": "  "}).backups_dir is None  # a blank line in .env
+
+
+def test_the_backup_services_folder_is_a_path_when_it_is_set():
+    assert load_settings({"RUNLOG_BACKUPS_DIR": "/backups"}).backups_dir == Path("/backups")
+    assert load_settings({"RUNLOG_BACKUPS_DIR": " ./b "}).backups_dir == Path("b")

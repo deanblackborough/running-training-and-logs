@@ -30,6 +30,11 @@ backups carry on. [The plan](backup-service-plan.md) says why it is built this w
   capabilities, and writes nowhere but the backup folder and a small temporary one.
 * **It says when something is wrong.** `docker compose ps` shows the service as `unhealthy` if the
   last backup failed, the last restore check failed, or the newest backup is over 36 hours old.
+* **The app shows it too, read-only.** The app has the backup folder mounted so that it can't change
+  it. **Settings** shows the newest backup, how many there are, the last run and the last restore
+  check, and a warning on every page appears if the newest backup is over two days old, the last run
+  failed, the data shrank, or a restore check failed, in the service's own words. The warning is
+  there for the day the service has stopped and nothing else would tell you.
 
 ## Starting it
 
@@ -112,6 +117,10 @@ A value that is not allowed stops the service with a message that names it, and 
 until it is fixed. The app is not affected. (For the time, the message says `RUNLOG_BACKUP_TIME`,
 which is the name the service itself sees.) [All the settings](reference.md#all-the-settings).
 
+If you turn the service off (`RUNLOG_BACKUP_SERVICE_TIME=off`), the app says your backups are old
+after two days. It can't tell that you meant it, and a backup that has stopped is what it is there
+to say.
+
 ## The app's own backups (they are going away)
 
 The app still has the backup it had before the service, and it still works, as a safety net while
@@ -122,13 +131,14 @@ other folders, other settings.
   `RUNLOG_BACKUP_KEEP` change this), and into a second folder if you set
   `RUNLOG_BACKUP_COPY_HOST_DIR` in `.env`, with a copy of `data/raw/`. `docker compose run --rm app
   runlog backup` does it now.
-* **Settings** says when the newest was made, and if it is over two days old every page says so. That
-  warning looks only at `data/backups/` for now, not at the service's folder.
+* **Settings** and the warning on every page follow the service, not these, while the app has
+  `RUNLOG_BACKUPS_DIR` (compose.yaml sets it to `/backups`). They then say nothing about the app's own
+  backups. Take that line out of the app's section of `compose.yaml` to go back to Settings and a
+  warning about these.
 * **`docker compose run --rm app runlog restore --from /backup-copy`** restores one. A backup from
   either program restores with the other's `restore`, because they use the same files, and a test
   checks that. (The app's container sees only `data/` and its own second folder, so to restore a
   service backup with it, put the backup in one of those. The service's `restore` sees `backups/`.)
 
-To use only the service, set `RUNLOG_BACKUP_TIME=off` in `.env`, then `docker compose up -d`. Until
-the app learns to read the service's folder, its page will then say backups are old after two days,
-and you ignore that and use `docker compose run --rm backup status` instead.
+To use only the service, set `RUNLOG_BACKUP_TIME=off` in `.env`, then `docker compose up -d`.
+Settings and the warning follow the service, so they stay right.

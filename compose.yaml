@@ -42,12 +42,18 @@ services:
       # is set in .env (to a folder on another disk, a network share or a synced folder). It is
       # empty, which means off, when that is not set.
       RUNLOG_BACKUP_COPY_DIR: ${RUNLOG_BACKUP_COPY_HOST_DIR:+/backup-copy}
+      # Where the backup service keeps its backups. The app only reads them (the volume below is
+      # read-only): for the warning when backups stop, and for what Settings says. Take this line
+      # out and the app goes back to showing only its own backups.
+      RUNLOG_BACKUPS_DIR: /backups
     volumes:
       # The database and raw Garmin files live on this machine and survive rebuilds.
       - ./data:/data
       # The second backup folder. Without RUNLOG_BACKUP_COPY_HOST_DIR this is an empty folder
       # inside data/ that nothing writes to.
       - ${RUNLOG_BACKUP_COPY_HOST_DIR:-./data/backup-copy}:/backup-copy
+      # The backup service's folder, read-only: the app can see its backups and never change them.
+      - ${RUNLOG_BACKUP_HOST_DIR:-./backups}:/backups:ro
     ports:
       # 127.0.0.1 keeps the app reachable from this machine only. Never change this to
       # "8000:8000": that would expose your health data to everything on the network.

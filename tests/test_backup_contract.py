@@ -12,10 +12,12 @@ They are skipped unless RUNLOG_BACKUP_BIN names a built binary, which CI makes f
 """
 
 import dataclasses
+import html
 import json
 import os
 import sqlite3
 import subprocess
+import time
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -204,3 +206,76 @@ def test_the_app_runs_on_a_database_the_program_restored(populated, tmp_path, mo
     with closing(connect(fresh / "runlog.db")) as db:
         assert db.execute("SELECT COUNT(*) FROM enrichments").fetchone()[0] == 3
         assert db.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] > 0
+
+
+# ---------------------------------------------------------------- the app reads what the program says
+
+
+def test_the_app_reads_the_status_the_program_wrote(populated, tmp_path):
+    dest = tmp_path / "backups"
+    assert program("run", "--data", str(populated.data_dir), "--to", str(dest)).returncode == 0
+
+    status = backup.read_status(dest)
+
+    assert status.readable and status.ok is True
+    assert status.backup == backup.list_backups(dest)[0].name
+    assert abs(datetime.now(UTC) - status.finished) < timedelta(minutes=2)
+    assert status.rows["activities"] == 2 and status.rows["enrichments"] == 3
+    assert status.warnings == () and status.problems == () and status.verify is None
+
+    # A restore check is recorded in the same file, and the next run keeps it.
+    assert program("verify", "--from", str(dest)).returncode == 0
+    checked = backup.read_status(dest).verify
+    assert checked.ok is True and checked.backup == status.backup and checked.problem == ""
+    assert checked.finished is not None
+
+
+def test_a_run_that_failed_reaches_the_apps_notices_in_the_programs_words(tmp_path):
+    empty = tmp_path / "data"
+    empty.mkdir()
+    dest = tmp_path / "backups"
+    result = program("run", "--data", str(empty), "--to", str(dest))
+    assert result.returncode == 1
+
+    status = backup.read_status(dest)
+    assert status.ok is False and "init-db" in " ".join(status.problems)
+    (notice,) = notices.service_notices(dest, datetime.now(UTC))
+    assert (notice.kind, notice.level) == ("backup", "error")
+    assert notice.text.startswith("The last backup failed (") and "init-db" in notice.text
+
+
+def test_the_shrink_alert_reaches_the_apps_notices_and_settings_page(conn, populated, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from runlog.web.app import create_app
+
+    dest = tmp_path / "backups"
+    for number in range(3, 33):
+        add_activity(conn, number)
+    conn.commit()
+    assert program("run", "--data", str(populated.data_dir), "--to", str(dest)).returncode == 0
+
+    conn.execute(
+        "DELETE FROM activities WHERE garmin_activity_id > 7"
+    )  # a bug that wipes most of the runs
+    conn.commit()
+    time.sleep(1.1)  # backups are named by the second
+    result = program("run", "--data", str(populated.data_dir), "--to", str(dest))
+    assert result.returncode == 3, result.stderr  # made, but needs a look
+
+    (notice,) = notices.service_notices(dest, datetime.now(UTC))
+    assert (notice.kind, notice.level) == ("backup", "warn")
+    assert "The data shrank" in notice.text and "activities 32 → 7" in notice.text
+    assert len(backup.list_backups(dest)) == 2  # nothing was pruned, and the new one was made
+
+    reading = dataclasses.replace(populated, backups_dir=dest)
+    page = TestClient(create_app(reading), base_url="http://localhost").get("/settings").text
+    assert "It warned: The data shrank" in html.unescape(page)
+    assert "activities 32 → 7" in html.unescape(page)
+
+
+def test_a_new_install_reading_an_empty_service_folder_shows_nothing_and_says_so(
+    populated, tmp_path
+):
+    reading = dataclasses.replace(populated, backups_dir=tmp_path / "backups")
+    assert notices.backup_notices(reading, datetime.now(UTC)) == []

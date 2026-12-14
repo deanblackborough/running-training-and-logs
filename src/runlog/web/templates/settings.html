@@ -40,6 +40,37 @@
 
   <h2>Backups</h2>
   <ul class="plain-list" id="backup-status">
+    {% if backups.service %}
+      {% set service = backups.service %}
+      <li>Your backups are made by the backup service, a separate container, so they carry on while the app is down. It backs up every day and keeps a history of days, weeks and months: see docs/backups.md.</li>
+      {% if service.newest %}
+        <li>The newest backup was made {{ service.newest }}. There {{ 'is' if service.count == 1 else 'are' }} {{ service.count }} in the backups folder.</li>
+      {% else %}
+        <li>No backup has been made yet. The service makes the first one when it starts.</li>
+      {% endif %}
+      {% if service.unreadable %}
+        <li>The service's status.json cannot be read ({{ service.unreadable }}), so its last run is not shown.</li>
+      {% elif service.run %}
+        {% if service.run.ok is sameas false %}
+          <li>Its last run ({{ service.run.when or 'at an unknown time' }}) failed: {{ service.run.problems | join(' ') or 'it did not say why.' }}</li>
+        {% elif service.run.ok %}
+          <li>Its last run ({{ service.run.when or 'at an unknown time' }}) went fine.</li>
+        {% endif %}
+        {% for warning in service.run.warnings %}
+          <li>It warned: {{ warning }}</li>
+        {% endfor %}
+      {% endif %}
+      {% if service.check %}
+        {% if service.check.ok is sameas false %}
+          <li>Its last check that it can restore its newest backup ({{ service.check.when or 'at an unknown time' }}) failed: {{ service.check.problem or 'it did not say why.' }}</li>
+        {% elif service.check.ok %}
+          <li>Every week it restores its newest backup into a temporary folder to prove it can. The last check was {{ service.check.when or 'at an unknown time' }}, and it passed.</li>
+        {% endif %}
+      {% else %}
+        <li>It has not tried restoring a backup yet. It does the first one after its first backup, then one every week.</li>
+      {% endif %}
+      <li>They are only as safe as the disk the backups folder is on. Put it on another disk, a network share or a synced folder (RUNLOG_BACKUP_HOST_DIR): see docs/backups.md.</li>
+    {% else %}
     {% if backups.daily_at %}
       <li>The app backs up your database by itself every day at {{ backups.daily_at }}, while it is running. If it was off at that time, it does so as soon as it is running again. It keeps the newest {{ backups.keep }}.</li>
     {% else %}
@@ -55,6 +86,7 @@
         {% if backups.copy_newest %}The newest backup there was made {{ backups.copy_newest }}.{% else %}Nothing has reached it yet.{% endif %}</li>
     {% else %}
       <li>No second folder is set, so your backups only exist on this computer. If its disk fails, they go with it. Put them on another disk, a network share or a synced folder: see docs/backups.md.</li>
+    {% endif %}
     {% endif %}
   </ul>
 

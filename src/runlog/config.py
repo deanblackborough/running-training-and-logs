@@ -38,6 +38,11 @@ class Settings:
     # it must be a folder you have mounted into the container (see compose.yaml), or it only
     # exists inside the container.
     backup_copy_dir: Path | None = None
+    # The folder the backup service writes its backups and status.json to, mounted read-only into
+    # the app (RUNLOG_BACKUPS_DIR=/backups in compose.yaml). When it is set the app only reads it,
+    # for the warnings and the Settings page. Unset, the app still shows its own backups, until
+    # they are removed (docs/backup-service-plan.md).
+    backups_dir: Path | None = None
     # When the app syncs by itself each day, local time. None means it doesn't sync by itself at
     # all (RUNLOG_SYNC_TIME=off): then only the Sync now button and `runlog sync` do.
     sync_time: time | None = DEFAULT_SYNC_TIME
@@ -109,6 +114,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         )
 
     copy_text = env.get("RUNLOG_BACKUP_COPY_DIR", "").strip()
+    backups_text = env.get("RUNLOG_BACKUPS_DIR", "").strip()
 
     sync_time = _parse_time(env.get("RUNLOG_SYNC_TIME", ""), "RUNLOG_SYNC_TIME", DEFAULT_SYNC_TIME)
     backup_time = _parse_time(
@@ -132,6 +138,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         garmin_key_expires=expires,
         garmin_throttle_seconds=throttle,
         backup_copy_dir=Path(copy_text) if copy_text else None,
+        backups_dir=Path(backups_text) if backups_text else None,
         sync_time=sync_time,
         backup_time=backup_time,
         backup_keep=int(keep_text) if keep_text else DEFAULT_BACKUP_KEEP,

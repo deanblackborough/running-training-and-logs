@@ -11,9 +11,11 @@ Four things are worth interrupting a page for:
     example the computer was off, or the app wasn't running). A daily sync plus a day and a half
     of slack means this only appears when something has really stopped.
 
-  * **backup**: the newest backup is over two days old although the app is meant to make one every
+  * **backup**: the newest backup is over two days old although one is meant to be made every
     day, or the second folder (a disk or share) is no longer getting them. A backup that quietly
-    stopped would only be found out on the day it was needed.
+    stopped would only be found out on the day it was needed. With RUNLOG_BACKUPS_DIR set, the
+    backups are the backup service's, and this reads what it says about them instead: that its last
+    run failed, or the data shrank, or it could not restore its newest backup.
 
 Nothing here changes anything. It reads `sync_runs` and the settings, and never raises: a page
 must still show when the notices can't be worked out.
@@ -24,6 +26,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 from runlog import backup
 from runlog.config import Settings
@@ -36,6 +39,7 @@ log = logging.getLogger(__name__)
 KEY_WARNING_DAYS = 14
 STALE_AFTER = timedelta(hours=36)
 BACKUP_STALE_AFTER = timedelta(hours=48)  # a daily backup plus a day of slack
+MOST_WARNINGS_SHOWN = 3  # of the backup service's, so a bad day cannot fill the top of every page
 
 KEY, FAILED, STALE, BACKUP = "key", "failed", "stale", "backup"
 
@@ -138,6 +142,8 @@ def _stamp(moment: datetime) -> str:
 
 def backup_notices(settings: Settings, now: datetime) -> list[Notice]:
     """The warnings about backups. Nothing for an install with no backup yet or with them off."""
+    if settings.backups_dir is not None:
+        return service_notices(settings.backups_dir, now)
     if settings.backup_time is None:
         return []
     newest = backup.latest_backup_time(settings.backup_dir)
@@ -170,4 +176,67 @@ def backup_notices(settings: Settings, now: datetime) -> list[Notice]:
                     "share it is on connected?",
                 )
             )
+    return found
+
+
+def service_notices(folder: Path, now: datetime) -> list[Notice]:
+    """The warnings about the backup service's backups, from its folder: how old the newest is, and
+    what its status.json says about the last run and the last check that it can restore.
+
+    A folder with nothing in it says nothing: the service has not run yet, and Settings says so.
+    The service's own words are used as they are written, because it knows what went wrong.
+    """
+    found: list[Notice] = []
+    newest = backup.latest_backup_time(folder)
+    if newest is not None and now - newest > BACKUP_STALE_AFTER:
+        found.append(
+            Notice(
+                BACKUP,
+                "warn",
+                f"Your newest backup is {_ago(now - newest)} ({format_when(_stamp(newest))}). "
+                "The backup service makes one every day: check that it is running "
+                "(`docker compose ps`, then `docker compose logs backup`).",
+            )
+        )
+    status = backup.read_status(folder)
+    if status is None:
+        return found
+    if not status.readable:
+        found.append(
+            Notice(
+                BACKUP,
+                "warn",
+                f"The backup service's {backup.STATUS_FILE} cannot be read "
+                f"({status.why_unreadable}), so what it says about the last backup is not shown.",
+            )
+        )
+        return found
+
+    when = format_when(_stamp(status.finished)) if status.finished else "at an unknown time"
+    if status.ok is False:
+        why = " ".join(status.problems) or "it did not say why."
+        found.append(Notice(BACKUP, "error", f"The last backup failed ({when}): {why}"))
+    for warning in status.warnings[:MOST_WARNINGS_SHOWN]:
+        found.append(Notice(BACKUP, "warn", f"The backup service says ({when}): {warning}"))
+    if len(status.warnings) > MOST_WARNINGS_SHOWN:
+        more = len(status.warnings) - MOST_WARNINGS_SHOWN
+        found.append(
+            Notice(
+                BACKUP,
+                "warn",
+                f"The backup service had {more} more to say: `docker compose logs backup`.",
+            )
+        )
+    check = status.verify
+    if check is not None and check.ok is False:
+        at = format_when(_stamp(check.finished)) if check.finished else "at an unknown time"
+        found.append(
+            Notice(
+                BACKUP,
+                "error",
+                f"The backup service could not restore its newest backup ({at}): "
+                f"{check.problem or 'it did not say why.'} A backup that cannot be restored is "
+                "not one: `docker compose run --rm backup verify` tries again.",
+            )
+        )
     return found

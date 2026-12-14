@@ -876,16 +876,46 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
 
     # ------------------------------------------------------------ settings
 
+    def when(moment: datetime | None) -> str | None:
+        return format_when(moment.strftime("%Y-%m-%dT%H:%M:%SZ")) if moment else None
+
+    def service_summary(folder: Path) -> dict[str, Any]:
+        """What the backup service has written in its folder, for the Settings page."""
+        status = backup.read_status(folder)
+        run = check = unreadable = None
+        if status is not None and not status.readable:
+            unreadable = status.why_unreadable
+        elif status is not None:
+            run = {
+                "when": when(status.finished),
+                "ok": status.ok,
+                "problems": list(status.problems),
+                "warnings": list(status.warnings),
+            }
+            if status.verify is not None:
+                check = {
+                    "when": when(status.verify.finished),
+                    "ok": status.verify.ok,
+                    "problem": status.verify.problem,
+                }
+        return {
+            "newest": when(backup.latest_backup_time(folder)),
+            "count": len(backup.list_backups(folder)),
+            "run": run,
+            "check": check,
+            "unreadable": unreadable,
+        }
+
     def backup_summary() -> dict[str, Any]:
-        """What the app knows about backups, shown read-only on the Settings page."""
+        """What the app knows about backups, shown read-only on the Settings page. With
+        RUNLOG_BACKUPS_DIR set they are the backup service's, and that is all it shows."""
+        if settings.backups_dir is not None:
+            return {"service": service_summary(settings.backups_dir)}
         made = backup.latest_backup_time(settings.backup_dir)
         second = settings.backup_copy_dir
         copied = backup.latest_backup_time(second) if second else None
-
-        def when(moment: datetime | None) -> str | None:
-            return format_when(moment.strftime("%Y-%m-%dT%H:%M:%SZ")) if moment else None
-
         return {
+            "service": None,
             "daily_at": settings.backup_time.strftime("%H:%M") if settings.backup_time else None,
             "keep": settings.backup_keep,
             "newest": when(made),

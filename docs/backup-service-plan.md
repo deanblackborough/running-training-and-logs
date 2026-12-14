@@ -2,9 +2,10 @@
 
 [← runlog](../README.md)
 
-**Status: written 2026-12-14. Steps 1 to 3 are done: the spike, the program and the container (the
-spike's findings are [below](#what-the-spike-found), and what steps 2 and 3 changed from this plan is
-[below that](#what-step-2-changed)); steps 4 to 7 are not started.** It moves the backup and restore out
+**Status: written 2026-12-14. Steps 1 to 4 are done: the spike, the program, the container and the
+app reading what the service says (the spike's findings are [below](#what-the-spike-found), and what
+steps 2 to 4 changed from this plan is [below that](#what-step-2-changed)); steps 5 to 7 are not
+started.** It moves the backup and restore out
 of the web app into a small Go program that runs in its own container, so that nothing the app does
 can stop a backup, damage one, or be needed to get one back.
 
@@ -310,8 +311,9 @@ always a way back.
 3. **The container. Done 2026-12-14** (uncommitted): `schedule`, the Dockerfile, the compose
    services, the health check, the Go job in CI, and `docs/backups.md` and the settings rewritten. It
    ran on the Mac in Docker against the dev data. What it changed is [below](#what-step-3-changed).
-4. **The app reads.** `read_status()`, the notices and the Settings page, with the old behaviour
-   still available when `RUNLOG_BACKUPS_DIR` is not set.
+4. **The app reads. Done 2026-12-15** (uncommitted): `read_status()`, the notices and the Settings
+   page, with the old behaviour still there when `RUNLOG_BACKUPS_DIR` is not set. What it changed is
+   [below](#what-step-4-changed).
 5. **Run both on the NAS for a week.** Python keeps writing to `data/backups/`; the service writes to
    a new DSM shared folder, seeded by copying the existing backups into it so the history carries
    over. Point Hyper Backup at that folder. Compare the two each day. Done when `verify` has passed
@@ -407,6 +409,35 @@ folder, `docker compose stop` took under a second with exit code 0 (so SIGTERM i
 | The image has a `tmpfs` for `/tmp` | The image also needs a real `/tmp` with mode `1777`: Docker gives a tmpfs the permissions of the folder it covers, and a `0755` one made the weekly restore check fail with "permission denied" for anyone but root. The first container run found this. |
 | Dependabot gets a `gomod` entry | **Not done.** There is no `.github/dependabot.yml` in the repo, so there is nothing to add an entry to. The Go and `govulncheck` versions are pinned instead, and CI fails on a known vulnerability. |
 | Go version in CI | `actions/setup-go` reads `backup/go.mod`, so CI and the Dockerfile (`golang:1.27.5-alpine`) cannot drift apart. |
+
+## What step 4 changed
+
+Built 2026-12-15: `backup.read_status()` and its dataclasses, `notices.service_notices()`, the
+Settings page, the new `RUNLOG_BACKUPS_DIR` setting, and the app's read-only `/backups` mount in
+`compose.yaml`. About 210 lines of Python (a good part of it comments and docstrings) and 32 of
+template, and 49 new tests: 23 in `test_notices.py`, 20 in the new `test_backup_status.py`, 4 in the
+contract test against the real binary and 2 for the setting. Five deliberate breakages of the new code
+(service mode never used, a failed run not reported, a failed restore check not reported, a wrong-typed
+`ok` trusted, the Settings page hiding a failed run) were each caught by a test.
+The Python backup, its scheduler and its commands are untouched: they go in step 6.
+
+* **One switch.** With `RUNLOG_BACKUPS_DIR` set (compose does) the app reads only the service's
+  folder, for the notices and for Settings, and says nothing about its own backups or second folder.
+  Unset, it behaves exactly as before. At step 6 the "unset" behaviour goes, and unset then means no
+  backup notices, as the plan first said.
+* **What it reads**: the newest file name (stale after 48 h, as before), and `status.json`: a failed
+  run (an error), each warning in the service's words (at most 3, then "N more"), a failed restore
+  check (an error), and a `status.json` that cannot be read (a warning). A fresh folder with nothing
+  in it says nothing.
+* **Tolerant, because the two programs can be different versions.** A missing field, or one of the
+  wrong kind, is left blank and nothing raises. The text from the file is escaped on the page, which a
+  test checks, because the file is written by another program.
+* **A service that has been turned off looks stopped.** The app cannot see `schedule`'s `off`, so
+  after two days it warns, which is true. The alternative, a new field in `status.json` to say the
+  schedule is off, was left out as not worth a schema change for one person.
+* **Checked against the real program, not only hand-made files**: the contract test runs the binary
+  and reads its `status.json`, its failed run (no database) and its shrink alert (30 runs, 25
+  deleted) through the app's notices and the Settings page.
 
 **Before a deploy to the NAS:** `scripts/nas-update.sh` runs `docker compose build` and `docker
 compose up -d`, so deploying this starts the backup service there, backing up to `/volume1/runlog/backups` on
