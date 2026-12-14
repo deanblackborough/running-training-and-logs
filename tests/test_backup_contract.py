@@ -1,0 +1,206 @@
+"""The Go backup program and the app agree on the files they share (docs/backup-service-plan.md).
+
+The two meet only in files: runlog-YYYYMMDD-HHMMSS.db, a raw/ folder and status.json. These tests
+run the real, built program against the app's own database and code, in both directions: a backup
+the program makes has to open in the app and restore with the app's own `restore`, and a backup the
+app makes has to restore with the program's.
+
+They are skipped unless RUNLOG_BACKUP_BIN names a built binary, which CI makes first:
+
+    (cd backup && go build -o dist/runlog-backup ./cmd/runlog-backup)
+    RUNLOG_BACKUP_BIN=backup/dist/runlog-backup uv run pytest tests/test_backup_contract.py
+"""
+
+import dataclasses
+import json
+import os
+import sqlite3
+import subprocess
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from conftest import add_activity, type_id
+from runlog import backup, notices
+from runlog.cli import main
+from runlog.db import connect
+
+BIN = os.environ.get("RUNLOG_BACKUP_BIN")
+pytestmark = pytest.mark.skipif(
+    not BIN, reason="RUNLOG_BACKUP_BIN is not set: build backup/ and point it at the binary"
+)
+
+
+def program(*args: str) -> subprocess.CompletedProcess:
+    """Run the real program with only the settings it is given: nothing from the environment."""
+    return subprocess.run(
+        [str(Path(BIN).resolve()), *args],
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ.get("PATH", "")},
+        timeout=60,
+    )
+
+
+def all_counts(path: Path) -> dict[str, int]:
+    """The rows in every table of a database, found the way the program finds them."""
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        names = [
+            row[0]
+            for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%'"
+                " ESCAPE '\\'"
+            )
+        ]
+        return {n: db.execute(f'SELECT COUNT(*) FROM "{n}"').fetchone()[0] for n in names}
+
+
+def notes(path: Path) -> list[str]:
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        return sorted(
+            r[0] for r in db.execute("SELECT note FROM enrichments WHERE note IS NOT NULL")
+        )
+
+
+@pytest.fixture
+def populated(conn, settings):
+    """A migrated database with two runs and three enrichment rows (made up), and raw files."""
+    add_activity(conn, 1)
+    add_activity(conn, 2)
+    feel = type_id(conn, "feel")
+    conn.execute(
+        "INSERT INTO enrichments (activity_id, type_id, value_num, note) VALUES (1, ?, 4, 'felt strong')",
+        (feel,),
+    )
+    conn.execute(
+        "INSERT INTO enrichments (activity_id, type_id, value_num) VALUES (2, ?, 2)", (feel,)
+    )
+    conn.execute(
+        "INSERT INTO enrichments (activity_id, type_id, value_text) VALUES (1, ?, 'Hill reps')",
+        (type_id(conn, "title"),),
+    )
+    conn.commit()
+    for rel in ("activities/1.json", "fit/1.fit", "profile.json"):
+        path = settings.raw_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"made-up content of {rel}")
+    return settings
+
+
+def tree(folder: Path) -> dict[str, str]:
+    return {
+        str(p.relative_to(folder)): p.read_text() for p in sorted(folder.rglob("*")) if p.is_file()
+    }
+
+
+# ---------------------------------------------------------------- the program writes, the app reads
+
+
+def test_a_backup_the_program_makes_is_found_by_the_apps_own_code(populated, tmp_path):
+    dest = tmp_path / "backups"
+    result = program("run", "--data", str(populated.data_dir), "--to", str(dest))
+    assert result.returncode == 0, result.stderr
+
+    found = backup.list_backups(dest)
+    assert len(found) == 1
+    # The app finds it by its name alone: this is what the Settings page and the notices use.
+    moment = backup.backup_moment(found[0])
+    assert moment is not None and abs(datetime.now(UTC) - moment) < timedelta(minutes=2)
+    assert backup.latest_backup_time(dest) == moment
+
+
+def test_a_backup_the_program_makes_holds_every_table_and_its_content(populated, tmp_path, conn):
+    dest = tmp_path / "backups"
+    assert program("run", "--data", str(populated.data_dir), "--to", str(dest)).returncode == 0
+    saved = backup.list_backups(dest)[0]
+
+    assert all_counts(saved) == all_counts(populated.db_path)
+    assert notes(saved) == ["felt strong"]  # the content came across, not only the counts
+    # The app opens it like its own database.
+    with closing(connect(saved)) as db:
+        assert db.execute("SELECT COUNT(*) FROM activities").fetchone()[0] == 2
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert backup._row_counts(sqlite3.connect(saved)) == backup._row_counts(conn)
+
+
+def test_the_apps_own_restore_reads_a_backup_the_program_made(populated, tmp_path):
+    dest = tmp_path / "backups"
+    assert program("run", "--data", str(populated.data_dir), "--to", str(dest)).returncode == 0
+    fresh = tmp_path / "new-computer" / "data"
+
+    found, raw = backup.find_backup(dest)
+    restored = backup.restore_database(found, fresh, raw_from=raw)
+
+    assert all_counts(restored.database) == all_counts(populated.db_path)
+    assert tree(fresh / "raw") == tree(populated.raw_dir)
+
+
+def test_the_status_file_has_what_the_app_will_read(populated, tmp_path):
+    dest = tmp_path / "backups"
+    assert program("run", "--data", str(populated.data_dir), "--to", str(dest)).returncode == 0
+    status = json.loads((dest / "status.json").read_text())
+
+    assert status["schema"] == 1
+    assert status["ok"] is True
+    assert status["backup"] == backup.list_backups(dest)[0].name
+    assert status["rows"]["activities"] == 2 and status["rows"]["enrichments"] == 3
+    assert status["warnings"] == [] and status["problems"] == []
+    assert status["raw"] == {"copied": 3, "unchanged": 0, "failed": 0}
+    finished = datetime.fromisoformat(status["finished"])
+    assert finished.tzinfo is not None and abs(datetime.now(UTC) - finished) < timedelta(minutes=2)
+
+
+def test_the_apps_stale_backup_notice_stays_quiet_for_a_fresh_backup_from_the_program(populated):
+    # The program writes where the app looks by default, and the app's own warning logic is happy.
+    result = program("run", "--data", str(populated.data_dir), "--to", str(populated.backup_dir))
+    assert result.returncode == 0, result.stderr
+    assert notices.backup_notices(populated, datetime.now(UTC)) == []
+    # And it does warn once that backup is old, which proves the notice is reading the program's file.
+    later = datetime.now(UTC) + timedelta(days=3)
+    assert [n.kind for n in notices.backup_notices(populated, later)] == ["backup"]
+
+
+# ---------------------------------------------------------------- the app writes, the program reads
+
+
+def test_the_programs_restore_reads_a_backup_the_app_made(populated, tmp_path):
+    saved = backup.backup_database(populated.db_path, tmp_path / "backups")
+    fresh = tmp_path / "new-computer" / "data"
+
+    result = program("restore", "--from", str(saved), "--to", str(fresh))
+
+    assert result.returncode == 0, result.stderr
+    assert all_counts(fresh / "runlog.db") == all_counts(populated.db_path)
+    assert notes(fresh / "runlog.db") == ["felt strong"]
+
+
+def test_the_programs_restore_reads_the_apps_second_folder_with_its_raw_files(populated, tmp_path):
+    second = tmp_path / "second-folder"
+    report = backup.run_backup(dataclasses.replace(populated, backup_copy_dir=second))
+    assert report.ok, report.problems
+    fresh = tmp_path / "new-computer" / "data"
+
+    result = program("restore", "--from", str(second), "--to", str(fresh))
+
+    assert result.returncode == 0, result.stderr
+    assert all_counts(fresh / "runlog.db") == all_counts(populated.db_path)
+    assert tree(fresh / "raw") == tree(populated.raw_dir)
+
+
+# ---------------------------------------------------------------- the app runs on what the program restored
+
+
+def test_the_app_runs_on_a_database_the_program_restored(populated, tmp_path, monkeypatch, capsys):
+    dest = tmp_path / "backups"
+    assert program("run", "--data", str(populated.data_dir), "--to", str(dest)).returncode == 0
+    fresh = tmp_path / "new-computer" / "data"
+    assert program("restore", "--from", str(dest), "--to", str(fresh)).returncode == 0
+
+    monkeypatch.setenv("RUNLOG_DATA_DIR", str(fresh))
+    assert main(["init-db"]) == 0  # nothing to migrate: the schema came across whole
+    assert "already up to date" in capsys.readouterr().out
+    with closing(connect(fresh / "runlog.db")) as db:
+        assert db.execute("SELECT COUNT(*) FROM enrichments").fetchone()[0] == 3
+        assert db.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] > 0

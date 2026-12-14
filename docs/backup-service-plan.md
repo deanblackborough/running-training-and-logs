@@ -2,8 +2,9 @@
 
 [← runlog](../README.md)
 
-**Status: proposed, written 2026-12-14. Step 1, the spike, is done (its findings are
-[below](#what-the-spike-found)); nothing else is built.** It moves the backup and restore out
+**Status: written 2026-12-14. Step 1, the spike, and step 2, the program, are done and uncommitted
+(the spike's findings are [below](#what-the-spike-found), and what step 2 changed from this plan is
+[below that](#what-step-2-changed)); steps 3 to 7 are not started.** It moves the backup and restore out
 of the web app into a small Go program that runs in its own container, so that nothing the app does
 can stop a backup, damage one, or be needed to get one back.
 
@@ -78,9 +79,11 @@ data/raw/               what Garmin sent
   "raw": {"copied": 3, "unchanged": 3012, "failed": 0},
   "warnings": [],
   "problems": [],
-  "last_verified": "2026-12-13T06:35:00Z"
+  "verify": {"finished": "2026-12-13T06:35:00Z", "ok": true, "backup": "runlog-20261213-063000.db", "problem": ""}
 }
 ```
+
+`verify` is left out until a `verify` has run, and each `run` carries the last one forward.
 
 The app reads only this and the file names. If a field is missing it says so and carries on.
 
@@ -92,13 +95,19 @@ build). It will be roughly this:
 
 ```
 backup/
-  go.mod  go.sum  Dockerfile
+  go.mod  go.sum  README.md  Dockerfile (step 3)
   cmd/runlog-backup/      main.go: flags, environment, subcommands, exit codes
-  internal/snapshot/      the verified copy of the database
+  internal/runner/        one run: every destination, in order, as below
+  internal/snapshot/      the verified copy of the database, and the crash case
   internal/retention/     which backups to keep
+  internal/shrink/        the shrink alert
   internal/rawcopy/       the incremental copy of raw/
   internal/restore/       restore and verify
   internal/status/        status.json
+  internal/store/         what a backup folder looks like: names, listing, newest
+  internal/sqldb/         the only code that talks to SQLite
+  internal/fsx/           atomic writes, copies and fsync
+  internal/testutil/      test helpers, including a database with a hot journal
 ```
 
 ### Commands
@@ -106,7 +115,7 @@ backup/
 | Command | What it does |
 | --- | --- |
 | `run` | One backup into every destination, then prune. Exits when done. |
-| `schedule` | Sleeps until `--at` (default 06:30, local time), runs `run`, repeats. Catches up after downtime. |
+| `schedule` (step 3) | Sleeps until `--at` (default 06:30, local time), runs `run`, repeats. Catches up after downtime. |
 | `restore --from PLACE --to DIR` | Fills an empty data folder from a destination or a single file. |
 | `verify --from PLACE` | Restores the newest backup into a temporary folder and checks it. |
 | `status` | Prints `status.json`. Exits 1 if the last run failed or the newest backup is older than `--max-age` (default 36 h). Used as the container's health check. |
@@ -125,11 +134,17 @@ a look (the data shrank, or some raw files could not be copied).
    hot journal) that a read-only reader can't repair, it copies `runlog.db` and its `-journal` to a
    temporary folder and takes the copy from there, opening that copy read-write, which repairs the
    copy and leaves the original exactly as it was. That is the case a crash-looping app produces, so
-   it is the one backups must survive. Such a backup has no source counts to compare with, so it is
-   checked by integrity and the shrink alert only, and it is reported in `warnings` (exit 3).
-3. Counts the source again. If it changed while copying, tries again, up to three times.
-4. Checks the copy: `PRAGMA integrity_check` is `ok` and every table has exactly the counted rows.
-   A copy that fails is deleted, not kept.
+   it is the one backups must survive. The counts it is checked against are those of the repaired
+   temporary copy (the live database cannot be counted), which is also checked for having changed
+   while it was copied, and the backup is reported in `warnings` (exit 3).
+3. Counts the source again. A write can land between the first count and the end of the copy, so the
+   copy is accepted if **every table's count lies between the count before and the count after**. A
+   copy outside that range is tried again (up to three times, 200 ms apart) when the source changed
+   meanwhile, and is an error ("the backup does not hold the same rows as the database") when the
+   source was quiet. The first draft of this plan said "tries again if the source changed", which
+   would fail a backup every time the app was writing.
+4. Checks the copy: `PRAGMA integrity_check` is `ok` and every table is in range. A copy that fails
+   is deleted, not kept.
 5. Flushes it to disk and renames it to `runlog-YYYYMMDD-HHMMSS.db`. Never overwrites a name that
    exists. A half-written backup can never have a real name.
 6. **Compares it with the previous backup** (the shrink alert, below).
@@ -148,8 +163,8 @@ creates its file itself (the spike saw `0644`), so the program sets its umask to
 
 ### Retention
 
-The newest **14 daily**, plus the newest backup of each of the last **8 ISO weeks**, plus the newest
-of each of the last **12 months**. At most 34 files, about 35 MB at today's database size. A fault
+The newest backup of each of the last **14 UTC days**, **8 ISO weeks** and **12 months** *that have
+one*, so a gap (the NAS was off for a week) never shortens the history. At most 34 files, about 35 MB at today's database size. A fault
 noticed after a month still has a backup from before it. These are settings (below).
 
 ### The shrink alert
@@ -165,8 +180,9 @@ direction to be wrong in, and the thresholds are constants to tune.
 
 ### Restore
 
-As strict as today: it only fills a data folder with no `runlog.db`, checks the backup before
-writing anything and the result after, leaves no half database behind, restores `raw/` with it, and
+As strict as today: it only fills a data folder with no `runlog.db`, checks the backup is a sound
+SQLite database before writing anything and the result after (it does not check that the database is
+runlog's: the Python "not ours" check is dropped, and `init-db` is the check that matters), leaves no half database behind, restores `raw/` with it, and
 says what it counted. It needs the program and the files, not the app or Python. So after a disk
 failure on a bare machine:
 
@@ -178,7 +194,8 @@ failure on a bare machine:
 
 The line in [backups](backups.md) says a backup you have never restored is a hope. `verify` does it
 for you: restore the newest backup into a temporary folder, run the checks, compare the counts with
-`status.json`, delete the folder. `schedule` runs it weekly and records `last_verified`.
+`status.json`, delete the folder, and record the outcome in `status.json`'s `verify`. `schedule` will
+run it weekly.
 
 ## Running it
 
@@ -231,9 +248,10 @@ on a local disk; the destination may be a share.
 
 | Now | After |
 | --- | --- |
-| `RUNLOG_BACKUP_TIME` | Same name and meaning, now read by the service. `off` means it never backs up by itself; `docker compose run --rm backup run` still does. |
+| `RUNLOG_BACKUP_TIME` (step 3) | Same name and meaning, now read by the service. `off` means it never backs up by itself; `docker compose run --rm backup run` still does. |
 | `RUNLOG_BACKUP_KEEP` | Same name; now means the number of **daily** backups kept (14). |
-| not there | `RUNLOG_BACKUP_KEEP_WEEKLY` (8) and `RUNLOG_BACKUP_KEEP_MONTHLY` (12). |
+| not there | `RUNLOG_BACKUP_KEEP_WEEKLY` (8, from 0 to 520) and `RUNLOG_BACKUP_KEEP_MONTHLY` (12, from 0 to 240). `RUNLOG_BACKUP_KEEP` is from 1 to 365. A bad value exits 2 and names the variable. |
+| not there | `RUNLOG_DATA_DIR` (the database and `raw/`, default `data`) and `RUNLOG_BACKUPS_DIR` (the destination). Options override them: `--data`, `--to` (more than once for several destinations), `--keep-daily`, `--keep-weekly`, `--keep-monthly`. |
 | `RUNLOG_BACKUP_COPY_HOST_DIR` | Replaced by `RUNLOG_BACKUP_HOST_DIR` (default `./backups`). One folder, which is also what the app reads. |
 | `RUNLOG_BACKUP_COPY_DIR` | Gone. The app gets `RUNLOG_BACKUPS_DIR=/backups` to read from; unset means no backup notices, as for a backup-less install today. |
 
@@ -286,8 +304,9 @@ always a way back.
 1. **Spike. Done 2026-12-14**, results below. It made verified copies of the real dev database from
    a read-only mount while another container wrote to it, settled the driver's backup API against
    `VACUUM INTO`, and recorded the sizes and that the cross-build works.
-2. **The program.** `run`, `restore`, `verify`, `status`, retention, the shrink alert, raw copy,
-   permissions, `status.json` and the Go tests. Done when the contract test passes both ways.
+2. **The program. Done 2026-12-14** (uncommitted): `run`, `restore`, `verify`, `status`, retention,
+   the shrink alert, raw copy, permissions, `status.json` and the Go tests. The contract test passes
+   both ways. [What it changed](#what-step-2-changed) is below.
 3. **The container.** `schedule`, the Dockerfile, the compose services, the health check, `go` in
    CI, and `docs/backups.md` and the settings rewritten. Run on the Mac, with the Python backup off
    there.
@@ -339,13 +358,37 @@ What it did not cover:
   single reader.
 * **A big database.** 1 MB copies in milliseconds. `VACUUM INTO` may want temporary space on a large
   one, and a long copy holds back the app's commits for as long as it takes.
-* **Everything after the copy**: the before and after row counts, the raw copy, retention,
-  `status.json` and the schedule. Those are step 2.
+* **Everything after the copy** was step 2, now done (below), except the schedule, which is step 3.
+
+## What step 2 changed
+
+Built 2026-12-14 in `backup/`: about 1,440 lines of program and 2,400 of tests (131 Go test cases
+counting subtests, run three times shuffled, and the snapshot and runner packages under the race
+detector), and `tests/test_backup_contract.py` (8 tests,
+skipped without `RUNLOG_BACKUP_BIN`). The program knows nothing about runlog's tables. Where it
+differs from the plan as first written, all of which is now in the sections above:
+
+| Plan said | Now |
+| --- | --- |
+| Count again after the copy, retry if the source changed | Count before and after; accept a copy inside each table's range; retry only if the copy is outside it and the source changed. The first version would have failed under any write. |
+| A recovered copy is checked by integrity and the shrink alert only | It is also counted, against the repaired temporary copy, and checked for the files changing underneath. |
+| 14 daily backups | The newest backup of each of the last 14 distinct days that have one (and likewise weeks and months). |
+| `last_verified` string in `status.json` | A `verify` object: `finished`, `ok`, `backup`, `problem`. |
+| Restore checks the database is ours | Restore checks it is a sound SQLite database. `init-db` finds a foreign one. |
+| Raw copy failures | Warnings (exit 3), not a failed run; the raw copy is attempted even when the database copy failed; a destination inside or holding `data/raw` is refused. |
+| (not said) | `status` exits 1 for no `status.json`, a failed run, a failed verify, or a newest backup older than `--max-age` (36 h); a run with only warnings is healthy. |
+
+Checked by running the built binary against the real dev data into a scratch folder: 16 tables,
+8,543 rows and 3,051 raw files copied in 1.4 s, a second run copied none, `verify` and `status`
+passed, and `data/runlog.db` was byte for byte unchanged. The snapshot tests were also run against
+deliberately broken code (a copy check that accepts anything, no `chmod`, the read-only error not
+recognised), and each broke the tests that should catch it. The other packages were not mutation
+checked.
 
 ## Risks
 
 * **A second language.** The surface is small and the contract is a folder of files, but it is a
-  second toolchain (Go isn't installed on this Mac yet), a second CI job and a second place for
+  second toolchain (Go 1.27.5 is at `/usr/local/go/bin` on this Mac, and not on the shell's `PATH`), a second CI job and a second place for
   Dependabot. Mitigated by keeping the program to the list above.
 * **A port can lose a check.** The test list above is the mitigation, and step 5 runs both side by
   side before anything is deleted.

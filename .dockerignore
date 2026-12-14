@@ -12,6 +12,7 @@ data/
 
 # Not needed in the image
 tests/
+backup/
 .git
 .idea
 .DS_Store
