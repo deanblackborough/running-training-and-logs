@@ -45,9 +45,11 @@ docker build --platform linux/amd64 backup    # an x86-64 image from an Apple si
                                               # compile is native, so no emulation and about 10 s
 ```
 
-The image's health check is `runlog-backup status`. `schedule` stops cleanly on SIGTERM (it finishes
-a backup that is in progress first), and a bad setting makes it exit 2 at once with a message that
-names the setting. [docs/backups.md](../docs/backups.md) is the user's side of all this.
+The image's health check is `runlog-backup status`. `schedule` stops cleanly on the first SIGTERM or
+Ctrl-C (it finishes a backup that is in progress first), and a second one ends it at once. Every
+other command stops at once on either, like any program: a backup killed half way leaves only a
+hidden `.part` file, never a half-written backup under a real name. A bad setting makes `schedule`
+exit 2 at once with a message that names the setting. [docs/backups.md](../docs/backups.md) is the user's side of all this.
 
 The code is in `internal/`: `schedule` (when a backup is due, and the loop that waits for it, on a
 clock the tests control), `snapshot` (the verified copy, and the crash case), `retention`,

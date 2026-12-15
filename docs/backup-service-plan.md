@@ -475,6 +475,18 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   against a backup made by each real program. A table that differs is marked `*` but is not a
   failure: the two were made at different times. It exits 1 for a missing backup or one that fails
   the integrity check.
+* **Review fix, 2026-12-15: only `schedule` handles stop signals.** `main()` had installed the
+  handler for every command, but only `schedule` ever looked at it, so Ctrl-C and `docker stop` were
+  swallowed by a `run` that was busy (checked: held the database locked and sent a real `run`
+  Ctrl-C twice and SIGTERM; it ignored all three and only ended when its 5 s lock wait ran out). The
+  handler is now set up inside `schedule` (`stopOnSignal`) and hands the signals back to the system
+  after the first, so a second one ends a stuck `schedule` at once. Four tests start the real program
+  as its own process and send it real signals; three failed on the old code (the fourth, that the
+  first signal lets a backup in progress finish, is the behaviour that had to stay) and each was
+  checked by breaking the fix. The real container still stops in under a second with exit 0.
+  **A side effect**: a `run` stopped half way leaves a hidden `.runlog-….db.part` file. Nothing sweeps
+  them (retention ignores them), and Docker's forced kill already did the same; a sweep of old ones
+  at the start of a run is a possible small follow-up, not done.
 * **The backup `Dockerfile` now builds on Docker's old builder too** (found 2026-12-15, just before
   the first NAS deploy). It began `FROM --platform=$BUILDPLATFORM`, which only BuildKit sets: the old
   builder stopped at that line with "failed to parse platform". The line is now

@@ -29,13 +29,10 @@ import (
 
 func main() {
 	setUmask()
-	// A stop from Docker (SIGTERM) or the keyboard ends `schedule` between runs, not in the middle
-	// of one: a backup in progress finishes first.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	a := &app{stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, now: time.Now, ctx: ctx, sleep: schedule.Sleep}
-	code := a.run(os.Args[1:])
-	stop()
-	os.Exit(code)
+	// Signals are left alone here: Ctrl-C and `docker stop` stop every command at once, as they
+	// would any program. Only `schedule` handles them, and only in cmdSchedule.
+	a := &app{stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, now: time.Now, sleep: schedule.Sleep}
+	os.Exit(a.run(os.Args[1:]))
 }
 
 // app is the command line, with everything it touches passed in so the tests can run it.
@@ -45,7 +42,8 @@ type app struct {
 	now            func() time.Time
 
 	// Only `schedule` uses these: when to stop, and how to wait. The tests give it a clock that
-	// moves when it sleeps. When they are not set, it runs until it is stopped.
+	// moves when it sleeps. When ctx is not set, it stops on the first Ctrl-C or SIGTERM
+	// (stopOnSignal), and runs until then.
 	ctx   context.Context
 	sleep func(context.Context, time.Duration) error
 }
@@ -249,6 +247,23 @@ func (a *app) printReports(reports []runner.Report) {
 	}
 }
 
+// stopOnSignal is a context that ends on the first Ctrl-C or SIGTERM (what `docker stop` sends).
+// For `schedule` that means it stops between runs, not in the middle of one: a backup in progress
+// finishes first. The signals are then given back to the system, so a second one ends the program
+// at once, as it would any other: a backup that is stuck can still be stopped. Killing a backup
+// half way is safe, because it is written under a temporary name and only renamed when whole.
+//
+// Only `schedule` asks for this. If every command did, none of them could be stopped while it was
+// busy, because nothing in them looks at the context.
+func stopOnSignal() (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	return ctx, stop
+}
+
 // cmdSchedule backs up every day until it is stopped. It exits 0 when stopped, and 2 straight
 // away if a setting is wrong, so a typo in .env shows up in the container's log and not as a
 // backup that quietly never happens.
@@ -279,7 +294,9 @@ func (a *app) cmdSchedule(args []string) int {
 
 	ctx, sleep := a.ctx, a.sleep
 	if ctx == nil {
-		ctx = context.Background()
+		var stop context.CancelFunc
+		ctx, stop = stopOnSignal()
+		defer stop()
 	}
 	if sleep == nil {
 		sleep = schedule.Sleep

@@ -17,6 +17,18 @@ import (
 
 var clock = time.Date(2026, 12, 15, 6, 30, 0, 0, time.UTC)
 
+// runAsProgram makes the test binary run the real main() and nothing else, which is how the tests
+// that send the program real signals start it (signals_test.go).
+const runAsProgram = "RUNLOG_BACKUP_TEST_RUN_MAIN"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(runAsProgram) != "" {
+		main() // exits
+		return
+	}
+	os.Exit(m.Run())
+}
+
 type result struct {
 	code        int
 	out, errOut string
