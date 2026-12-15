@@ -513,6 +513,23 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   lets two tests check that it happens while the file still has its temporary name, with all the
   data written, and that a failure is reported. Four breakages of the fix are each caught. What a
   test cannot show is the power cut itself.
+* **Review fix, 2026-12-15: `restore` can no longer replace a database that appears mid-restore.**
+  `Restore` checked "is there already a `runlog.db`?" first, then spent seconds copying, checking and
+  flushing, then used `os.Rename`, which replaces what is at the target without a word. A database
+  created in that gap (the app starting, `init-db`) would have been replaced and `restore` would
+  have said "Restored" (reproduced with two real processes: exit 0, the other file gone). The last
+  step is now `fsx.RenameNoReplace`: it makes a hard link, which fails if the name is taken and is
+  decided by the file system in one step, then removes the temporary name. On a disk or share that
+  cannot make links it looks at the target once more and renames, which narrows the gap to
+  microseconds and does not close it. Refusing says "a database appeared at ... so nothing was
+  replaced and nothing was restored" and exits 1. The first check stays, to refuse early with the
+  plainer message. `snapshot.Take` has the same check-then-rename shape and was left alone: its names
+  are to the second, and two runs in the same second already collide on the temporary file and fail
+  before the rename. Tests: one in `restore` (a hook creates the file mid-restore), five in `fsx`
+  (free, taken by a file/folder/broken link/empty file, no-link disk free and taken, unsearchable
+  folder, missing temporary file). Five breakages of the fix are each caught. Checked in the real
+  container on a bind mount: links work there, the restore leaves only `runlog.db` (link count 1),
+  and a second restore is refused.
 * **Known and left alone: two backups at once.** Two runs into one folder share one temporary name
   for `status.json` (and, if started in the same second, for the backup itself). The status race
   needs both to finish within milliseconds and only costs a warning that clears on the next run. Two

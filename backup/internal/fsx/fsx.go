@@ -34,6 +34,43 @@ func SyncDir(dir string) {
 	}
 }
 
+// link makes a second name for a file. It is a variable so a test can make it fail the way a disk
+// that cannot make links does.
+var link = os.Link
+
+// RenameNoReplace gives the finished file `part` the name `target`, but only if nothing has that
+// name. If something does (a file, a folder, even a broken link) nothing is changed and the error
+// is one for which errors.Is(err, fs.ErrExist) is true. `part` is left where it is after a failure,
+// for the caller to remove.
+//
+// A check followed by os.Rename is not enough, because os.Rename replaces what is at the target
+// without a word and something else can create the file between the two. Making a hard link fails
+// if the name is taken, and the file system decides that in a single step, so that is tried first.
+// The temporary name is then removed, leaving the file under its real name only.
+//
+// Some disks and network shares cannot make links. There the target is looked at once more, as
+// close to the rename as it can be, and then renamed. That leaves a gap of microseconds and not
+// the seconds a copy takes, but not no gap. Any other failure to link goes the same way, because
+// the rename that follows then fails for the same reason and says so.
+func RenameNoReplace(part, target string) error {
+	err := link(part, target)
+	if err == nil {
+		_ = os.Remove(part) // the data is safe under its real name: a leftover hidden name would only be a second name for it
+		return nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s already exists: %w", target, fs.ErrExist)
+	}
+	exists, existsErr := Exists(target)
+	if existsErr != nil {
+		return existsErr
+	}
+	if exists {
+		return fmt.Errorf("%s already exists: %w", target, fs.ErrExist)
+	}
+	return os.Rename(part, target)
+}
+
 // PartName is the name a file is written under until it is whole.
 func PartName(path string) string {
 	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".part")

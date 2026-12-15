@@ -346,3 +346,34 @@ func TestADataFolderThatCannotBeLookedIntoIsRefusedNotAssumedEmpty(t *testing.T)
 		t.Fatalf("something else was left behind: %v", names)
 	}
 }
+
+// The "is there already a database?" check is made first, and the copy, its check and its flush
+// all happen after it. Something can create runlog.db in that gap (the app starting, init-db). The
+// last step has to be the one that refuses to replace it, because the check at the top has gone
+// stale by then.
+func TestADatabaseThatAppearsWhileTheRestoreIsRunningIsNotReplaced(t *testing.T) {
+	clearHooks(t)
+	folder, file := aBackup(t)
+	raw := filepath.Join(folder, "raw")
+	makeRaw(t, raw)
+	dataDir := t.TempDir()
+	existing := filepath.Join(dataDir, "runlog.db")
+	const theirs = "written by another process while the restore was running"
+	beforeCheck = func(string) {
+		if err := os.WriteFile(existing, []byte(theirs), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+
+	_, err := Restore(file, dataDir, raw)
+
+	if err == nil || !strings.Contains(err.Error(), "appeared") || !strings.Contains(err.Error(), "nothing was replaced") {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := os.ReadFile(existing); string(got) != theirs {
+		t.Fatalf("the database that appeared was replaced: %q", got)
+	}
+	if names := testutil.Names(t, dataDir); len(names) != 1 || names[0] != "runlog.db" {
+		t.Fatalf("something else was left behind (a temporary file, or raw files): %v", names)
+	}
+}

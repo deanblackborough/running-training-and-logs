@@ -1,14 +1,17 @@
 // Package restore puts a backup back, and tries doing so to prove a backup can be restored.
 //
 // Restore only ever fills a data folder that has no database yet, so it can never replace a working
-// one with an older copy. The backup is checked before anything is written and the restored
-// database after, and nothing half-written is left behind. It needs this program and the files:
-// not the app, not Python.
+// one with an older copy. That is checked first, to refuse early and say why, and again by the last
+// step, which gives the restored file its name only if nothing has it: a database can appear while
+// a large restore is running (the app starting, init-db), and the first check would be out of date.
+// The backup is checked before anything is written and the restored database after, and nothing
+// half-written is left behind. It needs this program and the files: not the app, not Python.
 package restore
 
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -111,7 +114,7 @@ func Restore(backup, dataDir, rawFrom string) (*Restored, error) {
 	}
 	part := fsx.PartName(target)
 	_ = os.Remove(part)
-	defer os.Remove(part) // a no-op once it has been renamed
+	defer os.Remove(part) // the temporary name: after a restore that worked it is only a second name for the finished file
 	if _, err := source.Exec("VACUUM INTO " + sqldb.QuoteLiteral(part)); err != nil {
 		return nil, fmt.Errorf("could not write %s: %w", target, err)
 	}
@@ -127,7 +130,12 @@ func Restore(backup, dataDir, rawFrom string) (*Restored, error) {
 	if err := fsx.SyncFile(part); err != nil {
 		return nil, fmt.Errorf("could not write %s: %w", target, err)
 	}
-	if err := os.Rename(part, target); err != nil {
+	if err := fsx.RenameNoReplace(part, target); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil, fmt.Errorf("a database appeared at %s while the backup was being restored, so nothing was "+
+				"replaced and nothing was restored. Stop the app, move that file aside if it is not wanted, and "+
+				"run the restore again", target)
+		}
 		return nil, fmt.Errorf("could not write %s: %w", target, err)
 	}
 	fsx.SyncDir(dataDir)

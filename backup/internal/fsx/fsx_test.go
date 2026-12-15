@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -138,4 +139,134 @@ func TestExistsReportsWhyItCannotTellInsteadOfSayingNo(t *testing.T) {
 			t.Errorf("the reason should still be reachable with errors.Is: %v", err)
 		}
 	})
+}
+
+// aPartAndATarget makes a finished temporary file, and says where its real name would be.
+func aPartAndATarget(t *testing.T) (part, target string) {
+	t.Helper()
+	dir := t.TempDir()
+	target = filepath.Join(dir, "runlog.db")
+	part = PartName(target)
+	if err := os.WriteFile(part, []byte("the restored database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return part, target
+}
+
+func names(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+func TestRenameNoReplaceGivesTheRealNameWhenItIsFree(t *testing.T) {
+	part, target := aPartAndATarget(t)
+	if err := RenameNoReplace(part, target); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "the restored database" {
+		t.Fatalf("target holds %q", got)
+	}
+	if got := names(t, filepath.Dir(target)); len(got) != 1 || got[0] != "runlog.db" {
+		t.Fatalf("the temporary name was left behind: %v", got)
+	}
+	if info, _ := os.Stat(target); info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", info.Mode())
+	}
+}
+
+// What is there is never replaced, whatever it is, and it is an ordinary "already exists" error
+// that the caller can word for its own reader. The temporary file is left for the caller to remove.
+func TestRenameNoReplaceNeverReplacesAnythingThatIsThere(t *testing.T) {
+	for what, make := range map[string]func(target string) error{
+		"a file":        func(target string) error { return os.WriteFile(target, []byte("theirs"), 0o600) },
+		"a folder":      func(target string) error { return os.Mkdir(target, 0o700) },
+		"a broken link": func(target string) error { return os.Symlink(filepath.Join(filepath.Dir(target), "nowhere"), target) },
+		"an empty file": func(target string) error { return os.WriteFile(target, nil, 0o600) },
+	} {
+		t.Run(what, func(t *testing.T) {
+			part, target := aPartAndATarget(t)
+			if err := make(target); err != nil {
+				t.Fatal(err)
+			}
+			err := RenameNoReplace(part, target)
+			if !errors.Is(err, fs.ErrExist) {
+				t.Fatalf("err = %v, want an error that says it already exists", err)
+			}
+			if got, _ := os.ReadFile(part); string(got) != "the restored database" {
+				t.Fatalf("the temporary file was changed or lost: %q", got)
+			}
+			if what == "a file" {
+				if got, _ := os.ReadFile(target); string(got) != "theirs" {
+					t.Fatalf("what was there was replaced: %q", got)
+				}
+			}
+		})
+	}
+}
+
+// Some disks and shares cannot make links. The name is then given by a rename, after one more look,
+// and the answers are the same.
+func TestRenameNoReplaceOnADiskThatCannotMakeLinks(t *testing.T) {
+	old := link
+	t.Cleanup(func() { link = old })
+	link = func(oldname, newname string) error {
+		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.EPERM}
+	}
+
+	t.Run("a free name is given", func(t *testing.T) {
+		part, target := aPartAndATarget(t)
+		if err := RenameNoReplace(part, target); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(target); string(got) != "the restored database" {
+			t.Fatalf("target holds %q", got)
+		}
+		if got := names(t, filepath.Dir(target)); len(got) != 1 || got[0] != "runlog.db" {
+			t.Fatalf("the temporary name was left behind: %v", got)
+		}
+	})
+
+	t.Run("a name that is taken is still not replaced", func(t *testing.T) {
+		part, target := aPartAndATarget(t)
+		os.WriteFile(target, []byte("theirs"), 0o600)
+		err := RenameNoReplace(part, target)
+		if !errors.Is(err, fs.ErrExist) {
+			t.Fatalf("err = %v", err)
+		}
+		if got, _ := os.ReadFile(target); string(got) != "theirs" {
+			t.Fatalf("what was there was replaced: %q", got)
+		}
+	})
+
+	t.Run("a name that cannot even be looked for is refused with the reason", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("running as root, which ignores file permissions")
+		}
+		part, target := aPartAndATarget(t)
+		dir := filepath.Dir(target)
+		if err := os.Chmod(dir, 0o200); err != nil { // can write, cannot search
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(dir, 0o700) })
+		err := RenameNoReplace(part, target)
+		if err == nil || !strings.Contains(err.Error(), "could not check whether") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestRenameNoReplaceWithATemporaryFileThatIsNotThereIsAnError(t *testing.T) {
+	_, target := aPartAndATarget(t)
+	err := RenameNoReplace(filepath.Join(filepath.Dir(target), "nothing"), target)
+	if err == nil || errors.Is(err, fs.ErrExist) {
+		t.Fatalf("err = %v", err)
+	}
 }
