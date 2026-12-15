@@ -24,6 +24,10 @@ const (
 	shown = 5
 )
 
+// flush makes a file's contents reach the disk. It is a variable so a test can see when it is
+// called and make it fail.
+var flush = (*os.File).Sync
+
 // Result is what a copy did.
 type Result struct {
 	Copied       int
@@ -106,6 +110,12 @@ func copyOne(r *Result, from, to, rel string) {
 
 // write copies from into part and gives it the original's modification time, which is how the next
 // copy knows it is the same file.
+//
+// The order matters. A copy with the right size and time is trusted for good, so the data has to be
+// on the disk before the file gets that time and its real name. If the power went in between, the
+// result would be a file that looks right, is partly empty, and is never copied again. Flushed
+// first, the worst a power cut can leave is a hidden .part file, or a file whose time is wrong, and
+// both are copied again by the next run.
 func write(from, part string, mtime time.Time) error {
 	in, err := os.Open(from)
 	if err != nil {
@@ -117,6 +127,10 @@ func write(from, part string, mtime time.Time) error {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := flush(out); err != nil {
 		out.Close()
 		return err
 	}

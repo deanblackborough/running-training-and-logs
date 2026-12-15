@@ -152,7 +152,7 @@ a look (the data shrank, or some raw files could not be copied).
 6. **Compares it with the previous backup** (the shrink alert, below).
 7. Prunes by the retention rule. Only files named like our backups are ever touched.
 8. Copies `raw/` across: only what is new or changed (same size, time within 2 s), each file written
-   under a temporary name and renamed, nothing ever deleted from the copy, links not followed, and
+   under a temporary name, flushed to disk and renamed, nothing ever deleted from the copy, links not followed, and
    it stops after 20 failures. All as today.
 9. Writes `status.json` and exits.
 
@@ -499,6 +499,20 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   disks, and `restore` is a manual command for an empty folder), and the cost if it happened is the
   one thing `restore` promises never to do, so it was worth the 30 lines. Three tests fail on the old
   code and each of four breakages of the fix is caught.
+* **Review fix, 2026-12-15: raw files are flushed to disk before they get their name.** The raw copy
+  wrote each file under a temporary name, set its time, and renamed it, but never flushed the data
+  (the database backup and `restore` always did). A copy with the original's size and time counts as
+  "unchanged" for good, so after a power cut a file that kept its name, size and time but lost some
+  data would never be copied again. `rawcopy.write` now flushes the file before it is closed, so
+  before it gets its time and its real name; a failed flush is a failure for that file like any other
+  (reason shown, no real name, an older copy untouched). Left out on purpose: syncing the folder
+  after each rename, since a lost rename only means the file is copied again next run. The cost is
+  one flush per file that is actually copied: a full first copy of 3,051 made-up files (114 MB) took
+  12.4 s instead of 0.4 s on a Mac SSD (about 4 ms a file; a NAS disk will be slower), and a run with
+  nothing new to copy takes no longer. A test hook (`rawcopy.flush`, as in `restore` and `snapshot`)
+  lets two tests check that it happens while the file still has its temporary name, with all the
+  data written, and that a failure is reported. Four breakages of the fix are each caught. What a
+  test cannot show is the power cut itself.
 * **Known and left alone: two backups at once.** Two runs into one folder share one temporary name
   for `status.json` (and, if started in the same second, for the backup itself). The status race
   needs both to finish within milliseconds and only costs a warning that clears on the next run. Two
