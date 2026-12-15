@@ -2381,7 +2381,9 @@ def test_the_request_menu_says_what_each_request_asks_for(client, conn):
 
 
 def test_the_pack_page_lists_how_much_space_each_part_takes(client, conn):
-    seeded_run(conn, 1, recent_day())
+    # Today, not two days ago: this asks for the newest week only, and on a Monday or a Tuesday
+    # two days ago is last week, so the pack had no runs and the test failed on those two days.
+    seeded_run(conn, 1, recent_day(0))
     page = client.get("/export?by=last&last=1&prompt=none").text
     text = textarea_text(page)
     assert "What's in this pack" in html.unescape(page)

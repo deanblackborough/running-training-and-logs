@@ -5,7 +5,13 @@
 # The Go build runs on the machine that builds the image and cross-compiles for the machine the
 # image is for (--platform and TARGETARCH below), so building for an x86-64 NAS from an Apple
 # silicon Mac needs no emulation: `docker build --platform linux/amd64 backup`.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
+#
+# BUILDPLATFORM, TARGETOS and TARGETARCH are set by BuildKit, which Compose uses unless the Docker
+# on the machine is old enough not to have it. The old builder sets none of them: the :- gives
+# BUILDPLATFORM a value (a NAS is x86-64), and an empty GOOS and GOARCH mean "this machine", which
+# is right when it builds where it runs. Without that it stops at this line ("failed to parse
+# platform").
+FROM --platform=${BUILDPLATFORM:-linux/amd64} golang:1.27.5-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src

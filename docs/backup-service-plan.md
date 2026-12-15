@@ -475,6 +475,17 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   against a backup made by each real program. A table that differs is marked `*` but is not a
   failure: the two were made at different times. It exits 1 for a missing backup or one that fails
   the integrity check.
+* **The backup `Dockerfile` now builds on Docker's old builder too** (found 2026-12-15, just before
+  the first NAS deploy). It began `FROM --platform=$BUILDPLATFORM`, which only BuildKit sets: the old
+  builder stopped at that line with "failed to parse platform". The line is now
+  `${BUILDPLATFORM:-linux/amd64}`, and an empty `GOOS` and `GOARCH` (also unset by the old builder)
+  mean "this machine". Checked four ways on the Mac: the old builder, BuildKit native, BuildKit
+  `--platform linux/amd64`, and running the old-builder image. Not checked: that the NAS's Docker
+  uses either one, which is why both work.
+* **A test that failed on Mondays and Tuesdays is fixed.** `test_the_pack_page_lists_how_much_space_each_part_takes`
+  seeded a run two days ago and asked for the newest week, which on those two days is last week. It
+  was the failure listed since step 2, and it matters here because `deploy-nas.sh` runs the whole
+  suite before it sends anything.
 * **The overlap week sets the service's time apart from the app's** (`RUNLOG_BACKUP_SERVICE_TIME=07:00`
   in the NAS's `.env`), which the temporary variable from step 3 exists for.
 * **During the week Settings and the warning follow the service only**, as step 4 decided. The app's
