@@ -33,7 +33,11 @@ func NewDB(t *testing.T, path string) {
 // is a valid, empty SQLite database, and the program's own opening never creates one.)
 func Exec(t *testing.T, path, query string, args ...any) {
 	t.Helper()
-	if !fsx.Exists(path) {
+	exists, err := fsx.Exists(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -3,7 +3,10 @@
 package fsx
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -78,9 +81,24 @@ func CopyFile(src, dst string, mode os.FileMode) error {
 }
 
 // Exists reports whether something (a file, a folder, even a broken link) is at the path.
-func Exists(path string) bool {
+//
+// It says false only when the system says there is nothing there. When the system cannot say (the
+// folder cannot be searched, or a disk or share is misbehaving) it returns the error and not a
+// guess, because callers use this as a guard against writing over something, and a wrong "no"
+// there would let the rename that follows replace a file that was there.
+func Exists(path string) (bool, error) {
 	_, err := os.Lstat(path)
-	return err == nil
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err // "permission denied", not "lstat /long/path: permission denied" twice
+	}
+	return false, fmt.Errorf("could not check whether %s exists: %w", path, err)
 }
 
 // IsDir reports whether the path is a folder (or a link to one).

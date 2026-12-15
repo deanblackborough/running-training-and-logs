@@ -75,7 +75,11 @@ type Restored struct {
 // dataDir/raw/ from that folder.
 func Restore(backup, dataDir, rawFrom string) (*Restored, error) {
 	target := filepath.Join(dataDir, DatabaseName)
-	if fsx.Exists(target) {
+	exists, err := fsx.Exists(target)
+	if err != nil {
+		return nil, fmt.Errorf("%w, so nothing was restored and nothing was replaced", err)
+	}
+	if exists {
 		return nil, fmt.Errorf("there is already a database at %s. Restore only fills an empty data folder: "+
 			"stop the app and move that file aside first if you want to replace it", target)
 	}

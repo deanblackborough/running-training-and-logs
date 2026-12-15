@@ -66,7 +66,11 @@ func Take(dbPath, destDir string, now time.Time) (*Result, error) {
 	}
 	name := store.Name(now)
 	target := filepath.Join(destDir, name)
-	if fsx.Exists(target) {
+	exists, err := fsx.Exists(target)
+	if err != nil {
+		return nil, fmt.Errorf("%w, so no backup was made", err)
+	}
+	if exists {
 		return nil, fmt.Errorf("%s already exists. Wait a second and try again", name)
 	}
 	part := fsx.PartName(target)

@@ -421,3 +421,27 @@ func TestAReadOnlyRefusalWithNoJournalIsAnErrorNotARecovery(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// "Is there a backup of that name?" is a guard: if it is yes, nothing is written. When the system
+// cannot say (a permissions fault, a disk or share that is misbehaving), "no" would be a guess, and
+// the rename that finishes a backup replaces whatever is there. So it refuses, and says why.
+func TestABackupNameThatCannotBeLookedForIsRefusedNotAssumedFree(t *testing.T) {
+	testutil.SkipIfRoot(t)
+	src := newSource(t)
+	dest := t.TempDir()
+	if err := os.Chmod(dest, 0o000); err != nil { // nothing inside can be looked at
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dest, 0o700) })
+
+	_, err := Take(src, dest, now)
+
+	if err == nil || !strings.Contains(err.Error(), "could not check whether") ||
+		!strings.Contains(err.Error(), "permission denied") || !strings.Contains(err.Error(), "no backup was made") {
+		t.Fatalf("err = %v", err)
+	}
+	_ = os.Chmod(dest, 0o700)
+	if names := testutil.Names(t, dest); len(names) != 0 {
+		t.Fatalf("something was written: %v", names)
+	}
+}

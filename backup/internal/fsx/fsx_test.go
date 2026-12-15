@@ -1,8 +1,11 @@
 package fsx
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -85,10 +88,54 @@ func TestExistsAndIsDir(t *testing.T) {
 	os.WriteFile(file, nil, 0o600)
 	link := filepath.Join(dir, "broken")
 	os.Symlink(filepath.Join(dir, "nowhere"), link)
-	if !Exists(file) || !Exists(dir) || !Exists(link) || Exists(filepath.Join(dir, "nope")) {
-		t.Error("Exists is wrong")
+	for what, path := range map[string]string{"a file": file, "a folder": dir, "a broken link": link} {
+		if got, err := Exists(path); !got || err != nil {
+			t.Errorf("%s: Exists = %v, %v", what, got, err)
+		}
+	}
+	if got, err := Exists(filepath.Join(dir, "nope")); got || err != nil {
+		t.Errorf("a file that is not there: Exists = %v, %v (that is a plain no, not an error)", got, err)
 	}
 	if !IsDir(dir) || IsDir(file) || IsDir(link) {
 		t.Error("IsDir is wrong")
 	}
+}
+
+// When the system cannot say whether something is there, Exists does not say "no": it returns the
+// error, naming the path and the reason, and it never says yes either.
+func TestExistsReportsWhyItCannotTellInsteadOfSayingNo(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f")
+	os.WriteFile(file, nil, 0o600)
+
+	t.Run("below a file that is not a folder", func(t *testing.T) {
+		path := filepath.Join(file, "child")
+		got, err := Exists(path)
+		if got || err == nil || !strings.Contains(err.Error(), "could not check whether "+path+" exists") ||
+			!strings.Contains(err.Error(), "not a directory") {
+			t.Errorf("Exists = %v, %v", got, err)
+		}
+		if strings.Count(err.Error(), path) != 1 {
+			t.Errorf("the path should be named once, not twice: %v", err)
+		}
+	})
+
+	t.Run("in a folder that cannot be searched", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("running as root, which ignores file permissions")
+		}
+		locked := filepath.Join(dir, "locked")
+		os.Mkdir(locked, 0o700)
+		inside := filepath.Join(locked, "runlog.db")
+		os.WriteFile(inside, nil, 0o600) // it IS there
+		os.Chmod(locked, 0o000)
+		t.Cleanup(func() { os.Chmod(locked, 0o700) })
+		got, err := Exists(inside)
+		if got || err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("Exists = %v, %v", got, err)
+		}
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("the reason should still be reachable with errors.Is: %v", err)
+		}
+	})
 }

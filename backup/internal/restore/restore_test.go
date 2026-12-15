@@ -317,3 +317,32 @@ func TestVerifyOfAFolderWithNoBackupFails(t *testing.T) {
 		t.Fatal("an empty folder verified")
 	}
 }
+
+// The same guard, for the one that matters most: a database that is there is never replaced. If
+// the data folder cannot be looked into, that is not the same as "no database", so it refuses.
+func TestADataFolderThatCannotBeLookedIntoIsRefusedNotAssumedEmpty(t *testing.T) {
+	testutil.SkipIfRoot(t)
+	_, file := aBackup(t)
+	dataDir := t.TempDir()
+	existing := filepath.Join(dataDir, "runlog.db")
+	testutil.NewDB(t, existing)
+	before, _ := os.ReadFile(existing)
+	if err := os.Chmod(dataDir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dataDir, 0o700) })
+
+	_, err := Restore(file, dataDir, "")
+
+	if err == nil || !strings.Contains(err.Error(), "could not check whether") ||
+		!strings.Contains(err.Error(), "permission denied") || !strings.Contains(err.Error(), "nothing was restored") {
+		t.Fatalf("err = %v", err)
+	}
+	_ = os.Chmod(dataDir, 0o700)
+	if after, _ := os.ReadFile(existing); !bytes.Equal(before, after) {
+		t.Fatal("the existing database was changed")
+	}
+	if names := testutil.Names(t, dataDir); len(names) != 1 || names[0] != "runlog.db" {
+		t.Fatalf("something else was left behind: %v", names)
+	}
+}

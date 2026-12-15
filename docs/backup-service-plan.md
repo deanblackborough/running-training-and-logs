@@ -487,6 +487,26 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   **A side effect**: a `run` stopped half way leaves a hidden `.runlog-….db.part` file. Nothing sweeps
   them (retention ignores them), and Docker's forced kill already did the same; a sweep of old ones
   at the start of a run is a possible small follow-up, not done.
+* **Review fix, 2026-12-15: a guard that cannot tell no longer says "no".** `fsx.Exists` answered
+  false for any `Lstat` error, so a file that was there but could not be looked at (permission
+  denied, a disk or share fault) counted as absent, and the two guards built on it (do not overwrite
+  a backup name; do not restore over a live `runlog.db`) would walk on to a rename that replaces
+  silently. `Exists` now returns `(bool, error)`: false only for "not found", and for anything else
+  the error, worded `could not check whether <path> exists: permission denied`. Both guards refuse
+  with that reason (`..., so no backup was made` / `..., so nothing was restored and nothing was
+  replaced`). The reviewer's literal fix (any error means "yes") would have refused too, but with
+  "there is already a database", which is the wrong reason. Realistic risk was always very low (local
+  disks, and `restore` is a manual command for an empty folder), and the cost if it happened is the
+  one thing `restore` promises never to do, so it was worth the 30 lines. Three tests fail on the old
+  code and each of four breakages of the fix is caught.
+* **Known and left alone: two backups at once.** Two runs into one folder share one temporary name
+  for `status.json` (and, if started in the same second, for the backup itself). The status race
+  needs both to finish within milliseconds and only costs a warning that clears on the next run. Two
+  runs started in the same second both fail with exit 1 (nothing already backed up is touched, and a
+  re-run works). 120 forced collisions never produced a broken `status.json`. The schedule runs once
+  a day and a second run only comes from a deploy, so this was judged not worth a lock; unique
+  temporary names would leave stray files after a crash, which is worse. A lock per destination is
+  the fix if it ever matters.
 * **The backup `Dockerfile` now builds on Docker's old builder too** (found 2026-12-15, just before
   the first NAS deploy). It began `FROM --platform=$BUILDPLATFORM`, which only BuildKit sets: the old
   builder stopped at that line with "failed to parse platform". The line is now
