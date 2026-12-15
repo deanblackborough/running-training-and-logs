@@ -44,14 +44,20 @@ type Report struct {
 
 // Run makes a backup into every destination. Each is independent: one that is not connected is
 // reported and does not stop the others. It never panics on a bad destination, it reports it.
+//
+// The policy is checked first, once, before anything is made or touched: Run is the only thing that
+// deletes backups, so a policy that could delete every one of them (no daily backups, or the
+// Config's Policy left empty) is refused here whoever the caller is and whatever checked the
+// settings before. Every destination is then reported as failed, with the reason.
 func Run(cfg Config) []Report {
 	now := time.Now
 	if cfg.Now != nil {
 		now = cfg.Now
 	}
+	policyErr := cfg.Policy.Validate()
 	reports := make([]Report, 0, len(cfg.Dests))
 	for _, dest := range cfg.Dests {
-		st := runOne(cfg, dest, now().UTC())
+		st := runOne(cfg, dest, now().UTC(), policyErr)
 		exit := ExitOK
 		switch {
 		case !st.OK:
@@ -78,7 +84,7 @@ func WorstExit(reports []Report) int {
 	return worst
 }
 
-func runOne(cfg Config, dest string, now time.Time) status.Status {
+func runOne(cfg Config, dest string, now time.Time, policyErr error) status.Status {
 	st := status.Status{Finished: now, Warnings: []string{}, Problems: []string{}}
 	problem := func(format string, args ...any) { st.Problems = append(st.Problems, fmt.Sprintf(format, args...)) }
 	warn := func(format string, args ...any) { st.Warnings = append(st.Warnings, fmt.Sprintf(format, args...)) }
@@ -86,6 +92,11 @@ func runOne(cfg Config, dest string, now time.Time) status.Status {
 	// The last verify survives a run: it says something about an earlier backup.
 	if last, err := status.Read(dest); err == nil {
 		st.Verify = last.Verify
+	}
+
+	if policyErr != nil {
+		problem("Nothing was done: the retention policy is not safe to use (%v), because it could delete every backup.", policyErr)
+		return finish(dest, st)
 	}
 
 	rawDir := filepath.Join(cfg.DataDir, "raw")
@@ -169,7 +180,13 @@ func compareWithPrevious(previous store.Backup, now map[string]int64) ([]shrink.
 }
 
 // prune removes the backups the policy does not keep, and says what it could not remove.
+//
+// It checks the policy itself, although Run already has: this is the one place a backup is
+// deleted, and what keeps every backup from being deleted should not depend on how it was reached.
 func prune(dest string, policy retention.Policy) (problems []string) {
+	if err := policy.Validate(); err != nil {
+		return []string{fmt.Sprintf("Old backups were not pruned, because the retention policy is not safe to use (%v).", err)}
+	}
 	all, err := store.List(dest)
 	if err != nil {
 		return []string{fmt.Sprintf("Old backups could not be pruned: %v", err)}

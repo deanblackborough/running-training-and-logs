@@ -530,6 +530,22 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   folder, missing temporary file). Five breakages of the fix are each caught. Checked in the real
   container on a bind mount: links work there, the restore leaves only `runlog.db` (link count 1),
   and a second restore is refused.
+* **Review fix, 2026-12-15: the retention policy is checked where the deleting happens.**
+  `retention.Policy.Validate` ("refuse a policy that could delete every backup") was called by
+  nothing; the only guard was the range check in `main.go`. A `runner.Config` whose `Policy` was
+  never filled in is all zeros, which keeps nothing: checked on the old code, `Run` made the new
+  backup, **reported success** (exit 0, no warning), and left zero backups, the new one included.
+  The CLI could not reach that (settings are checked first), but any other caller of `runner.Run`,
+  or a later edit to `main.go`, could. Now `Run` validates once, before anything is made or touched,
+  and a bad policy fails every destination with "Nothing was done: the retention policy is not safe
+  to use (...)", writes that to each `status.json`, makes no backup, copies no raw files and deletes
+  nothing; and `prune` checks again itself, since it is the one place a backup is removed. `main.go`
+  keeps its checks on purpose: they refuse at startup with exit 2 and the name of the flag (so
+  `schedule` never starts on a bad setting), and they hold the upper limits (365, 520, 240), which
+  only guard against typing 3650 and are not a safety rule (keeping more deletes nothing). A test
+  walks 90 combinations around every limit and checks that anything `main.go` accepts passes
+  `Validate`, so the two cannot drift. Tests: a table of six dangerous policies run against two
+  destinations each, and `prune` called directly. Six breakages of the fix are each caught.
 * **Known and left alone: two backups at once.** Two runs into one folder share one temporary name
   for `status.json` (and, if started in the same second, for the backup itself). The status race
   needs both to finish within milliseconds and only costs a warning that clears on the next run. Two

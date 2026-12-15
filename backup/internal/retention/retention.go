@@ -31,7 +31,10 @@ type Policy struct {
 // Default is 14 daily, 8 weekly and 12 monthly: at most 34 files.
 var Default = Policy{Daily: 14, Weekly: 8, Monthly: 12}
 
-// Validate refuses a policy that could delete every backup.
+// Validate refuses a policy that could delete every backup. It is the minimum that is safe, not
+// the limits the settings are held to (those are a typing guard, and keeping more deletes nothing).
+// The runner checks it before it makes or deletes anything, so a Policy that was never filled in
+// (all zero, which keeps nothing) is refused too.
 func (p Policy) Validate() error {
 	if p.Daily < 1 {
 		return errors.New("keep at least one daily backup")

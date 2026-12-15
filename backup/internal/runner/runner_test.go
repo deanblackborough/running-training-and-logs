@@ -380,3 +380,73 @@ func TestAFullRoundTripThroughADestinationGivesTheSameNotesAndRawFiles(t *testin
 		t.Fatal("the restored raw files differ")
 	}
 }
+
+// Run is the only way to delete a backup, so it is Run that refuses a policy that could delete
+// them all, whoever calls it and whatever checked the settings before. The first of these is the
+// easy accident: a Config whose Policy was never filled in.
+func TestAPolicyThatCouldDeleteEveryBackupIsRefusedAndNothingIsDeleted(t *testing.T) {
+	for name, policy := range map[string]retention.Policy{
+		"no policy at all":      {},
+		"no daily backups":      {Daily: 0, Weekly: 8, Monthly: 12},
+		"a negative daily":      {Daily: -1},
+		"a negative weekly":     {Daily: 1, Weekly: -1},
+		"a negative monthly":    {Daily: 1, Monthly: -1},
+		"no daily, many others": {Daily: 0, Weekly: 520, Monthly: 240},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := aDataFolder(t)
+			first, second := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+			seed(t, first, filepath.Join(data, "runlog.db"), 5)
+			seed(t, second, filepath.Join(data, "runlog.db"), 3)
+			beforeFirst, beforeSecond := list(t, first), list(t, second)
+			cfg := config(data, first, second)
+			cfg.Policy = policy
+
+			reports := Run(cfg)
+
+			if len(reports) != 2 {
+				t.Fatalf("reports = %+v", reports)
+			}
+			for _, r := range reports {
+				if r.Exit != ExitFailed || r.Status.OK || len(r.Status.Problems) != 1 ||
+					!strings.Contains(r.Status.Problems[0], "retention policy") ||
+					!strings.Contains(r.Status.Problems[0], policy.Validate().Error()) {
+					t.Fatalf("%s: report = %+v", r.Dest, r)
+				}
+				if r.Status.Backup != "" {
+					t.Errorf("%s: a backup was made with a policy that was not safe: %s", r.Dest, r.Status.Backup)
+				}
+				if saved, err := status.Read(r.Dest); err != nil || saved.OK || len(saved.Problems) != 1 {
+					t.Errorf("%s: the destination's status.json should say the run failed: %+v, %v", r.Dest, saved, err)
+				}
+				if _, err := os.Stat(filepath.Join(r.Dest, "raw")); err == nil {
+					t.Errorf("%s: raw files were copied by a run that was refused", r.Dest)
+				}
+			}
+			if got := list(t, first); !reflect.DeepEqual(got, beforeFirst) {
+				t.Errorf("first destination: had %v, now %v", beforeFirst, got)
+			}
+			if got := list(t, second); !reflect.DeepEqual(got, beforeSecond) {
+				t.Errorf("second destination: had %v, now %v", beforeSecond, got)
+			}
+		})
+	}
+}
+
+// The check in Run refuses early. The one next to the deletion is the one that cannot be bypassed
+// by a later change to Run.
+func TestPruneItselfRefusesAPolicyThatCouldDeleteEverything(t *testing.T) {
+	data := aDataFolder(t)
+	dest := filepath.Join(t.TempDir(), "backups")
+	seed(t, dest, filepath.Join(data, "runlog.db"), 5)
+	before := list(t, dest)
+
+	problems := prune(dest, retention.Policy{})
+
+	if len(problems) != 1 || !strings.Contains(problems[0], "not pruned") {
+		t.Fatalf("problems = %v", problems)
+	}
+	if got := list(t, dest); !reflect.DeepEqual(got, before) {
+		t.Fatalf("had %v, now %v", before, got)
+	}
+}

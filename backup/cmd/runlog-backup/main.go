@@ -188,6 +188,11 @@ func (a *app) addRunSettings(flags *flag.FlagSet) (*runSettings, error) {
 }
 
 // config checks the settings once the flags are parsed, and makes what the runner needs.
+//
+// These checks are the front door: they refuse at once, with exit 2 and the name of the flag, and
+// they hold the upper limits, which only guard against typing 3650. They are not what keeps every
+// backup from being deleted: runner.Run checks the policy again, where the deleting happens, so
+// editing this function cannot take that protection away (a test keeps the two in step).
 func (s *runSettings) config(a *app) (runner.Config, error) {
 	dests := []string(s.dests)
 	if len(dests) == 0 {

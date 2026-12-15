@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -624,5 +625,40 @@ func TestStatusDoesNotCheckTheAgeWhenBackingUpByItselfIsOff(t *testing.T) {
 func TestHelpListsSchedule(t *testing.T) {
 	if r := do(t, nil, clock, "help"); !strings.Contains(r.out, "schedule") || !strings.Contains(r.out, "--at HH:MM") {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// The settings are checked twice: here, early, with the name of the flag, and by the runner, where
+// the deleting happens. They must agree, or a setting that gets through here would only be refused
+// later, as a failed run, instead of as a usage error at the start (and `schedule` would take it on).
+func TestEverySettingTheCommandLineAcceptsIsOneTheRunnerAccepts(t *testing.T) {
+	accepted, refused := 0, 0
+	for _, daily := range []string{"-1", "0", "1", "14", "365", "366"} {
+		for _, weekly := range []string{"-1", "0", "8", "520", "521"} {
+			for _, monthly := range []string{"-1", "0", "12", "240", "241"} {
+				a := &app{stderr: io.Discard, getenv: func(string) string { return "" }, now: func() time.Time { return clock }}
+				flags := a.flagSet("run")
+				settings, err := a.addRunSettings(flags)
+				if err != nil {
+					t.Fatal(err)
+				}
+				args := []string{"--to", t.TempDir(), "--keep-daily", daily, "--keep-weekly", weekly, "--keep-monthly", monthly}
+				if err := flags.Parse(args); err != nil {
+					t.Fatal(err)
+				}
+				cfg, err := settings.config(a)
+				if err != nil {
+					refused++
+					continue
+				}
+				accepted++
+				if err := cfg.Policy.Validate(); err != nil {
+					t.Errorf("%v was accepted, but the runner would refuse it: %v", args[2:], err)
+				}
+			}
+		}
+	}
+	if accepted == 0 || refused == 0 {
+		t.Fatalf("the table tested nothing: accepted %d, refused %d", accepted, refused)
 	}
 }
