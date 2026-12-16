@@ -320,9 +320,17 @@ func TestEveryCopyIsWholeWhileAnotherProcessKeepsWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer writer.Close() // registered first, so it runs last: after the writer goroutine has stopped
+
+	// stopWriter ends the writer goroutine and waits for it. It runs on every way out of the test,
+	// a t.Fatal included, and before writer.Close above: a goroutine left running when its database
+	// is closed fails every Begin, never looks at stop, and spins at full speed until the test
+	// binary exits. It can be called twice; the test also calls it before it reads commits.
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
+	var once sync.Once
+	stopWriter := func() { once.Do(func() { close(stop); wg.Wait() }) }
+	defer stopWriter()
 	var commits int
 	wg.Add(1)
 	go func() {
@@ -361,8 +369,7 @@ func TestEveryCopyIsWholeWhileAnotherProcessKeepsWriting(t *testing.T) {
 			t.Fatalf("a torn snapshot: pair_a=%d pair_b=%d", counts["pair_a"], counts["pair_b"])
 		}
 	}
-	close(stop)
-	wg.Wait()
+	stopWriter() // before commits is read: wg.Wait is what makes the goroutine's count safe to read
 	if made < 10 {
 		t.Fatalf("only %d of 15 backups were made while the writer ran (%d commits)", made, commits)
 	}

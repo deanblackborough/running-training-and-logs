@@ -565,6 +565,18 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   leaves the shell in `backup/`, and the next block says which folder it is for. Checked by running
   the page's own commands in order, in one shell, against scratch data. CI is unaffected (it runs
   from the root).
+* **Review fix, 2026-12-15: a test's writer goroutine is stopped on every way out of the test.**
+  `TestEveryCopyIsWholeWhileAnotherProcessKeepsWriting` only stopped its writer at the end. A
+  `t.Fatal` before that (a torn snapshot, or one inside `testutil.Counts`) ran `defer writer.Close()`
+  first, after which every `Begin` fails, and the loop's answer to a failed `Begin` is `continue`
+  without looking at `stop`: reproduced by forcing the check to fail, after which the process burned
+  1.00 of a core until the test binary exited (0.00 on the passing path). One idempotent
+  `stopWriter` (`sync.Once`: close `stop`, wait) is now deferred after `writer.Close()`, so it runs
+  before it, and the test calls it too before it reads `commits`. On the forced failure the process is
+  idle again (0.00 of a core), and taking the defer out brings the spin back. The other three
+  goroutines in the module (`signals_test.go`, `schedule_test.go`, `main.go`) were read and are
+  already stopped on every path. Test-only change. The reviewer's other claim, a race with
+  `t.TempDir()` cleanup, did not apply: a goroutine on a closed database touches no files.
 * **Known and left alone: two backups at once.** Two runs into one folder share one temporary name
   for `status.json` (and, if started in the same second, for the backup itself). The status race
   needs both to finish within milliseconds and only costs a warning that clears on the next run. Two
