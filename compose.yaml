@@ -4,6 +4,9 @@
 #   docker compose run --rm app runlog set-password   set the one password for the web app
 #   docker compose up -d                              serve the app at http://127.0.0.1:8000
 #   docker compose down                               stop it
+#   docker compose run --rm backup run                back up now (the backup service does it every day)
+#   docker compose run --rm backup status             is it backing up? (the container's health check)
+#   docker compose run --rm restore --from /backups --to /data    fill an empty data folder
 #
 # docs/getting-started.md has the whole setup, docs/backups.md the backups and docs/garmin-key.md
 # what to do when the Garmin key runs out. For an x86-64 NAS built from an Apple silicon Mac, see
@@ -39,14 +42,81 @@ services:
       # is set in .env (to a folder on another disk, a network share or a synced folder). It is
       # empty, which means off, when that is not set.
       RUNLOG_BACKUP_COPY_DIR: ${RUNLOG_BACKUP_COPY_HOST_DIR:+/backup-copy}
+      # Where the backup service keeps its backups. The app only reads them (the volume below is
+      # read-only): for the warning when backups stop, and for what Settings says. Take this line
+      # out and the app goes back to showing only its own backups.
+      RUNLOG_BACKUPS_DIR: /backups
     volumes:
       # The database and raw Garmin files live on this machine and survive rebuilds.
       - ./data:/data
       # The second backup folder. Without RUNLOG_BACKUP_COPY_HOST_DIR this is an empty folder
       # inside data/ that nothing writes to.
       - ${RUNLOG_BACKUP_COPY_HOST_DIR:-./data/backup-copy}:/backup-copy
+      # The backup service's folder, read-only: the app can see its backups and never change them.
+      - ${RUNLOG_BACKUP_HOST_DIR:-./backups}:/backups:ro
     ports:
       # 127.0.0.1 keeps the app reachable from this machine only. Never change this to
       # "8000:8000": that would expose your health data to everything on the network.
       - "127.0.0.1:8000:8000"
     restart: unless-stopped
+
+  # The backup service: its own image (backup/Dockerfile) and its own container, with no code or
+  # settings in common with the app, so a bug or a bad setting in one cannot stop the other.
+  # docs/backups.md says what it does and docs/backup-service-plan.md why. It is hardened more
+  # than the app: no network at all, the data folder read-only, and nothing writable but /backups
+  # and a small /tmp (the weekly restore check, and a crash-damaged database, are tried there).
+  backup:
+    build: ./backup
+    image: runlog-backup
+    command: ["schedule"]
+    # The same owner as the app. It must be able to write the backup folder, which Docker creates
+    # as root if it is missing (on Linux or a NAS), so make it first and own it: docs/backups.md.
+    user: "${RUNLOG_UID:-1000}:${RUNLOG_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # It needs no network, and with none, nothing in a backup has anywhere to go.
+    network_mode: none
+    init: true
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      # What time it backs up, from RUNLOG_BACKUP_SERVICE_TIME (06:30, or off). While the app still
+      # makes backups of its own, RUNLOG_BACKUP_TIME is the app's, so the two can be set apart.
+      # The service will use RUNLOG_BACKUP_TIME when the app's backups are removed.
+      RUNLOG_BACKUP_TIME: ${RUNLOG_BACKUP_SERVICE_TIME:-06:30}
+      # How many it keeps: daily, then the newest of each of the last weeks and months.
+      RUNLOG_BACKUP_KEEP: ${RUNLOG_BACKUP_KEEP:-14}
+      RUNLOG_BACKUP_KEEP_WEEKLY: ${RUNLOG_BACKUP_KEEP_WEEKLY:-8}
+      RUNLOG_BACKUP_KEEP_MONTHLY: ${RUNLOG_BACKUP_KEEP_MONTHLY:-12}
+    volumes:
+      # Read-only: this container can never change the database.
+      - ./data:/data:ro
+      # The backups, and a copy of data/raw/. Point RUNLOG_BACKUP_HOST_DIR at another disk, a network
+      # share or a synced folder, so a backup survives the disk the database is on. It is a folder
+      # on this machine's own disk until you do.
+      - ${RUNLOG_BACKUP_HOST_DIR:-./backups}:/backups
+
+  # Put a backup back. A one-off, not started by `docker compose up`:
+  #   docker compose run --rm restore --from /backups --to /data
+  # It only fills a data folder that has no database yet, and it needs no Python and no app.
+  restore:
+    profiles: ["tools"]
+    build: ./backup
+    image: runlog-backup
+    entrypoint: ["/runlog-backup", "restore"]
+    user: "${RUNLOG_UID:-1000}:${RUNLOG_GID:-1000}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    volumes:
+      # The one place the data folder is writable.
+      - ./data:/data
+      - ${RUNLOG_BACKUP_HOST_DIR:-./backups}:/backups:ro

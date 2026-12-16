@@ -4,7 +4,7 @@
 
 ```bash
 git pull
-docker compose run --rm app runlog backup
+docker compose run --rm backup run
 docker compose build
 docker compose run --rm app runlog init-db
 docker compose up -d --build
@@ -23,4 +23,6 @@ A change to `.env` only reaches the app when the container is made again: `docke
 
 On a Synology NAS that you build on, one command does all of this from your computer: see
 [Updating a NAS you build on](synology-nas.md#updating-a-nas-you-build-on). The backup in the list
-above is what lets you go back if a database change goes wrong: see [Backups](backups.md).
+above (the backup service's `run`, the same as its daily one) is what lets you go back if a database
+change goes wrong: see [Backups](backups.md). If it fails, stop there and fix it: `build` and
+`init-db` are the steps that change things.

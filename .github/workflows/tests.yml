@@ -1,8 +1,15 @@
 # Lint and test on every push to main and on every pull request.
 #
-# It does what docs/development.md says to do, from a clean checkout: install exactly what
-# uv.lock says, then ruff and pytest. Nothing here needs a secret. The tests use made-up data in a
-# temporary folder and never talk to Garmin, so no .env, API key or database is involved.
+# Two jobs, and the second waits for the first:
+#   backup   the Go backup program (backup/): format, vet, test, check for known vulnerabilities,
+#            and build the binary.
+#   test     the Python app: install exactly what uv.lock says, then ruff and pytest. pytest is
+#            given the binary from the first job, so the tests that check the app and the backup
+#            program agree on their shared files (tests/test_backup_contract.py) run here and are
+#            not skipped.
+# It does what docs/development.md says to do, from a clean checkout. Nothing here needs a secret.
+# The tests use made-up data in a temporary folder and never talk to Garmin, so no .env, API key or
+# database is involved.
 name: Tests
 
 on:
@@ -21,8 +28,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  backup:
+    name: Backup program
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backup
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Go version is the one backup/go.mod asks for, so CI and the Dockerfile cannot drift.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backup/go.mod
+          cache-dependency-path: backup/go.sum
+
+      - name: Formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt -w:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      # -race needs cgo, which the runner has. The program itself is built without it, below.
+      - name: Tests
+        run: go test -race -count=1 ./...
+
+      # Known vulnerabilities in the Go standard library or the modules it uses, from Go's own
+      # database. The version is pinned so the check cannot change under us; Dependabot or you
+      # raise it now and then.
+      - name: Known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      # Static, as in backup/Dockerfile: the same flags, so this is the binary the image holds.
+      - name: Build
+        run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/runlog-backup ./cmd/runlog-backup
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runlog-backup
+          path: backup/dist/runlog-backup
+          if-no-files-found: error
+          retention-days: 1 # only the next job needs it
+
   test:
     name: Lint and test
+    needs: backup
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -49,5 +108,15 @@ jobs:
       - name: Formatting
         run: uv run ruff format --check .
 
+      # The program the first job built. An artifact does not keep the executable bit.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runlog-backup
+          path: backup/dist
+
       - name: Tests
-        run: uv run pytest
+        run: |
+          chmod +x backup/dist/runlog-backup
+          uv run pytest
+        env:
+          RUNLOG_BACKUP_BIN: backup/dist/runlog-backup

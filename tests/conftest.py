@@ -22,6 +22,7 @@ def isolate_from_real_data(monkeypatch, tmp_path_factory):
         "GARMIN_PERSONAL_API_KEY",
         "GARMIN_KEY_EXPIRES",
         "RUNLOG_BACKUP_COPY_DIR",
+        "RUNLOG_BACKUPS_DIR",
         "RUNLOG_GARMIN_THROTTLE_SECONDS",
         "RUNLOG_ALLOWED_HOSTS",
         "RUNLOG_TRUSTED_ORIGINS",

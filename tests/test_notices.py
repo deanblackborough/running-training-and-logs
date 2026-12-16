@@ -563,3 +563,249 @@ def test_settings_says_when_the_daily_backup_is_off(conn, settings):
         in text
     )
     assert "shortly after it starts" not in text
+
+
+# ---------------------------------------------------------------- the backup service's backups
+
+
+def service_settings(settings, folder, **extra):
+    """Settings for the same data folder, reading the backup service's folder."""
+    return load_settings(
+        {"RUNLOG_DATA_DIR": str(settings.data_dir), "RUNLOG_BACKUPS_DIR": str(folder), **extra}
+    )
+
+
+def write_status(folder, **fields):
+    """A status.json like the one the service writes after a good run, with these changes."""
+    import json
+
+    folder.mkdir(parents=True, exist_ok=True)
+    status = {
+        "schema": 1,
+        "finished": f"{NOW - timedelta(hours=5):%Y-%m-%dT%H:%M:%SZ}",
+        "ok": True,
+        "backup": "runlog-x.db",
+        "rows": {"activities": 10},
+        "raw": {"copied": 0, "unchanged": 3, "failed": 0},
+        "warnings": [],
+        "problems": [],
+        **fields,
+    }
+    (folder / "status.json").write_text(json.dumps(status), encoding="utf-8")
+
+
+def service_folder(tmp_path, *, age=timedelta(hours=5), **status):
+    """A service folder with a backup made `age` ago and a status.json."""
+    folder = tmp_path / "backups"
+    make_backup(folder, age)
+    write_status(folder, **status)
+    return folder
+
+
+def test_a_service_folder_with_nothing_in_it_yet_shows_nothing(conn, settings, tmp_path):
+    for folder in (tmp_path / "not-there", tmp_path):
+        assert collect(service_settings(settings, folder), today=TODAY, now=NOW) == []
+
+
+def test_recent_backups_and_a_good_status_show_nothing(conn, settings, tmp_path):
+    found = collect(service_settings(settings, service_folder(tmp_path)), today=TODAY, now=NOW)
+    assert found == []
+
+
+def test_a_service_whose_newest_backup_is_over_two_days_old_is_a_warning(conn, settings, tmp_path):
+    folder = service_folder(tmp_path, age=timedelta(days=3, hours=2))
+    (notice,) = collect(service_settings(settings, folder), today=TODAY, now=NOW)
+    assert (notice.kind, notice.level) == ("backup", "warn")
+    assert notice.text.startswith("Your newest backup is 3 days ago (Thu 19 Nov, 10:00).")
+    assert "The backup service makes one every day" in notice.text
+    assert "docker compose logs backup" in notice.text
+    assert "runlog backup" not in notice.text  # that command is the app's own, not the service's
+
+
+def test_the_service_is_watched_even_when_the_apps_own_backup_is_off(conn, settings, tmp_path):
+    folder = service_folder(tmp_path, age=timedelta(days=5))
+    watched = service_settings(settings, folder, RUNLOG_BACKUP_TIME="off")
+    assert kinds(collect(watched, today=TODAY, now=NOW)) == ["backup"]
+
+
+def test_the_apps_own_backups_are_ignored_when_the_service_is_the_one_watched(
+    conn, settings, tmp_path
+):
+    make_backup(settings.backup_dir, timedelta(days=9))  # the app's own is old...
+    folder = service_folder(tmp_path)  # ...and the service's is fine
+    watched = service_settings(settings, folder, RUNLOG_BACKUP_COPY_DIR=str(tmp_path / "nowhere"))
+    assert collect(watched, today=TODAY, now=NOW) == []
+
+
+def test_without_the_services_folder_the_apps_own_backups_are_watched_as_before(
+    conn, settings, tmp_path
+):
+    make_backup(settings.backup_dir, timedelta(days=9))
+    assert settings.backups_dir is None
+    (notice,) = collect(settings, today=TODAY, now=NOW)
+    assert "runlog backup" in notice.text
+
+
+def test_a_failed_run_is_an_error_that_says_why_and_when(conn, settings, tmp_path):
+    folder = service_folder(
+        tmp_path,
+        ok=False,
+        problems=["There is no database at /data/runlog.db. Run `runlog init-db`."],
+    )
+    (notice,) = collect(service_settings(settings, folder), today=TODAY, now=NOW)
+    assert (notice.kind, notice.level) == ("backup", "error")
+    assert notice.text == (
+        "The last backup failed (Sun 22 Nov, 07:00): "
+        "There is no database at /data/runlog.db. Run `runlog init-db`."
+    )
+
+
+def test_a_failed_run_that_does_not_say_why_still_says_it_failed(conn, settings, tmp_path):
+    folder = service_folder(tmp_path, ok=False, problems=[])
+    (notice,) = collect(service_settings(settings, folder), today=TODAY, now=NOW)
+    assert notice.level == "error" and notice.text.endswith("it did not say why.")
+
+
+def test_the_services_own_warnings_are_shown_as_it_wrote_them(conn, settings, tmp_path):
+    shrank = "The data shrank since runlog-a.db: activities 879 → 12. Nothing was pruned."
+    folder = service_folder(tmp_path, warnings=[shrank])
+    (notice,) = collect(service_settings(settings, folder), today=TODAY, now=NOW)
+    assert (notice.kind, notice.level) == ("backup", "warn")
+    assert notice.text == f"The backup service says (Sun 22 Nov, 07:00): {shrank}"
+
+
+def test_a_lot_of_warnings_are_cut_off_and_say_how_many_more(conn, settings, tmp_path):
+    folder = service_folder(tmp_path, warnings=[f"warning {n}" for n in range(1, 8)])
+    found = collect(service_settings(settings, folder), today=TODAY, now=NOW)
+    assert [notice.text.rsplit(": ", 1)[-1] for notice in found[:3]] == [
+        "warning 1",
+        "warning 2",
+        "warning 3",
+    ]
+    assert len(found) == 4
+    assert found[3].text == "The backup service had 4 more to say: `docker compose logs backup`."
+
+
+def test_a_restore_check_that_failed_is_an_error(conn, settings, tmp_path):
+    folder = service_folder(
+        tmp_path,
+        verify={
+            "finished": f"{NOW - timedelta(hours=1):%Y-%m-%dT%H:%M:%SZ}",
+            "ok": False,
+            "backup": "runlog-x.db",
+            "problem": "runlog-x.db fails SQLite's integrity check",
+        },
+    )
+    (notice,) = collect(service_settings(settings, folder), today=TODAY, now=NOW)
+    assert (notice.kind, notice.level) == ("backup", "error")
+    assert notice.text.startswith("The backup service could not restore its newest backup")
+    assert "fails SQLite's integrity check" in notice.text
+    assert "docker compose run --rm backup verify" in notice.text
+
+
+def test_a_restore_check_that_passed_shows_nothing(conn, settings, tmp_path):
+    folder = service_folder(
+        tmp_path, verify={"finished": f"{NOW:%Y-%m-%dT%H:%M:%SZ}", "ok": True, "backup": "x"}
+    )
+    assert collect(service_settings(settings, folder), today=TODAY, now=NOW) == []
+
+
+def test_a_status_file_that_cannot_be_read_is_a_warning_and_not_a_crash(conn, settings, tmp_path):
+    folder = service_folder(tmp_path)
+    (folder / "status.json").write_text("{not json", encoding="utf-8")
+    (notice,) = collect(service_settings(settings, folder), today=TODAY, now=NOW)
+    assert (notice.kind, notice.level) == ("backup", "warn")
+    assert "status.json cannot be read" in notice.text and "not valid JSON" in notice.text
+
+
+def test_an_empty_status_file_says_nothing_it_cannot_know(conn, settings, tmp_path):
+    folder = service_folder(tmp_path)
+    (folder / "status.json").write_text("{}", encoding="utf-8")
+    assert collect(service_settings(settings, folder), today=TODAY, now=NOW) == []
+
+
+def test_a_service_folder_that_is_a_file_does_not_take_the_notices_down(conn, settings, tmp_path):
+    folder = tmp_path / "a-file"
+    folder.write_text("where the folder should be", encoding="utf-8")
+    assert collect(service_settings(settings, folder), today=TODAY, now=NOW) == []
+
+
+def test_a_failed_backup_comes_before_a_warning(conn, settings, tmp_path):
+    folder = service_folder(
+        tmp_path, ok=False, problems=["It broke."], warnings=["It also warned."]
+    )
+    found = collect(service_settings(settings, folder), today=TODAY, now=NOW)
+    assert [notice.level for notice in found] == ["error", "warn"]
+
+
+def test_the_service_text_is_shown_escaped_on_the_page(conn, settings, tmp_path):
+    folder = service_folder(tmp_path, warnings=["<script>alert(1)</script> & <b>bold</b>"])
+    page = client_for(service_settings(settings, folder)).get("/").text
+    assert "<script>alert(1)</script>" not in page and "<b>bold</b>" not in page
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &lt;b&gt;bold&lt;/b&gt;" in page
+
+
+# ---------------------------------------------------------------- Settings, with the service
+
+
+def test_settings_says_the_service_makes_the_backups_and_none_has_been_made_yet(
+    conn, settings, tmp_path
+):
+    text = backup_text(service_settings(settings, tmp_path / "backups"))
+    assert "Your backups are made by the backup service, a separate container" in text
+    assert "No backup has been made yet. The service makes the first one when it starts." in text
+    assert "It has not tried restoring a backup yet." in text
+    assert "RUNLOG_BACKUP_HOST_DIR" in text and "see docs/backups.md" in text
+
+
+def test_settings_no_longer_says_the_app_backs_up_when_the_service_does(conn, settings, tmp_path):
+    text = backup_text(service_settings(settings, tmp_path / "backups"))
+    assert "The app backs up your database by itself" not in text
+    assert "second folder" not in text
+    assert "runlog backup" not in text
+
+
+def test_settings_says_what_the_service_last_did(conn, settings, tmp_path):
+    folder = service_folder(
+        tmp_path,
+        verify={"finished": f"{NOW - timedelta(days=2):%Y-%m-%dT%H:%M:%SZ}", "ok": True},
+    )
+    make_backup(folder, timedelta(days=1, hours=5))
+    text = backup_text(service_settings(settings, folder))
+    assert "The newest backup was made " in text and "There are 2 in the backups folder." in text
+    assert "Its last run (" in text and ") went fine." in text
+    assert "The last check was " in text and "and it passed." in text
+    assert "No backup has been made yet" not in text
+    assert "has not tried restoring" not in text
+
+
+def test_settings_says_when_the_last_run_failed_or_warned_or_the_restore_check_failed(
+    conn, settings, tmp_path
+):
+    folder = service_folder(
+        tmp_path,
+        ok=False,
+        problems=["There is no database."],
+        warnings=["The data shrank: activities 879 → 12."],
+        verify={"ok": False, "problem": "it does not restore"},
+    )
+    text = backup_text(service_settings(settings, folder))
+    assert "failed: There is no database." in text
+    assert "It warned: The data shrank: activities 879 → 12." in text
+    assert "Its last check that it can restore its newest backup" in text
+    assert "failed: it does not restore" in text
+
+
+def test_settings_says_when_the_status_file_cannot_be_read(conn, settings, tmp_path):
+    folder = service_folder(tmp_path)
+    (folder / "status.json").write_text("[]", encoding="utf-8")
+    text = backup_text(service_settings(settings, folder))
+    assert "The service's status.json cannot be read (it is not a JSON object)" in text
+    assert "went fine" not in text
+
+
+def test_settings_shows_the_services_words_escaped(conn, settings, tmp_path):
+    folder = service_folder(tmp_path, warnings=["<img src=x onerror=alert(1)>"])
+    page = client_for(service_settings(settings, folder)).get("/settings").text
+    assert "<img src=x" not in page
+    assert "&lt;img src=x onerror=alert(1)&gt;" in page
