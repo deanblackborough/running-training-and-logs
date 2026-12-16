@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/deanblackborough/running-training-and-logs/backup/internal/fsx"
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/sqldb"
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/status"
 	"github.com/deanblackborough/running-training-and-logs/backup/internal/testutil"
@@ -36,7 +38,7 @@ func makeRaw(t *testing.T, root string) {
 
 func clearHooks(t *testing.T) {
 	t.Helper()
-	t.Cleanup(func() { beforeCheck = nil; integrityCheck = sqldb.Integrity })
+	t.Cleanup(func() { beforeCheck = nil; integrityCheck = sqldb.Integrity; publish = fsx.RenameNoReplace })
 }
 
 // ---------------------------------------------------------------- restoring
@@ -375,5 +377,27 @@ func TestADatabaseThatAppearsWhileTheRestoreIsRunningIsNotReplaced(t *testing.T)
 	}
 	if names := testutil.Names(t, dataDir); len(names) != 1 || names[0] != "runlog.db" {
 		t.Fatalf("something else was left behind (a temporary file, or raw files): %v", names)
+	}
+}
+
+// The last step makes a hard link, so a restore into a disk that cannot make one stops, says why and
+// what to do, and leaves the data folder as it found it.
+func TestARestoreOntoADiskThatCannotMakeLinksSaysSoAndLeavesNothingBehind(t *testing.T) {
+	clearHooks(t)
+	publish = func(part, target string) error {
+		return fmt.Errorf("%w: %v", fsx.ErrNoLinks, syscall.EPERM)
+	}
+	_, file := aBackup(t)
+	dataDir := t.TempDir()
+
+	_, err := Restore(file, dataDir, "")
+
+	for _, want := range []string{"could not write", "cannot make hard links", "operation not permitted", "move runlog.db into place"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want %q in: %v", want, err)
+		}
+	}
+	if names := testutil.Names(t, dataDir); len(names) != 0 {
+		t.Fatalf("something was left in the data folder: %v", names)
 	}
 }

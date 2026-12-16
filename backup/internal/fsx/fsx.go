@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // SyncFile flushes a file's contents to disk.
@@ -38,6 +39,9 @@ func SyncDir(dir string) {
 // that cannot make links does.
 var link = os.Link
 
+// ErrNoLinks is what RenameNoReplace reports on a disk that cannot make hard links.
+var ErrNoLinks = errors.New("this disk cannot make hard links")
+
 // RenameNoReplace gives the finished file `part` the name `target`, but only if nothing has that
 // name. If something does (a file, a folder, even a broken link) nothing is changed and the error
 // is one for which errors.Is(err, fs.ErrExist) is true. `part` is left where it is after a failure,
@@ -45,13 +49,14 @@ var link = os.Link
 //
 // A check followed by os.Rename is not enough, because os.Rename replaces what is at the target
 // without a word and something else can create the file between the two. Making a hard link fails
-// if the name is taken, and the file system decides that in a single step, so that is tried first.
-// The temporary name is then removed, leaving the file under its real name only.
+// if the name is taken, and the file system decides that in a single step, so that is what is
+// done. The temporary name is then removed, leaving the file under its real name only.
 //
-// Some disks and network shares cannot make links. There the target is looked at once more, as
-// close to the rename as it can be, and then renamed. That leaves a gap of microseconds and not
-// the seconds a copy takes, but not no gap. Any other failure to link goes the same way, because
-// the rename that follows then fails for the same reason and says so.
+// There is no fallback for a disk that cannot make links (FAT or exFAT, some network shares). Looking
+// once more and then renaming would leave a gap, short but real, in which a file that appeared would
+// be replaced without a word, which is the one thing the caller promises never to do. Such a disk is
+// refused with ErrNoLinks instead, and nothing is changed. The one place this is used puts a live
+// SQLite database on the disk, which needs a local disk in any case, and those can make links.
 func RenameNoReplace(part, target string) error {
 	err := link(part, target)
 	if err == nil {
@@ -61,14 +66,22 @@ func RenameNoReplace(part, target string) error {
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%s already exists: %w", target, fs.ErrExist)
 	}
-	exists, existsErr := Exists(target)
-	if existsErr != nil {
-		return existsErr
+	if cannotLink(err) {
+		reason := err
+		var linkErr *os.LinkError
+		if errors.As(err, &linkErr) {
+			reason = linkErr.Err
+		}
+		return fmt.Errorf("%w: %v", ErrNoLinks, reason)
 	}
-	if exists {
-		return fmt.Errorf("%s already exists: %w", target, fs.ErrExist)
-	}
-	return os.Rename(part, target)
+	return err
+}
+
+// cannotLink is true for the failures that mean the disk has no hard links, which differ by file
+// system and by system. Anything else (a permission problem, a missing file) is not the disk's fault.
+func cannotLink(err error) bool {
+	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EMLINK)
 }
 
 // PartName is the name a file is written under until it is whole.

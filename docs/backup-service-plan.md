@@ -519,9 +519,9 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   created in that gap (the app starting, `init-db`) would have been replaced and `restore` would
   have said "Restored" (reproduced with two real processes: exit 0, the other file gone). The last
   step is now `fsx.RenameNoReplace`: it makes a hard link, which fails if the name is taken and is
-  decided by the file system in one step, then removes the temporary name. On a disk or share that
-  cannot make links it looks at the target once more and renames, which narrows the gap to
-  microseconds and does not close it. Refusing says "a database appeared at ... so nothing was
+  decided by the file system in one step, then removes the temporary name. (A first version fell
+  back to "look once more, then rename" on a disk that cannot make links; that was removed, see the
+  next note.) Refusing says "a database appeared at ... so nothing was
   replaced and nothing was restored" and exits 1. The first check stays, to refuse early with the
   plainer message. `snapshot.Take` has the same check-then-rename shape and was left alone: its names
   are to the second, and two runs in the same second already collide on the temporary file and fail
@@ -591,7 +591,28 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   second, expecting the second run at 06:30 on the dot (six of those eight failed before the fix), and
   the "cannot record itself" guard at three fractions, with no status and with an old one, to show the
   narrowing did not weaken it. Three breakages (truncation undone, either half of the guard
-  disabled) are each caught.
+  disabled) are each caught. Checked with the real clock too, the old and new binaries side by side
+  on scratch data with the daily slot a minute and a half away: both backed up at once at start-up
+  (22:10:3x); the old one then logged "Next backup: 23:10" and skipped the 22:12 slot, the new one
+  logged "Next backup: 22:12" and made that backup on the dot.
+* **Review fix, 2026-12-16: `restore` has no rename fallback on a disk that cannot make hard links.**
+  The fallback (look at the target once more, then `os.Rename`) was the one path on which a database
+  that appeared in those microseconds would still be replaced without a word, with `restore` saying
+  "Restored". Asked whether it mattered on a Linux-only set-up, the answer was no: ext4, btrfs and xfs
+  (and APFS, and tmpfs, which the container's `/tmp` and so `verify` use) all make links, and a disk
+  that cannot (FAT or exFAT, some network shares) cannot hold the live SQLite database safely either.
+  So it was removed rather than patched. `fsx.RenameNoReplace` now only links; a link refused with
+  EPERM, ENOTSUP, EOPNOTSUPP, ENOSYS or EMLINK returns `fsx.ErrNoLinks` with the system's reason,
+  other failures (a permission problem, say) are passed on as they are, and `restore` says "could not
+  write ...: this disk cannot make hard links: ... Restore into a folder on a disk that can make them,
+  then move runlog.db into place". Nothing is changed and no temporary file is left. Checked on a real
+  exFAT disk image (plain `ln` says "Operation not supported"): exit 1, the message above, the data
+  folder empty; and the same restore onto APFS works. Tests: every refusing errno with the name free
+  and taken, another failure passed on, and `restore` with a stand-in for the publish step (new hook
+  `restore.publish`); five breakages of this are each caught. `docs/backups.md` says it too. Backups
+  are not affected: they use a plain rename into the backup folder, which can be a share. The reviewer's
+  premise that the plan lists link-less disks as supported was not in the plan, and in the race it
+  described `restore` returns success, so the "nothing was replaced" message is not printed.
 * **Known and left alone: two backups at once.** Two runs into one folder share one temporary name
   for `status.json` (and, if started in the same second, for the backup itself). The status race
   needs both to finish within milliseconds and only costs a warning that clears on the next run. Two

@@ -212,55 +212,65 @@ func TestRenameNoReplaceNeverReplacesAnythingThatIsThere(t *testing.T) {
 	}
 }
 
-// Some disks and shares cannot make links. The name is then given by a rename, after one more look,
-// and the answers are the same.
-func TestRenameNoReplaceOnADiskThatCannotMakeLinks(t *testing.T) {
+// A disk that cannot make links (FAT or exFAT, some network shares) is refused, with an error of its
+// own, and nothing is changed: there is no rename to fall back on, because a check followed by a
+// rename leaves a gap in which a file that appeared would be replaced without a word.
+func TestRenameNoReplaceOnADiskThatCannotMakeLinksRefusesAndChangesNothing(t *testing.T) {
+	old := link
+	t.Cleanup(func() { link = old })
+
+	for name, errno := range map[string]syscall.Errno{
+		"not permitted": syscall.EPERM, "not supported": syscall.ENOTSUP, "operation not supported": syscall.EOPNOTSUPP,
+		"no such call": syscall.ENOSYS, "too many links": syscall.EMLINK,
+	} {
+		link = func(oldname, newname string) error {
+			return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: errno}
+		}
+		for taken, setup := range map[string]func(target string){
+			"the name is free":  func(string) {},
+			"the name is taken": func(target string) { os.WriteFile(target, []byte("theirs"), 0o600) },
+		} {
+			t.Run(name+", "+taken, func(t *testing.T) {
+				part, target := aPartAndATarget(t)
+				setup(target)
+				err := RenameNoReplace(part, target)
+				if !errors.Is(err, ErrNoLinks) || errors.Is(err, fs.ErrExist) {
+					t.Fatalf("err = %v, want ErrNoLinks", err)
+				}
+				if !strings.Contains(err.Error(), errno.Error()) {
+					t.Errorf("the reason (%v) is missing from: %v", errno, err)
+				}
+				if got, _ := os.ReadFile(part); string(got) != "the restored database" {
+					t.Fatalf("the temporary file was changed or lost: %q", got)
+				}
+				got, readErr := os.ReadFile(target)
+				switch {
+				case taken == "the name is free" && readErr == nil:
+					t.Fatalf("the name was given anyway: %q", got)
+				case taken == "the name is taken" && string(got) != "theirs":
+					t.Fatalf("what was there was replaced: %q", got)
+				}
+			})
+		}
+	}
+}
+
+// Only the failures that mean "no links here" get that error. The rest (a permission problem, say)
+// are passed on as they are, so they are not blamed on the disk.
+func TestRenameNoReplacePassesOtherLinkFailuresOn(t *testing.T) {
 	old := link
 	t.Cleanup(func() { link = old })
 	link = func(oldname, newname string) error {
-		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.EPERM}
+		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: syscall.EACCES}
 	}
-
-	t.Run("a free name is given", func(t *testing.T) {
-		part, target := aPartAndATarget(t)
-		if err := RenameNoReplace(part, target); err != nil {
-			t.Fatal(err)
-		}
-		if got, _ := os.ReadFile(target); string(got) != "the restored database" {
-			t.Fatalf("target holds %q", got)
-		}
-		if got := names(t, filepath.Dir(target)); len(got) != 1 || got[0] != "runlog.db" {
-			t.Fatalf("the temporary name was left behind: %v", got)
-		}
-	})
-
-	t.Run("a name that is taken is still not replaced", func(t *testing.T) {
-		part, target := aPartAndATarget(t)
-		os.WriteFile(target, []byte("theirs"), 0o600)
-		err := RenameNoReplace(part, target)
-		if !errors.Is(err, fs.ErrExist) {
-			t.Fatalf("err = %v", err)
-		}
-		if got, _ := os.ReadFile(target); string(got) != "theirs" {
-			t.Fatalf("what was there was replaced: %q", got)
-		}
-	})
-
-	t.Run("a name that cannot even be looked for is refused with the reason", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("running as root, which ignores file permissions")
-		}
-		part, target := aPartAndATarget(t)
-		dir := filepath.Dir(target)
-		if err := os.Chmod(dir, 0o200); err != nil { // can write, cannot search
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { os.Chmod(dir, 0o700) })
-		err := RenameNoReplace(part, target)
-		if err == nil || !strings.Contains(err.Error(), "could not check whether") {
-			t.Fatalf("err = %v", err)
-		}
-	})
+	part, target := aPartAndATarget(t)
+	err := RenameNoReplace(part, target)
+	if err == nil || errors.Is(err, ErrNoLinks) || errors.Is(err, fs.ErrExist) || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, statErr := os.Stat(target); statErr == nil {
+		t.Fatal("the name was given anyway")
+	}
 }
 
 func TestRenameNoReplaceWithATemporaryFileThatIsNotThereIsAnError(t *testing.T) {

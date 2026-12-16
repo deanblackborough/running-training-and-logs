@@ -2,8 +2,9 @@
 //
 // Restore only ever fills a data folder that has no database yet, so it can never replace a working
 // one with an older copy. That is checked first, to refuse early and say why, and again by the last
-// step, which gives the restored file its name only if nothing has it: a database can appear while
-// a large restore is running (the app starting, init-db), and the first check would be out of date.
+// step, which gives the restored file its name only if nothing has it (by making a hard link, so the
+// disk has to be one that can): a database can appear while a large restore is running (the app
+// starting, init-db), and the first check would be out of date.
 // The backup is checked before anything is written and the restored database after, and nothing
 // half-written is left behind. It needs this program and the files: not the app, not Python.
 package restore
@@ -28,10 +29,12 @@ import (
 const DatabaseName = "runlog.db"
 
 // Test hooks. beforeCheck runs on the restored copy before it is checked; integrityCheck is
-// SQLite's check, which a test can replace to get the answer a damaged file gives.
+// SQLite's check, which a test can replace to get the answer a damaged file gives; publish gives the
+// finished file its name, which a test can replace to get the answer a disk without links gives.
 var (
 	beforeCheck    func(part string)
 	integrityCheck = sqldb.Integrity
+	publish        = fsx.RenameNoReplace
 )
 
 // Found is a backup to restore and the raw folder that goes with it.
@@ -130,7 +133,12 @@ func Restore(backup, dataDir, rawFrom string) (*Restored, error) {
 	if err := fsx.SyncFile(part); err != nil {
 		return nil, fmt.Errorf("could not write %s: %w", target, err)
 	}
-	if err := fsx.RenameNoReplace(part, target); err != nil {
+	if err := publish(part, target); err != nil {
+		if errors.Is(err, fsx.ErrNoLinks) {
+			return nil, fmt.Errorf("could not write %s: %w. Restore finishes by making a hard link, which is how "+
+				"it makes sure it never replaces a database that appears while it is running. Restore into a "+
+				"folder on a disk that can make them, then move runlog.db into place", target, err)
+		}
 		if errors.Is(err, fs.ErrExist) {
 			return nil, fmt.Errorf("a database appeared at %s while the backup was being restored, so nothing was "+
 				"replaced and nothing was restored. Stop the app, move that file aside if it is not wanted, and "+

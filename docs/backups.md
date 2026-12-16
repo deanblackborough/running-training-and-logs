@@ -106,6 +106,12 @@ broken, stop the app (`docker compose down`) and move `data/runlog.db` aside fir
 With no Docker at all, build the program (`backup/README.md` has the commands, and it needs only
 Go) and run `./runlog-backup restore --from /path/to/backups --to ./data`.
 
+`restore` finishes by making a hard link, which is how it makes sure it can never replace a database
+that appears while it is running (the app starting, say). Every normal Linux or Mac disk can make
+one. A FAT or exFAT USB stick or a network share can't, and `restore` then stops, says so and changes
+nothing: restore into a folder on a disk that can, and move `runlog.db` into place. A database
+shouldn't live on those disks anyway.
+
 If only `data/raw/` is lost, `runlog backfill` fetches it from Garmin again.
 
 ## Settings
