@@ -546,6 +546,17 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   walks 90 combinations around every limit and checks that anything `main.go` accepts passes
   `Validate`, so the two cannot drift. Tests: a table of six dangerous policies run against two
   destinations each, and `prune` called directly. Six breakages of the fix are each caught.
+* **Review fix, 2026-12-15: the docs said `docker compose up -d backup` where the app had to be made
+  again too.** The app and the service both mount `RUNLOG_BACKUP_HOST_DIR` (the app read-only, to
+  show the backups), and a running container keeps the mounts and environment it started with.
+  Checked in a scratch Compose project with two services sharing a folder variable: after the
+  variable changed, `up -d backup` recreated only the backup service and the app kept reading the
+  old folder (Settings would show old backups, then warn they are stale after 48 hours); `up -d app
+  backup` and plain `up -d` both fixed it, and plain `up -d` on an unchanged project restarted
+  nothing. `docs/backups.md` (the first start, and changing the folder) and `backup/README.md` now
+  say plain `docker compose up -d` and why. The first-start line had the same fault: on an existing
+  install the app's own config changed too (the `/backups` mount and `RUNLOG_BACKUPS_DIR`). The
+  deploy scripts and every other doc already used plain `up -d`.
 * **Known and left alone: two backups at once.** Two runs into one folder share one temporary name
   for `status.json` (and, if started in the same second, for the backup itself). The status race
   needs both to finish within milliseconds and only costs a warning that clears on the next run. Two

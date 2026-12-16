@@ -39,7 +39,8 @@ Exit codes: 0 fine, 1 failed, 2 wrong options or settings, 3 a backup was made b
 the project folder:
 
 ```bash
-docker compose up -d backup          # builds it, and backs up straight away
+docker compose up -d                 # builds it, and backs up straight away. Not `up -d backup`: the
+                                     # app mounts the same folder, so it has to be made again too
 docker compose logs backup
 docker build --platform linux/amd64 backup    # an x86-64 image from an Apple silicon Mac: the Go
                                               # compile is native, so no emulation and about 10 s

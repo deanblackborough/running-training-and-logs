@@ -39,23 +39,28 @@ backups carry on. [The plan](backup-service-plan.md) says why it is built this w
 ## Starting it
 
 ```bash
-docker compose up -d backup
+docker compose up -d
 docker compose logs backup
 ```
 
-(`docker compose up -d` starts it with the app.) It makes its first backup straight away, and the
-log says what it did. By default the backups go in **`backups/`**, beside `data/`. That is the same
-disk as the database, which does not survive that disk failing, so put them somewhere else: a folder
-on another disk, a network share, or a folder a cloud service keeps in sync. In `.env`:
+That is `up -d` for the whole project and not `up -d backup`, on purpose: the app has the backup
+folder too (read-only, to show you the backups) and is told where it is, and a container that is
+already running keeps the setup it started with. `up -d` makes again only the containers whose
+settings changed, and leaves the rest running. The service makes its first backup straight away, and
+the log says what it did. By default the backups go in **`backups/`**, beside `data/`. That is the
+same disk as the database, which does not survive that disk failing, so put them somewhere else: a
+folder on another disk, a network share, or a folder a cloud service keeps in sync. In `.env`:
 
 ```
 RUNLOG_BACKUP_HOST_DIR=/Volumes/NAS/runlog-backups
 ```
 
-then `docker compose up -d backup`. The folder has to exist, and Docker has to be allowed to use it
-(if it can't see it, add it in Docker Desktop under Settings, Resources, File sharing). On Linux or a
-NAS, make it first and give it to the same owner as `data/` (`RUNLOG_UID`), because Docker makes a
-missing one as root and the backup can't write to that:
+then `docker compose up -d`, which makes the backup service **and the app** again. Both have that
+folder mounted, so `up -d backup` alone would leave the app reading the old one: Settings would show
+old backups and, after two days, warn that they are stale. The folder has to exist, and Docker has
+to be allowed to use it (if it can't see it, add it in Docker Desktop under Settings, Resources,
+File sharing). On Linux or a NAS, make it first and give it to the same owner as `data/`
+(`RUNLOG_UID`), because Docker makes a missing one as root and the backup can't write to that:
 
 ```bash
 mkdir -m 700 backups
