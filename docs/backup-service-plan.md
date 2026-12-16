@@ -577,6 +577,21 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   goroutines in the module (`signals_test.go`, `schedule_test.go`, `main.go`) were read and are
   already stopped on every path. Test-only change. The reviewer's other claim, a race with
   `t.TempDir()` cleanup, did not apply: a goroutine on a closed database touches no files.
+* **Review fix, 2026-12-15: `schedule` compares the recorded time with its own at whole-second
+  precision.** The loop remembers when it started a run (`lastRun`, the clock's reading, with
+  fractions of a second) and treats a destination whose `status.json` is older than that as "that
+  run left no record", which then waits `RetryAfterFailure` (an hour) before a repeat. But
+  `status.Write` truncates `Finished` to whole seconds, so a run that did record itself looked
+  unrecorded in all but the one case in a thousand where it started exactly on a second. For a daily
+  slot the harm is small: the hour's wait only matters when the next slot is less than an hour away,
+  as after a catch-up at start-up or a failure shortly before the slot, where it pushed a 06:30 run
+  to 06:45 and broke the rule that a failure is retried "not later than the next slot". The comparison
+  now uses `lastRun.Truncate(time.Second)`. Tests (the old ones all start on a whole second, where
+  truncating changes nothing): the first run fails or works, started 0, 1, 300 and 999 ms into a
+  second, expecting the second run at 06:30 on the dot (six of those eight failed before the fix), and
+  the "cannot record itself" guard at three fractions, with no status and with an old one, to show the
+  narrowing did not weaken it. Three breakages (truncation undone, either half of the guard
+  disabled) are each caught.
 * **Known and left alone: two backups at once.** Two runs into one folder share one temporary name
   for `status.json` (and, if started in the same second, for the backup itself). The status race
   needs both to finish within milliseconds and only costs a warning that clears on the next run. Two

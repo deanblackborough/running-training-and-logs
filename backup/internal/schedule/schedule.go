@@ -155,15 +155,22 @@ func Loop(ctx context.Context, c Config) {
 // destination (its status.json could not be written, say) is not repeated for RetryAfterFailure,
 // whatever the files say, so that a destination that cannot be written does not make this run
 // again and again.
+//
+// A record is looked for at whole-second precision. status.json keeps whole seconds (status.Write
+// truncates them) and the clock does not, so the time a run recorded is up to a second earlier
+// than lastRun, which is the clock's reading when the loop started it. Compared as they are, most
+// runs that did record themselves would look as if they had not, and a healthy destination would
+// wait out the hour: pushing back a slot that is less than an hour away.
 func (c Config) due(now, lastRun time.Time) time.Time {
 	var earliest time.Time
+	lastRunSecond := lastRun.Truncate(time.Second)
 	for _, dest := range c.Dests {
 		var st *status.Status
 		if read, err := status.Read(dest); err == nil {
 			st = &read
 		}
 		d := Due(now, c.At, st)
-		if !lastRun.IsZero() && (st == nil || st.Finished.Before(lastRun)) {
+		if !lastRun.IsZero() && (st == nil || st.Finished.Before(lastRunSecond)) {
 			d = laterOf(d, lastRun.Add(RetryAfterFailure))
 		}
 		if earliest.IsZero() || d.Before(earliest) {

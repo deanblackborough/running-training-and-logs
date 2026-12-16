@@ -295,6 +295,55 @@ func TestARunThatCannotRecordItselfIsNotRepeatedMoreThanOncePerHour(t *testing.T
 	}
 }
 
+// status.json keeps whole seconds and the loop's clock does not, so the time a run recorded can be
+// up to a second earlier than the time the loop started it. A run that did record itself must not
+// look as if it had not, or the one-hour wait for runs that leave no record is applied to a
+// healthy destination, and the next slot is pushed back when it is less than an hour away. The
+// other tests start on a whole second, where this makes no difference.
+func TestARunThatRecordedItselfIsRecognisedWhateverPartOfASecondItStartedAt(t *testing.T) {
+	for _, offset := range []time.Duration{0, time.Millisecond, 300 * time.Millisecond, 999 * time.Millisecond} {
+		for name, firstRunOK := range map[string]bool{"the first run fails": false, "the first run works": true} {
+			t.Run(fmt.Sprintf("%s, started %v into the second", name, offset), func(t *testing.T) {
+				h := newHarness(t, day(15, 5, 45).Add(offset)) // never run, so it runs at once
+				h.runOK = func(n int) bool { return n > 1 || firstRunOK }
+				h.stopAfterRuns(2)
+				h.loop()
+				if len(h.runs) != 2 || !h.runs[1].Equal(day(15, 6, 30)) {
+					t.Fatalf("runs: %s, want the second at 06:30 on the dot (the slot is 45 minutes away, "+
+						"and a failure is retried at the slot when that is sooner than an hour)", times(h.runs))
+				}
+			})
+		}
+	}
+}
+
+// The check that the narrowing above must not weaken: a run that leaves no record is still not
+// repeated for an hour, whether the destination has no status at all or only an old one, and
+// whatever part of a second the run started at.
+func TestARunThatCannotRecordItselfIsStillWaitedOutWhateverPartOfASecondItStartedAt(t *testing.T) {
+	for _, offset := range []time.Duration{0, 300 * time.Millisecond, 999 * time.Millisecond} {
+		for name, oldStatus := range map[string]bool{"no status": false, "an old status": true} {
+			t.Run(fmt.Sprintf("%s, started %v into the second", name, offset), func(t *testing.T) {
+				h := newHarness(t, day(15, 6, 30).Add(offset))
+				if oldStatus {
+					h.seedStatus(day(14, 6, 31), true) // yesterday's: missed this morning's slot, so it runs now
+				}
+				h.writes = false
+				h.stopAfterRuns(4)
+				h.loop()
+				if len(h.runs) < 4 {
+					t.Fatalf("runs: %s", times(h.runs))
+				}
+				for i := 1; i < len(h.runs); i++ {
+					if gap := h.runs[i].Sub(h.runs[i-1]); gap < RetryAfterFailure {
+						t.Fatalf("runs %d and %d were only %v apart: %s", i, i+1, gap, times(h.runs))
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestABackupMadeByHandCountsAndTheScheduledOneIsSkipped(t *testing.T) {
 	h := newHarness(t, day(15, 7, 0))
 	h.seedStatus(day(15, 6, 31), true)
