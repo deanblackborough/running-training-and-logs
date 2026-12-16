@@ -557,6 +557,14 @@ only the NAS can do: the shared folder, the first deploy, a week, Hyper Backup.
   say plain `docker compose up -d` and why. The first-start line had the same fault: on an existing
   install the app's own config changed too (the `/backups` mount and `RUNLOG_BACKUPS_DIR`). The
   deploy scripts and every other doc already used plain `up -d`.
+* **Review fix, 2026-12-15: the README's contract-test command assumed the wrong folder.** The page's
+  first block ends with the shell inside `backup/`, but the pytest command after it uses paths from
+  the repository root, so a reader going down the page got `file or directory not found:
+  tests/test_backup_contract.py` (exit 4); the examples after it need `backup/` again. The command
+  is now `(cd .. && RUNLOG_BACKUP_BIN=backup/dist/runlog-backup uv run pytest ...)`, a subshell that
+  leaves the shell in `backup/`, and the next block says which folder it is for. Checked by running
+  the page's own commands in order, in one shell, against scratch data. CI is unaffected (it runs
+  from the root).
 * **Known and left alone: two backups at once.** Two runs into one folder share one temporary name
   for `status.json` (and, if started in the same second, for the backup itself). The status race
   needs both to finish within milliseconds and only costs a warning that clears on the next run. Two
