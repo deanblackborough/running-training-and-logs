@@ -11,11 +11,10 @@ Four things are worth interrupting a page for:
     example the computer was off, or the app wasn't running). A daily sync plus a day and a half
     of slack means this only appears when something has really stopped.
 
-  * **backup**: the newest backup is over two days old although one is meant to be made every
-    day, or the second folder (a disk or share) is no longer getting them. A backup that quietly
-    stopped would only be found out on the day it was needed. With RUNLOG_BACKUPS_DIR set, the
-    backups are the backup service's, and this reads what it says about them instead: that its last
-    run failed, or the data shrank, or it could not restore its newest backup.
+  * **backup**: the backup service (a separate program, backup/) has stopped or is in trouble:
+    its newest backup is over two days old, its last run failed, the data shrank, or it could not
+    restore its newest backup. A backup that quietly stopped would only be found out on the day it
+    was needed. This needs RUNLOG_BACKUPS_DIR, the service's folder (compose.yaml sets it).
 
 Nothing here changes anything. It reads `sync_runs` and the settings, and never raises: a page
 must still show when the notices can't be worked out.
@@ -28,7 +27,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from runlog import backup
+from runlog import backup_status
 from runlog.config import Settings
 from runlog.db import connect, read_status
 from runlog.formatting import format_date, format_when
@@ -141,42 +140,10 @@ def _stamp(moment: datetime) -> str:
 
 
 def backup_notices(settings: Settings, now: datetime) -> list[Notice]:
-    """The warnings about backups. Nothing for an install with no backup yet or with them off."""
-    if settings.backups_dir is not None:
-        return service_notices(settings.backups_dir, now)
-    if settings.backup_time is None:
+    """The warnings about backups. Nothing when the app has not been told where they are."""
+    if settings.backups_dir is None:
         return []
-    newest = backup.latest_backup_time(settings.backup_dir)
-    if newest is None:
-        return []  # nothing made yet: Settings says so, and the app makes the first one soon
-    found = []
-    if now - newest > BACKUP_STALE_AFTER:
-        found.append(
-            Notice(
-                BACKUP,
-                "warn",
-                f"Your newest backup is {_ago(now - newest)} ({format_when(_stamp(newest))}). "
-                f"The app makes one every day at {settings.backup_time:%H:%M} while it is "
-                "running: check that it is, or run `runlog backup` to make one now.",
-            )
-        )
-    if settings.backup_copy_dir is not None:
-        copied = backup.latest_backup_time(settings.backup_copy_dir)
-        if copied is None or now - copied > BACKUP_STALE_AFTER:
-            state = (
-                "there is none there yet"
-                if copied is None
-                else f"the newest is {_ago(now - copied)}"
-            )
-            found.append(
-                Notice(
-                    BACKUP,
-                    "warn",
-                    f"Your backups are not reaching the second folder: {state}. Is the disk or "
-                    "share it is on connected?",
-                )
-            )
-    return found
+    return service_notices(settings.backups_dir, now)
 
 
 def service_notices(folder: Path, now: datetime) -> list[Notice]:
@@ -187,7 +154,7 @@ def service_notices(folder: Path, now: datetime) -> list[Notice]:
     The service's own words are used as they are written, because it knows what went wrong.
     """
     found: list[Notice] = []
-    newest = backup.latest_backup_time(folder)
+    newest = backup_status.latest_backup_time(folder)
     if newest is not None and now - newest > BACKUP_STALE_AFTER:
         found.append(
             Notice(
@@ -198,7 +165,7 @@ def service_notices(folder: Path, now: datetime) -> list[Notice]:
                 "(`docker compose ps`, then `docker compose logs backup`).",
             )
         )
-    status = backup.read_status(folder)
+    status = backup_status.read_status(folder)
     if status is None:
         return found
     if not status.readable:
@@ -206,7 +173,7 @@ def service_notices(folder: Path, now: datetime) -> list[Notice]:
             Notice(
                 BACKUP,
                 "warn",
-                f"The backup service's {backup.STATUS_FILE} cannot be read "
+                f"The backup service's {backup_status.STATUS_FILE} cannot be read "
                 f"({status.why_unreadable}), so what it says about the last backup is not shown.",
             )
         )

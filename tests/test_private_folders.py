@@ -5,7 +5,6 @@ import stat
 
 import pytest
 
-from runlog.backup import backup_database, restore_database
 from runlog.cli import data_dir_problem
 from runlog.db import connect
 
@@ -34,17 +33,6 @@ def test_the_start_up_check_makes_a_missing_data_folder_private(tmp_path):
     folder = tmp_path / "data"
     assert data_dir_problem(folder) is None
     assert mode_of(folder) == 0o700
-
-
-def test_a_backup_folder_the_app_makes_is_private(conn, settings, tmp_path):
-    backup_database(settings.db_path, tmp_path / "elsewhere" / "backups")
-    assert mode_of(tmp_path / "elsewhere" / "backups") == 0o700
-
-
-def test_a_restored_data_folder_is_private(conn, settings, tmp_path):
-    saved = backup_database(settings.db_path, tmp_path / "backups")
-    restore_database(saved, tmp_path / "new-computer" / "data")
-    assert mode_of(tmp_path / "new-computer" / "data") == 0o700
 
 
 def test_a_folder_that_already_exists_is_never_changed(tmp_path):

@@ -16,7 +16,8 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from conftest import add_activity
-from runlog import auth_store, backup
+from go_program import back_up, needs_program, restore
+from runlog import auth_store
 from runlog.cli import main
 from runlog.config import load_settings
 from runlog.db import connect, migrate
@@ -647,11 +648,12 @@ def test_the_password_check_reads_the_database_read_only(settings, conn):
     assert not gone.parent.exists()
 
 
+@needs_program
 def test_a_backup_carries_the_login_and_a_restore_brings_it_back(settings, conn, tmp_path):
     auth_store.set_password(conn, PASSWORD)
-    saved = backup.backup_database(settings.db_path, tmp_path / "backups")
+    back_up(settings.data_dir, tmp_path / "backups")
     fresh = tmp_path / "fresh"
-    backup.restore_database(saved, fresh)
+    restore(tmp_path / "backups", fresh)
     restored = auth_store.read_credentials(fresh / "runlog.db")
     assert restored == auth_store.read_credentials(settings.db_path)
     assert auth.check_password(PASSWORD, restored.password_hash)

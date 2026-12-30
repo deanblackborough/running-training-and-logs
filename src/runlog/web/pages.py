@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.templating import Jinja2Templates
 
 from runlog import (
-    backup,
+    backup_status,
     charts,
     dashboard,
     diary,
@@ -879,9 +879,13 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
     def when(moment: datetime | None) -> str | None:
         return format_when(moment.strftime("%Y-%m-%dT%H:%M:%SZ")) if moment else None
 
-    def service_summary(folder: Path) -> dict[str, Any]:
-        """What the backup service has written in its folder, for the Settings page."""
-        status = backup.read_status(folder)
+    def backup_summary() -> dict[str, Any] | None:
+        """What the backup service has written in its folder, shown read-only on the Settings
+        page, or None when the app has not been told where that folder is (RUNLOG_BACKUPS_DIR)."""
+        folder = settings.backups_dir
+        if folder is None:
+            return None
+        status = backup_status.read_status(folder)
         run = check = unreadable = None
         if status is not None and not status.readable:
             unreadable = status.why_unreadable
@@ -899,29 +903,11 @@ def register_pages(app: FastAPI, settings: Settings) -> None:
                     "problem": status.verify.problem,
                 }
         return {
-            "newest": when(backup.latest_backup_time(folder)),
-            "count": len(backup.list_backups(folder)),
+            "newest": when(backup_status.latest_backup_time(folder)),
+            "count": len(backup_status.list_backups(folder)),
             "run": run,
             "check": check,
             "unreadable": unreadable,
-        }
-
-    def backup_summary() -> dict[str, Any]:
-        """What the app knows about backups, shown read-only on the Settings page. With
-        RUNLOG_BACKUPS_DIR set they are the backup service's, and that is all it shows."""
-        if settings.backups_dir is not None:
-            return {"service": service_summary(settings.backups_dir)}
-        made = backup.latest_backup_time(settings.backup_dir)
-        second = settings.backup_copy_dir
-        copied = backup.latest_backup_time(second) if second else None
-        return {
-            "service": None,
-            "daily_at": settings.backup_time.strftime("%H:%M") if settings.backup_time else None,
-            "keep": settings.backup_keep,
-            "newest": when(made),
-            "count": len(backup.list_backups(settings.backup_dir)),
-            "copy_set": second is not None,
-            "copy_newest": when(copied),
         }
 
     def settings_context(conn: sqlite3.Connection, **extra: Any) -> dict[str, Any]:

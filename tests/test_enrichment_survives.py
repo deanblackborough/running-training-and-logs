@@ -5,6 +5,9 @@ again (D1, D5). Each piece has its own test elsewhere (a sync, a backfill and a 
 enrichments alone). These tests do it the way a life goes: sync, write notes, let Garmin change
 and drop things, sync and backfill and parse again, lose the disk, restore. At every step what the
 runner wrote must be exactly what they wrote, down to the saved-at times.
+
+The tests about losing the disk use the real backup program, so they are skipped without it (see
+go_program.py).
 """
 
 from contextlib import closing
@@ -13,7 +16,8 @@ from datetime import date, timedelta
 import pytest
 
 from fit_factory import lap, make_fit_zip
-from runlog import backup, plan, profile, shoes
+from go_program import back_up, needs_program, restore
+from runlog import plan, profile, shoes
 from runlog.cli import main
 from runlog.config import load_settings
 from runlog.db import connect
@@ -211,46 +215,36 @@ def test_the_notes_are_never_in_the_way_of_a_new_sync_when_a_type_has_been_retir
 # ---------------------------------------------------------------- losing the disk
 
 
-def make_backup_and_lose_everything(keyed, tmp_path, monkeypatch):
-    """Back up to a second folder, then return the settings of an empty new home."""
-    second = tmp_path / "second"
-    monkeypatch.setenv("RUNLOG_BACKUP_COPY_DIR", str(second))
-    settings = load_settings(
-        {
-            "RUNLOG_DATA_DIR": str(keyed.data_dir),
-            "RUNLOG_BACKUP_COPY_DIR": str(second),
-            "GARMIN_PERSONAL_API_KEY": "made-up-key",
-        }
-    )
-    assert backup.run_backup(settings).ok
-    return second, load_settings(
+def make_backup_and_lose_everything(keyed, tmp_path):
+    """Back up with the backup program, then return where to and the settings of an empty new home."""
+    backups = tmp_path / "backups"
+    back_up(keyed.data_dir, backups)
+    return backups, load_settings(
         {"RUNLOG_DATA_DIR": str(tmp_path / "new-home"), "GARMIN_PERSONAL_API_KEY": "made-up-key"}
     )
 
 
-def test_a_restore_brings_back_every_note_and_every_run(
-    conn, keyed, source, lived_in, tmp_path, monkeypatch
-):
+@needs_program
+def test_a_restore_brings_back_every_note_and_every_run(conn, keyed, source, lived_in, tmp_path):
     original = {**garmin_tables(conn), **mine(conn)}
-    second, new_home = make_backup_and_lose_everything(keyed, tmp_path, monkeypatch)
-    monkeypatch.setenv("RUNLOG_DATA_DIR", str(new_home.data_dir))
-    assert main(["restore", "--from", str(second)]) == 0
+    backups, new_home = make_backup_and_lose_everything(keyed, tmp_path)
+    restore(backups, new_home.data_dir)
     with closing(connect(new_home.db_path)) as restored:
         assert {**garmin_tables(restored), **mine(restored)} == original
         assert profile.all_values(restored)["about_me"] == "A made-up background."
 
 
+@needs_program
 def test_the_activities_can_be_rebuilt_from_the_restored_raw_files(
-    conn, keyed, source, lived_in, tmp_path, monkeypatch
+    conn, keyed, source, lived_in, tmp_path
 ):
     """The raw copy is what lets `parse` rebuild the Garmin tables without asking Garmin."""
     from runlog.raw_store import RawStore
     from runlog.sync.parse import parse_all
 
     original = garmin_tables(conn)
-    second, new_home = make_backup_and_lose_everything(keyed, tmp_path, monkeypatch)
-    monkeypatch.setenv("RUNLOG_DATA_DIR", str(new_home.data_dir))
-    assert main(["restore", "--from", str(second)]) == 0
+    backups, new_home = make_backup_and_lose_everything(keyed, tmp_path)
+    restore(backups, new_home.data_dir)
     with closing(connect(new_home.db_path)) as restored:
         restored.execute("DELETE FROM laps")  # lose the Garmin tables, keep the notes
         restored.execute("UPDATE activities SET distance_m = 0, avg_hr = NULL")
@@ -260,12 +254,12 @@ def test_the_activities_can_be_rebuilt_from_the_restored_raw_files(
         assert mine(restored) == lived_in
 
 
+@needs_program
 def test_a_sync_after_a_restore_carries_on_with_no_duplicates_and_no_lost_notes(
-    conn, keyed, source, lived_in, tmp_path, monkeypatch
+    conn, keyed, source, lived_in, tmp_path
 ):
-    second, new_home = make_backup_and_lose_everything(keyed, tmp_path, monkeypatch)
-    monkeypatch.setenv("RUNLOG_DATA_DIR", str(new_home.data_dir))
-    assert main(["restore", "--from", str(second)]) == 0
+    backups, new_home = make_backup_and_lose_everything(keyed, tmp_path)
+    restore(backups, new_home.data_dir)
     source.activities.insert(0, summary(44, days_ago(1)))  # a new run since the backup
     source.files[44] = make_fit_zip([lap(), lap()])
     assert run_sync(new_home, today=TODAY).status == "ok"
@@ -284,15 +278,16 @@ def test_a_sync_after_a_restore_carries_on_with_no_duplicates_and_no_lost_notes(
         }
 
 
+@needs_program
 def test_the_backup_taken_before_a_change_still_has_the_old_notes(
     conn, keyed, source, lived_in, tmp_path
 ):
     """A backup is a snapshot: later edits don't reach it, so a mistake can be undone."""
-    saved = backup.backup_database(keyed.db_path, tmp_path / "b")
+    back_up(keyed.data_dir, tmp_path / "b")
     conn.execute("UPDATE enrichments SET value_num = 9 WHERE value_num = 4")
     conn.execute("DELETE FROM enrichments WHERE value_text = 'Out by the river'")
     conn.commit()
     assert mine(conn) != lived_in
-    restored = backup.restore_database(saved, tmp_path / "back-again")
-    with closing(connect(restored.database)) as old:
+    restore(tmp_path / "b", tmp_path / "back-again")
+    with closing(connect(tmp_path / "back-again" / "runlog.db")) as old:
         assert mine(old) == lived_in
