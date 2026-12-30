@@ -108,12 +108,11 @@ it, and the update stops at its backup step (nothing has changed, and the messag
    RUNLOG_BACKUP_HOST_DIR=/volume1/runlog-backups
    ```
 
-   While the app still makes backups of its own, also give the service a time that is not the
-   app's, so the two are easy to tell apart in the logs and don't both read the database at
-   once: `RUNLOG_BACKUP_SERVICE_TIME=07:00`.
-4. **Seed it with the history you have**, so the days and weeks already backed up carry over (the
-   service's retention and shrink alert then start from your newest backup, not from nothing). Its
-   `raw/` copy it makes itself, the first time, which takes longer than the days after:
+   It backs up at 06:30; `RUNLOG_BACKUP_TIME` changes that.
+4. **Seed it with any history you have** from when the app made its own backups, so those days and
+   weeks carry over (the service's retention and shrink alert then start from your newest backup,
+   not from nothing). Its `raw/` copy it makes itself, the first time, which takes longer than the
+   days after:
 
    ```bash
    sudo cp -p /volume1/runlog/data/backups/runlog-*.db /volume1/runlog-backups/
@@ -137,41 +136,20 @@ it, and the update stops at its backup step (nothing has changed, and the messag
 The DSM steps above were written without a DSM to try them on. If one does not look like this on
 yours, trust DSM and the messages from the service.
 
-### The week both run
+### Check it once
 
-While the app still makes its own backup too (`data/backups/`), compare the two. Each day, on the
-NAS, from the project folder:
-
-```bash
-sudo docker compose exec -T app python - < scripts/compare-backups.py
-```
-
-It reads the live database, the app's newest backup and the service's newest backup, and prints the
-rows in every table side by side, with an integrity check on each. A table marked `*` differs
-between the two backups, which is expected if a sync ran between their times; the live column shows
-how far the database has moved on since. A table that is much smaller in one is not expected.
-
-Done when all of these are true, and then the app's own backup can go (step 6 of
-[the plan](backup-service-plan.md)):
-
-* **The weekly restore check has passed twice.** The service does one with its first backup and then
-  one every 7 days; Settings shows the last, and `sudo docker compose run --rm backup verify` does
-  another now.
-* **A restore from the shared folder matches what the app shows.** Into a throwaway folder (it also
+* **A restore from the shared folder works.** Into a throwaway folder (it also
   copies `raw/`, so it takes as much room as that does):
 
   ```bash
   sudo docker compose run --rm restore --from /backups --to /data/restore-test
-  sudo docker compose exec -T app python - --restored /data/restore-test/runlog.db < scripts/compare-backups.py
   sudo rm -rf data/restore-test
   ```
 
-  The `restored` column should match the service's. Check a few things you know in the app itself too:
-  the number of runs this year, the notes on a run.
-* **Hyper Backup has copied the folder at least once**, and its own log or a look in the
-  destination shows the `runlog-*.db` files.
-* **The update has used it**: the output of a `scripts/deploy-nas.sh` shows `Backed up the database
-  to /backups/runlog-...db`.
+  It prints which backup it restored and the rows in each table: check the number of activities
+  against what the app shows.
+* **Hyper Backup has copied the folder**, and its own log or a look in the destination shows the
+  `runlog-*.db` files and `raw/`.
 
 ## Reaching it from your devices
 

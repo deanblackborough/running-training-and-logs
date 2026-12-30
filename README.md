@@ -43,8 +43,8 @@ Garmin Personal API key, for their own data, under the terms Garmin shows when t
   [More](docs/using-it.md#shoes).
 * **Export for Claude.** One run, a training pack for a new conversation, or the dashboard tables.
   [More](docs/export.md).
-* **Backups** every day, with a second copy somewhere else if you give it a folder.
-  [More](docs/backups.md).
+* **Backups** every day, checked, and made by a separate small program so they carry on while the
+  app is down. [More](docs/backups.md).
 
 ## Documentation
 
@@ -54,7 +54,7 @@ Garmin Personal API key, for their own data, under the terms Garmin shows when t
   your history.
 * [Updating](docs/updating.md): what to run after you pull new code.
 * [When the Garmin key runs out](docs/garmin-key.md): a key lasts at most a year.
-* [Backups](docs/backups.md): the daily backup, a second folder, and getting it back.
+* [Backups](docs/backups.md): the daily backup, where it goes, and getting it back.
 * [Putting it on a Synology NAS](docs/synology-nas.md): building for x86-64 and the one-command
   deploy.
 * [Tailscale](docs/tailscale.md): use it from your phone or another computer.

@@ -10,6 +10,9 @@ docker compose run --rm app runlog init-db
 docker compose up -d --build
 ```
 
+If your app used to make backups itself,
+[change `.env` first](backups.md#coming-from-the-apps-own-backups): a setting changed its name.
+
 If you are updating from a version that had no login, also run
 `docker compose run --rm app runlog set-password` once, after `init-db`. Until you do, the app shows
 a "Set a password first" page.

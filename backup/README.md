@@ -15,12 +15,13 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/runlog-backup ./cmd/ru
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/runlog-backup-linux-amd64 ./cmd/runlog-backup
 ```
 
-The Python tests that check the two sides agree need the built binary (they are skipped without it).
+Some Python tests run the built binary, to check that the two sides agree and that a restore brings
+everything back (they are skipped without it).
 They run from the repository root, so this steps up one folder in a subshell and leaves you in
 `backup/` for the commands below:
 
 ```bash
-(cd .. && RUNLOG_BACKUP_BIN=backup/dist/runlog-backup uv run pytest tests/test_backup_contract.py)
+(cd .. && RUNLOG_BACKUP_BIN=backup/dist/runlog-backup uv run pytest)
 ```
 
 Using the program, from `backup/` (so `../data` is the project's data folder):

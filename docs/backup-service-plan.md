@@ -2,13 +2,13 @@
 
 [← runlog](../README.md)
 
-**Status: written 2026-12-14. Steps 1 to 4 are done: the spike, the program, the container and the
-app reading what the service says (the spike's findings are [below](#what-the-spike-found), and what
-steps 2 to 5 changed from this plan is [below that](#what-step-2-changed)). Step 5 is prepared (the
-scripts and the NAS instructions are written and tested) but not finished: the week on the NAS is
-yours to run. Steps 6 and 7 are not started.** It moves the backup and restore out
+**Status: written 2026-12-14. Steps 1 to 6 are done: the service is built, it ran beside the app's
+own backup on the NAS, and the app's backup and restore have been removed (the spike's findings are
+[below](#what-the-spike-found), and what each later step changed from this plan is
+[below that](#what-step-2-changed)). Step 7 is not started.** It moves the backup and restore out
 of the web app into a small Go program that runs in its own container, so that nothing the app does
-can stop a backup, damage one, or be needed to get one back.
+can stop a backup, damage one, or be needed to get one back. The sections from here to "What the
+spike found" are the plan as it was written, so they describe the app as it was then.
 
 ## Why
 
@@ -315,7 +315,7 @@ always a way back.
 4. **The app reads. Done 2026-12-15**: `read_status()`, the notices and the Settings
    page, with the old behaviour still there when `RUNLOG_BACKUPS_DIR` is not set. What it changed is
    [below](#what-step-4-changed).
-5. **Run both on the NAS for a week. Prepared 2026-12-15, the week not yet run** (uncommitted).
+5. **Run both on the NAS for a week. Prepared and deployed 2026-12-15.**
    Python keeps writing to `data/backups/`; the service writes to a new DSM shared folder, seeded by
    copying the existing backups into it so the history carries over. Point Hyper Backup at that
    folder. Compare the two each day. Done when `verify` has passed twice, a restore into a throwaway
@@ -323,9 +323,10 @@ always a way back.
    `scripts/nas-update.sh` takes its pre-update backup with `docker compose run --rm backup run`.
    What was written is [below](#what-step-5-changed); the steps for the NAS are in
    [Backups on a NAS](synology-nas.md#backups-on-a-nas).
-6. **Cut over.** Set `RUNLOG_BACKUP_TIME=off` for the app, then in a separate change delete the Python
-   `run_backup`, `restore_database`, the two commands, the scheduler's backup half and the three
-   settings, and their tests. The old `data/backups/` stays on disk until you delete it.
+6. **Cut over. Done 2026-12-30**: delete the Python `run_backup`, `restore_database`, the two
+   commands, the scheduler's backup half and the three settings, and their tests. The old
+   `data/backups/` stays on disk until you delete it. What it changed is
+   [below](#what-step-6-changed).
 7. **Later, only if wanted.** A ping URL (`RUNLOG_BACKUP_PING_URL`, off by default and the only reason
    the container would need a network) that is called after every success, to a service such as
    healthchecks.io, so that a NAS that is off or a service that has stopped is noticed by something
@@ -650,6 +651,22 @@ having changed nothing. Step 5's preparation (a DSM shared folder, `RUNLOG_BACKU
 NAS's `.env`, the folder made, owned by `RUNLOG_UID` and seeded) comes first:
 [Backups on a NAS](synology-nas.md#backups-on-a-nas). (`deploy-nas.sh` used to leave `backup/` alone
 on the NAS, so a Go file deleted later would have stayed there. Step 5 fixed that.)
+
+## What step 6 changed
+
+Done 2026-12-30, after the service had been running on the NAS since 2026-12-15.
+
+| Plan said | Now |
+| --- | --- |
+| Set `RUNLOG_BACKUP_TIME=off` for the app first, as its own change | Skipped. Git can bring the code back, and with the compose line going back to `RUNLOG_BACKUP_TIME`, a leftover `off` in `.env` would have turned the service off. |
+| `backup.py` shrinks to reading | It is now `backup_status.py`, so the name says what it does. |
+| `RUNLOG_BACKUP_SERVICE_TIME` is temporary | Gone. Compose maps `RUNLOG_BACKUP_TIME` to the service again. |
+| The contract test runs both ways | One way: what the program writes and restores, the app reads. The tests that a restore brings back notes, ratings, shoes, the plan and the login now restore with the program, so they are skipped without `RUNLOG_BACKUP_BIN`. |
+| (not said) | With `RUNLOG_BACKUPS_DIR` unset, Settings says the app has not been told where the backups are. Without Docker nothing backs up unless the program is run by hand. |
+| (not said) | `scripts/compare-backups.py`, the `/backup-copy` mount and its `RUNLOG_BACKUP_COPY_HOST_DIR` setting are gone. |
+
+**Before the deploy that carries this**, the NAS's `.env` needs the changes in
+[Coming from the app's own backups](backups.md#coming-from-the-apps-own-backups).
 
 ## Risks
 

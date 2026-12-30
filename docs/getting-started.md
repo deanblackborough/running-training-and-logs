@@ -22,7 +22,7 @@ cd running-training-and-logs
 cp .env.example .env
 chmod 600 .env       # your Garmin key is in it: only you should read it
 mkdir -m 700 data    # your health data goes here: only you should read it
-mkdir -m 700 data/backup-copy   # Docker makes a missing one as root on Linux
+mkdir -m 700 backups # where the backups go; Docker makes a missing one as root on Linux
 ```
 
 ### 2. Make a Garmin key
@@ -86,7 +86,7 @@ to add your notes.
 ## Where next
 
 * [Using it](using-it.md): what each page does.
-* [Backups](backups.md): the app backs up by itself, and a second folder keeps a copy off this disk.
+* [Backups](backups.md): a second container backs up every day. Point it at another disk.
 * [Tailscale](tailscale.md): use it from your phone or another computer.
 * [Synology NAS](synology-nas.md): run it on a NAS instead of your computer.
 * [Updating](updating.md): what to run after you pull new code.
