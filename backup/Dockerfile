@@ -1,6 +1,5 @@
 # The backup program: one static binary in an image with nothing else in it. It is a separate image
 # from the app on purpose, so a bad build or a bad setting in one cannot stop the other.
-# docs/backup-service-plan.md says why.
 #
 # The Go build runs on the machine that builds the image and cross-compiles for the machine the
 # image is for (--platform and TARGETARCH below), so building for an x86-64 NAS from an Apple

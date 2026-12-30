@@ -2,8 +2,7 @@
 
 The backup and restore program for runlog. It is separate from the web app on purpose: it shares no
 code with it, talks to it only through files (`runlog-YYYYMMDD-HHMMSS.db`, `raw/` and `status.json`),
-and keeps working when the app does not. The design, and why, is in
-[docs/backup-service-plan.md](../docs/backup-service-plan.md).
+and keeps working when the app does not.
 
 ```bash
 cd backup

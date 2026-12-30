@@ -60,7 +60,7 @@ class VerifyResult:
 class ServiceStatus:
     """What the backup service wrote in status.json after its last run.
 
-    The service is a separate program (docs/backup-service-plan.md), and this is the whole of what
+    The service is a separate program (backup/), and this is the whole of what
     the app knows of it besides the file names. Every field is optional: one that is missing, or
     is the wrong kind of thing, is left at its blank value here, so a newer service that adds
     fields, or an older one that lacks some, never takes a page down. `readable` is False when

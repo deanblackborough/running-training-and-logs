@@ -1,4 +1,4 @@
-"""The Go backup program and the app agree on the files they share (docs/backup-service-plan.md).
+"""The Go backup program and the app agree on the files they share.
 
 The two meet only in files: runlog-YYYYMMDD-HHMMSS.db, a raw/ folder and status.json. These tests
 run the real, built program against the app's own database and code: what it backs up has to open

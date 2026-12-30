@@ -6,7 +6,7 @@ Your notes, ratings, shoes and plan are the things that can't be fetched from Ga
 small program backs them up for you. It is a **separate container** from the app, built from its own
 code in [`backup/`](../backup/README.md) and sharing nothing with it, so a bug or a bad setting in
 the app can't stop a backup, damage one, or be needed to get one back. The app can be down and the
-backups carry on. [The plan](backup-service-plan.md) says why it is built this way.
+backups carry on.
 
 * **Every day at 06:30**, half an hour after the sync. If the computer was off then, it backs up as
   soon as it is running again, and if a backup fails it tries again an hour later.
