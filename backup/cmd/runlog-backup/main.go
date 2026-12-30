@@ -1,6 +1,6 @@
 // Command runlog-backup backs up and restores the runlog database. It is a separate program from
 // the web app on purpose: it shares no code with it, talks to it only through files, and keeps
-// working when the app does not. See docs/backup-service-plan.md.
+// working when the app does not. See docs/backups.md.
 package main
 
 import (

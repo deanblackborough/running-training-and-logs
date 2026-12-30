@@ -21,7 +21,6 @@ def isolate_from_real_data(monkeypatch, tmp_path_factory):
     for name in (
         "GARMIN_PERSONAL_API_KEY",
         "GARMIN_KEY_EXPIRES",
-        "RUNLOG_BACKUP_COPY_DIR",
         "RUNLOG_BACKUPS_DIR",
         "RUNLOG_GARMIN_THROTTLE_SECONDS",
         "RUNLOG_ALLOWED_HOSTS",
@@ -52,7 +51,7 @@ def login_gate_off(monkeypatch):
 def settings(tmp_path, monkeypatch) -> Settings:
     """Settings that point at a temporary data folder.
 
-    The environment is pointed there too, because commands such as `runlog backup` read their
+    The environment is pointed there too, because commands such as `runlog init-db` read their
     settings from the environment rather than from this object.
     """
     data_dir = tmp_path / "data"

@@ -40,8 +40,8 @@
 
   <h2>Backups</h2>
   <ul class="plain-list" id="backup-status">
-    {% if backups.service %}
-      {% set service = backups.service %}
+    {% if backups %}
+      {% set service = backups %}
       <li>Your backups are made by the backup service, a separate container, so they carry on while the app is down. It backs up every day and keeps a history of days, weeks and months: see docs/backups.md.</li>
       {% if service.newest %}
         <li>The newest backup was made {{ service.newest }}. There {{ 'is' if service.count == 1 else 'are' }} {{ service.count }} in the backups folder.</li>
@@ -71,22 +71,7 @@
       {% endif %}
       <li>They are only as safe as the disk the backups folder is on. Put it on another disk, a network share or a synced folder (RUNLOG_BACKUP_HOST_DIR): see docs/backups.md.</li>
     {% else %}
-    {% if backups.daily_at %}
-      <li>The app backs up your database by itself every day at {{ backups.daily_at }}, while it is running. If it was off at that time, it does so as soon as it is running again. It keeps the newest {{ backups.keep }}.</li>
-    {% else %}
-      <li>Backing up by itself is off (RUNLOG_BACKUP_TIME=off). Only <code>runlog backup</code> makes one.</li>
-    {% endif %}
-    {% if backups.newest %}
-      <li>The newest backup was made {{ backups.newest }}. There {{ 'is' if backups.count == 1 else 'are' }} {{ backups.count }} in the backups folder.</li>
-    {% else %}
-      <li>No backup has been made yet.{% if backups.daily_at %} The app makes the first one shortly after it starts.{% endif %}</li>
-    {% endif %}
-    {% if backups.copy_set %}
-      <li>A second folder is set: each backup also goes there, with a copy of the raw Garmin files.
-        {% if backups.copy_newest %}The newest backup there was made {{ backups.copy_newest }}.{% else %}Nothing has reached it yet.{% endif %}</li>
-    {% else %}
-      <li>No second folder is set, so your backups only exist on this computer. If its disk fails, they go with it. Put them on another disk, a network share or a synced folder: see docs/backups.md.</li>
-    {% endif %}
+      <li>Your backups are made by the backup service, a separate program. The app has not been told where its folder is (RUNLOG_BACKUPS_DIR), so it cannot show them or warn you when they stop. Without Docker, nothing backs up unless you run that program yourself: see docs/backups.md.</li>
     {% endif %}
   </ul>
 

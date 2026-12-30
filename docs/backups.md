@@ -6,7 +6,7 @@ Your notes, ratings, shoes and plan are the things that can't be fetched from Ga
 small program backs them up for you. It is a **separate container** from the app, built from its own
 code in [`backup/`](../backup/README.md) and sharing nothing with it, so a bug or a bad setting in
 the app can't stop a backup, damage one, or be needed to get one back. The app can be down and the
-backups carry on. [The plan](backup-service-plan.md) says why it is built this way.
+backups carry on.
 
 * **Every day at 06:30**, half an hour after the sync. If the computer was off then, it backs up as
   soon as it is running again, and if a backup fails it tries again an hour later.
@@ -119,40 +119,36 @@ If only `data/raw/` is lost, `runlog backfill` fetches it from Garmin again.
 | Name | What it does | Default |
 |---|---|---|
 | `RUNLOG_BACKUP_HOST_DIR` | Where the backups go: a folder on this machine | `./backups` |
-| `RUNLOG_BACKUP_SERVICE_TIME` | When the backup service backs up each day, your local time (`TZ`). `off` for never; `run` still works | `06:30` |
+| `RUNLOG_BACKUP_TIME` | When the backup service backs up each day, your local time (`TZ`). `off` for never; `run` still works | `06:30` |
 | `RUNLOG_BACKUP_KEEP` | Daily backups to keep, 1 to 365 | `14` |
 | `RUNLOG_BACKUP_KEEP_WEEKLY` | Weekly backups to keep, 0 to 520 | `8` |
 | `RUNLOG_BACKUP_KEEP_MONTHLY` | Monthly backups to keep, 0 to 240 | `12` |
 
 A value that is not allowed stops the service with a message that names it, and nothing is backed up
-until it is fixed. The app is not affected. (For the time, the message says `RUNLOG_BACKUP_TIME`,
-which is the name the service itself sees.) [All the settings](reference.md#all-the-settings).
+until it is fixed. The app is not affected. [All the settings](reference.md#all-the-settings).
 
-If you turn the service off (`RUNLOG_BACKUP_SERVICE_TIME=off`), the app says your backups are old
+If you turn the service off (`RUNLOG_BACKUP_TIME=off`), the app says your backups are old
 after two days. It can't tell that you meant it, and a backup that has stopped is what it is there
 to say.
 
-## The app's own backups (they are going away)
+## Without Docker
 
-The app still has the backup it had before the service, and it still works, as a safety net while
-the service proves itself. It is removed in a later change, and it is independent of the service:
-other folders, other settings.
+The app makes no backups itself, so if you run it without Docker (`uv run runlog serve`) nothing is
+backed up until you run the program yourself. [`backup/README.md`](../backup/README.md) has how to
+build it; `runlog-backup schedule` then does what the container does. Set `RUNLOG_BACKUPS_DIR` to
+the folder it writes to, and the app shows the backups and warns when they stop.
 
-* **Every day at 06:30**, into `data/backups/`, keeping the newest 14 (`RUNLOG_BACKUP_TIME` and
-  `RUNLOG_BACKUP_KEEP` change this), and into a second folder if you set
-  `RUNLOG_BACKUP_COPY_HOST_DIR` in `.env`, with a copy of `data/raw/`. `docker compose run --rm app
-  runlog backup` does it now.
-* **Settings** and the warning on every page follow the service, not these, while the app has
-  `RUNLOG_BACKUPS_DIR` (compose.yaml sets it to `/backups`). They then say nothing about the app's own
-  backups. Take that line out of the app's section of `compose.yaml` to go back to Settings and a
-  warning about these.
-* **`docker compose run --rm app runlog restore --from /backup-copy`** restores one. A backup from
-  either program restores with the other's `restore`, because they use the same files, and a test
-  checks that. (The app's container sees only `data/` and its own second folder, so to restore a
-  service backup with it, put the backup in one of those. The service's `restore` sees `backups/`.)
+## Coming from the app's own backups
 
-To use only the service, set `RUNLOG_BACKUP_TIME=off` in `.env`, then `docker compose up -d`.
-Settings and the warning follow the service, so they stay right.
+Older versions of the app made backups too, into `data/backups/` and an optional second folder. It
+no longer does, and nothing deletes those files: keep them or remove them as you like. Before you
+update, change `.env`:
 
-On a NAS the two run side by side for a week before the app's goes: how to set the backup folder up
-and compare them is in [Backups on a NAS](synology-nas.md#backups-on-a-nas).
+* Delete any `RUNLOG_BACKUP_TIME` line. It used to set the app's backup, and now sets the service's,
+  so one saying `off` would turn your backups off.
+* If you set `RUNLOG_BACKUP_SERVICE_TIME`, rename it to `RUNLOG_BACKUP_TIME`.
+* `RUNLOG_BACKUP_COPY_HOST_DIR` is no longer read. Delete it, and point `RUNLOG_BACKUP_HOST_DIR` at
+  the disk or share you want the backups on.
+
+To carry the old history over, copy the `runlog-*.db` files into the backup folder. The service then
+keeps or removes them by the same rules as its own.

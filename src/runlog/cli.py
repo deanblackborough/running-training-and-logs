@@ -304,60 +304,6 @@ def cmd_reconcile(settings: Settings, args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
-def cmd_backup(settings: Settings, args: argparse.Namespace) -> int:
-    """Back up the database into data/backups/, and into the second folder if one is set.
-
-    The second folder (RUNLOG_BACKUP_COPY_DIR) also gets a copy of data/raw/. The app does the
-    same by itself every day; this is for when you want one now.
-    """
-    from runlog.backup import run_backup
-
-    report = run_backup(settings, keep=args.keep)
-    for path in (report.database, report.copy):
-        if path is not None:
-            print(f"Backed up to {path}")
-    if report.raw is not None:
-        raw = report.raw
-        print(
-            f"Raw files in {settings.backup_copy_dir / 'raw'}: {raw.copied} copied "
-            f"({raw.bytes_copied / 1_000_000:.1f} MB), {raw.unchanged} already there"
-        )
-    for problem in report.problems:
-        print(f"Backup failed: {problem}", file=sys.stderr)
-    return 0 if report.ok else 1
-
-
-def cmd_restore(settings: Settings, args: argparse.Namespace) -> int:
-    """Fill an empty data folder from a backup: the database, and the raw files if there are any.
-
-    It will not replace a database that is already there.
-    """
-    from runlog.backup import BackupError, find_backup, restore_database
-
-    try:
-        backup, raw_found = find_backup(Path(args.source))
-        raw_from = Path(args.raw) if args.raw else raw_found
-        if raw_from is not None and not raw_from.is_dir():
-            raise BackupError(f"There is no raw folder at {raw_from}.")
-        restored = restore_database(backup, settings.data_dir, raw_from=raw_from)
-    except BackupError as error:
-        print(f"Restore failed: {error}", file=sys.stderr)
-        return 1
-    counts = restored.counts
-    print(f"Restored {backup.name} to {restored.database}")
-    print(
-        f"{counts['activities']} activities, {counts['laps']} laps, {counts['wellness_daily']} "
-        f"wellness days, {counts['enrichments']} notes and ratings, {counts['profile']} settings"
-        + (f", {counts['shoes']} shoes." if "shoes" in counts else ".")
-    )
-    if restored.raw is not None:
-        print(f"Raw files: {restored.raw.copied} copied, {restored.raw.unchanged} already there.")
-    elif raw_from is None:
-        print("No raw files were restored. `runlog backfill` fetches them from Garmin again.")
-    print("Next: `runlog init-db` brings it up to date if the app is newer than the backup.")
-    return 0
-
-
 def write_export(text: str, args: argparse.Namespace) -> None:
     """Print an export, or write it to the file asked for."""
     if args.output:
@@ -720,35 +666,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="write the files into this folder (made if needed) instead of printing",
     )
     export_data.set_defaults(func=cmd_export_data)
-
-    backup = commands.add_parser(
-        "backup",
-        help="back up the database, and copy data/raw/ too if a second folder is set "
-        "(safe while the app runs)",
-    )
-    backup.add_argument(
-        "--keep",
-        type=int,
-        metavar="N",
-        help="how many backups to keep in each folder (default 14, or RUNLOG_BACKUP_KEEP)",
-    )
-    backup.set_defaults(func=cmd_backup)
-
-    restore = commands.add_parser(
-        "restore",
-        help="fill an empty data folder from a backup (never replaces an existing database)",
-    )
-    restore.add_argument(
-        "--from",
-        dest="source",
-        required=True,
-        metavar="PLACE",
-        help="a backup file, or a folder of backups: the newest is used, with its raw/ folder",
-    )
-    restore.add_argument(
-        "--raw", metavar="FOLDER", help="a copy of data/raw/ to put back (if not in the folder)"
-    )
-    restore.set_defaults(func=cmd_restore)
 
     set_password = commands.add_parser(
         "set-password",

@@ -1,8 +1,8 @@
-"""Reading the backup service's status.json (docs/backup-service-plan.md).
+"""Reading the backup service's folder: the backup file names and status.json.
 
-The service is a separate program that may be newer or older than the app, and the file is the only
-thing they share besides file names. So the reader takes what it understands and leaves the rest,
-and never raises: a page must still show when the file is wrong.
+The service is a separate program that may be newer or older than the app, and those are all the two
+share. So the reader takes what it understands and leaves the rest, and never raises: a page must
+still show when the file is wrong.
 """
 
 import json
@@ -11,8 +11,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from runlog import backup
-from runlog.backup import read_status
+from runlog import backup_status
+from runlog.backup_status import read_status
 
 # What the Go program writes after a run and a restore check (made-up numbers).
 WRITTEN_BY_THE_SERVICE = {
@@ -169,4 +169,39 @@ def test_a_file_that_cannot_be_opened_is_unreadable_and_does_not_raise(tmp_path)
 
 
 def test_the_file_name_is_the_one_the_service_writes():
-    assert backup.STATUS_FILE == "status.json"
+    assert backup_status.STATUS_FILE == "status.json"
+
+
+# ---------------------------------------------------------------- the backup files
+
+
+def touch_backup(folder, name):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text("x", encoding="utf-8")
+
+
+def test_backups_are_listed_newest_first_and_other_files_are_ignored(tmp_path):
+    for name in ("runlog-20261120-060000.db", "runlog-20261122-063000.db", "notes.txt", "x.db"):
+        touch_backup(tmp_path, name)
+    assert [p.name for p in backup_status.list_backups(tmp_path)] == [
+        "runlog-20261122-063000.db",
+        "runlog-20261120-060000.db",
+    ]
+
+
+def test_a_folder_that_is_not_there_has_no_backups(tmp_path):
+    assert backup_status.list_backups(tmp_path / "nope") == []
+    assert backup_status.latest_backup_time(tmp_path / "nope") is None
+
+
+def test_a_backups_time_is_read_from_its_name_in_utc(tmp_path):
+    moment = datetime(2026, 11, 22, 9, 30, 15, tzinfo=UTC)
+    assert backup_status.backup_moment(tmp_path / "runlog-20261122-093015.db") == moment
+    assert backup_status.backup_moment(tmp_path / "runlog-2026ab22-093015.db") is None
+    assert backup_status.backup_moment(tmp_path / "runlog-20261322-093015.db") is None  # month 13
+
+
+def test_the_latest_backup_time_skips_a_name_that_only_looks_like_one(tmp_path):
+    touch_backup(tmp_path, "runlog-20261120-060000.db")
+    touch_backup(tmp_path, "runlog-99999999-999999.db")  # matches the pattern, is no date
+    assert backup_status.latest_backup_time(tmp_path) == datetime(2026, 11, 20, 6, 0, tzinfo=UTC)

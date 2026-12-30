@@ -4,9 +4,8 @@
 #   backup   the Go backup program (backup/): format, vet, test, check for known vulnerabilities,
 #            and build the binary.
 #   test     the Python app: install exactly what uv.lock says, then ruff and pytest. pytest is
-#            given the binary from the first job, so the tests that check the app and the backup
-#            program agree on their shared files (tests/test_backup_contract.py) run here and are
-#            not skipped.
+#            given the binary from the first job, so the tests that run it (the app and the backup
+#            program agreeing on their shared files, and restores) run here and are not skipped.
 # It does what docs/development.md says to do, from a clean checkout. Nothing here needs a secret.
 # The tests use made-up data in a temporary folder and never talk to Garmin, so no .env, API key or
 # database is involved.
